@@ -88,12 +88,13 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 ## Milestone 6 — Storage and system services
 
-- Specify AFS on-disk layout before writing a formatter.
-- Implement a host-side image inspection/formatting tool and corruption tests before kernel writes are enabled.
-- Add a read-only mount, then bounded write operations and crash-consistency checks.
+- [x] Specify AFS v1 on-disk layout before kernel writes; document that it is an initial, not yet frozen format.
+- [x] Implement host-side image formatting, inspection, and corruption tests before kernel writes are enabled.
+- [x] Mount and validate root metadata read-only from a VirtIO disk; verify malformed-image rejection in QEMU.
+- Add bounded file lookup/read operations, then bounded writes and crash-consistency checks.
 - Define service startup, configuration, logs, and recovery modes.
 
-**Acceptance:** images can be formatted, inspected, and checked without mounting or modifying a host filesystem; kernel tests cover truncated, malformed, and interrupted metadata updates.
+**Acceptance so far:** `make afs-test` formats and inspects temporary 1 MiB images; tests reject truncated and checksum-corrupted superblocks, bitmap, root inode, and directory. The formatter refuses existing paths and symlinks. `make afs-mount-test` proves a BIOS QEMU read-only root-metadata mount over VirtIO and rejection of a corrupted superblock. File lookup/data access, writes, and crash consistency remain open.
 
 ## Milestone 7 — User interaction
 

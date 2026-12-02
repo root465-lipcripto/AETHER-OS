@@ -9,6 +9,7 @@
 #include "task.h"
 #include "pci.h"
 #include "virtio_blk.h"
+#include "afs.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -20,6 +21,9 @@
 #endif
 #ifndef AETHER_TEST_VIRTIO_BLK
 #define AETHER_TEST_VIRTIO_BLK 0
+#endif
+#ifndef AETHER_TEST_AFS_MOUNT
+#define AETHER_TEST_AFS_MOUNT 0
 #endif
 
 static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
@@ -696,6 +700,25 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Cooperative task switching and isolated IPC self-test: PASS\n");
+#if AETHER_TEST_AFS_MOUNT == 1 || AETHER_TEST_AFS_MOUNT == 2
+            if (!aether_virtio_blk_init()) {
+                serial_puts("AETHER AFS TEST BLOCK DEVICE INIT FAILED\n");
+                kernel_halt();
+            }
+#if AETHER_TEST_AFS_MOUNT == 1
+            if (!aether_afs_mount_readonly()) {
+                serial_puts("AETHER AFS READ-ONLY MOUNT FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AFS v1 read-only mount: PASS\n");
+#else
+            if (aether_afs_mount_readonly()) {
+                serial_puts("AETHER AFS CORRUPTION WAS ACCEPTED\n");
+                kernel_halt();
+            }
+            serial_puts("AFS corrupt-image rejection: PASS\n");
+#endif
+#endif
 #if AETHER_TEST_VIRTIO_BLK == 1
             if (!aether_virtio_blk_init()) {
                 serial_puts("AETHER VIRTIO BLK INIT FAILED\n");

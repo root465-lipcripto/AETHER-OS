@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+QEMU="${AETHER_QEMU:-qemu-system-x86_64}"
+if [[ "$QEMU" == */* ]]; then
+    [[ -x "$QEMU" ]] || { echo "QEMU executable not found: $QEMU" >&2; exit 127; }
+elif ! command -v "$QEMU" >/dev/null 2>&1; then
+    echo "qemu-system-x86_64 is not installed; set AETHER_QEMU to an executable path." >&2
+    exit 127
+fi
+suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+image="$ROOT/build/afs-mount-$suffix.raw"
+corrupt="$ROOT/build/afs-mount-$suffix-corrupt.raw"
+python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
+
+run_qemu() {
+    local marker="$1" logfile="$2" status
+    set +e
+    timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+        -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+        -drive "if=none,id=afs0,format=raw,file=$3" \
+        -device virtio-blk-pci,drive=afs0,disable-modern=on \
+        -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$logfile" 2>&1
+    status=$?
+    set -e
+    if [[ "$status" -ne 124 && "$status" -ne 0 ]]; then
+        cat "$logfile" >&2
+        echo "QEMU exited unexpectedly with status $status" >&2
+        return "$status"
+    fi
+    if ! rg -q "^$marker\\r?$" "$logfile"; then
+        cat "$logfile" >&2
+        echo "Expected AFS marker was not observed: $marker" >&2
+        return 1
+    fi
+}
+
+AETHER_TEST_AFS_MOUNT=1 "$ROOT/scripts/build.sh"
+run_qemu "AFS v1 read-only mount: PASS" "$ROOT/build/afs-mount.log" "$image"
+python3 - "$image" "$corrupt" <<'PY'
+from pathlib import Path
+import sys
+source, target = map(Path, sys.argv[1:])
+data = bytearray(source.read_bytes())
+data[64] ^= 0x40
+target.write_bytes(data)
+PY
+AETHER_TEST_AFS_MOUNT=2 "$ROOT/scripts/build.sh"
+run_qemu "AFS corrupt-image rejection: PASS" "$ROOT/build/afs-corrupt-mount.log" "$corrupt"
+printf 'AFS QEMU read-only mount and corrupt-image rejection passed\n'

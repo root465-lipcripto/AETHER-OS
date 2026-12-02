@@ -22,6 +22,8 @@ make uefi-test  # also requires QEMU and OVMF firmware
 make exception-test # requires QEMU, SeaBIOS, and OVMF; tests both boot paths
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU image
+make afs-test # host-side AFS format, inspection, and corruption checks
+make afs-mount-test # BIOS QEMU read-only AFS mount and malformed-image rejection
 make clean
 ```
 
@@ -30,6 +32,10 @@ make clean
 `make exception-test` builds per-case BIOS and UEFI test artifacts under `build/exception-test/`, separate from normal build outputs. It requires vector 6 (`#UD`) and vector 0 (`#DE`) on both paths, general vector 14 (`#PF`) with CR2 `0x0000008000000000` on both paths, read-only 4 KiB write faults with CR2 `0x000000003f000000` on both paths, and vector 8 (`#DF`) with `DOUBLE FAULT IST=ok` on both paths. The dispatcher prints saved GPRs, RIP, CS, RFLAGS, and CR2 when relevant, then halts. No external IRQ is unmasked.
 
 `make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, reads it back, and checks the resulting host image bytes. The driver supports PCI ID `1af4:1001`, legacy I/O BAR registers, one queue, and synchronous 512-byte requests. It does not mount a filesystem, access host partitions, use modern VirtIO PCI capabilities, or handle interrupts. This is emulator evidence only.
+
+`make afs-test` runs host-side format/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image, while `inspect` and `check` validate it. The formatter refuses to overwrite existing files and does not accept block devices. See [AFS_V1.md](AFS_V1.md) for the current image layout and its limits.
+
+`make afs-mount-test` uses a formatted disposable 1 MiB AFS image attached to QEMU as a legacy VirtIO block device. It requires a read-only root-metadata mount marker, then verifies that a second image with a corrupted superblock is rejected. The kernel does not expose file lookup or read/write operations yet.
 
 ## Run in QEMU
 

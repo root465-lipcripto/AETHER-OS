@@ -16,6 +16,7 @@ The project is being built as a long-running system, with small milestones that 
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
 | VirtIO block | Transitional/legacy PCI block device, one queue, synchronous 512-byte sector reads and writes | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
+| AFS v1 | Host format/inspect/check tools plus a kernel read-only root-metadata mount on VirtIO | Host corruption tests and QEMU mount/rejection pass; file APIs and writes not implemented |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Two isolated built-in tasks exchange bounded messages and exit through the syscall ABI | BIOS and UEFI QEMU self-tests passed; no general loader or preemption |
@@ -23,6 +24,8 @@ The project is being built as a long-running system, with small milestones that 
 | Filesystem, networking, graphics, applications | Not implemented | Planned |
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
+
+The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. The kernel can validate and mount its initial root metadata read-only; filesystem file access and writes are not implemented.
 
 ## Build
 
@@ -36,6 +39,8 @@ make e820-test # optional BIOS incomplete-map rejection case
 make exception-test # CPU exceptions and read-only page faults on BIOS and UEFI
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO read/write against a disposable QEMU image
+make afs-test # host-side AFS image format and corruption checks
+make afs-mount-test # BIOS QEMU read-only mount and corrupt-image rejection
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

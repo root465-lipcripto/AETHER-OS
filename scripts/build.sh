@@ -6,6 +6,7 @@ BUILD="${AETHER_BUILD_DIR:-$ROOT/build}"
 TEST_EXCEPTION="${AETHER_TEST_EXCEPTION:-0}"
 TEST_E820_TRUNCATED="${AETHER_TEST_E820_TRUNCATED:-0}"
 TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
+TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 PAYLOAD_SECTORS=128
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
@@ -33,10 +34,14 @@ as --64 -o "$BUILD/kernel-task-test.o" "$ROOT/kernel/task_test.S"
 if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 ]]; then
     echo "AETHER_TEST_VIRTIO_BLK must be 0 or 1" >&2; exit 1
 fi
+if [[ "$TEST_AFS_MOUNT" != 0 && "$TEST_AFS_MOUNT" != 1 && "$TEST_AFS_MOUNT" != 2 ]]; then
+    echo "AETHER_TEST_AFS_MOUNT must be 0, 1, or 2" >&2; exit 1
+fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
     -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
+    -DAETHER_TEST_AFS_MOUNT="$TEST_AFS_MOUNT" \
     -nostdlib -c "$ROOT/kernel/kernel.c" \
     -o "$BUILD/kernel.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -63,13 +68,17 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
+    -o "$BUILD/kernel-afs.o"
 ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-interrupts.o" \
     "$BUILD/kernel-user-test.o" \
     "$BUILD/kernel-task-test.o" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-task.o" "$BUILD/kernel-pci.o" \
-    "$BUILD/kernel-virtio-blk.o"
+    "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-afs.o"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"
