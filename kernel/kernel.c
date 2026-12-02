@@ -8,6 +8,7 @@
 #include "heap.h"
 #include "task.h"
 #include "pci.h"
+#include "virtio_blk.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -16,6 +17,9 @@
 
 #ifndef AETHER_TEST_EXCEPTION
 #define AETHER_TEST_EXCEPTION 0
+#endif
+#ifndef AETHER_TEST_VIRTIO_BLK
+#define AETHER_TEST_VIRTIO_BLK 0
 #endif
 
 static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
@@ -692,6 +696,20 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Cooperative task switching and isolated IPC self-test: PASS\n");
+#if AETHER_TEST_VIRTIO_BLK == 1
+            if (!aether_virtio_blk_init()) {
+                serial_puts("AETHER VIRTIO BLK INIT FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("VirtIO block capacity sectors: ");
+            serial_put_u64(aether_virtio_blk_sector_count());
+            serial_puts("\n");
+            if (!aether_virtio_blk_test()) {
+                serial_puts("AETHER VIRTIO BLOCK I/O TEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("VirtIO block sector read/write self-test: PASS\n");
+#endif
             serial_puts("Virtual memory: kernel-owned 0..4 GiB identity map\n");
         }
     }

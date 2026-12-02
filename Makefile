@@ -1,4 +1,4 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test clean
 
 build:
 	./scripts/build.sh
@@ -26,6 +26,9 @@ exception-test:
 
 high-memory-test: build uefi-build
 	./scripts/test-high-memory.sh
+
+virtio-blk-test:
+	./scripts/test-virtio-blk.sh
 
 clean:
 	rm -f build/*

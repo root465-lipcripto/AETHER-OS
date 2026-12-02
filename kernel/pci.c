@@ -31,6 +31,25 @@ static uint32_t config_read(uint8_t bus, uint8_t device, uint8_t function,
     return inl(PCI_DATA_PORT);
 }
 
+bool aether_pci_read_config32(const struct aether_pci_device *device,
+                              uint8_t offset, uint32_t *value_out) {
+    if (!device || !value_out || (offset & 3u) != 0) return false;
+    *value_out = config_read(device->bus, device->device, device->function, offset);
+    return true;
+}
+
+bool aether_pci_write_config16(const struct aether_pci_device *device,
+                               uint8_t offset, uint16_t value) {
+    if (!device || (offset & 1u) != 0) return false;
+    uint32_t address = PCI_CONFIG_ENABLE | ((uint32_t)device->bus << 16) |
+        ((uint32_t)device->device << 11) | ((uint32_t)device->function << 8) |
+        ((uint32_t)offset & 0xfcu);
+    outl(PCI_ADDRESS_PORT, address);
+    __asm__ volatile("outw %0, %1" : : "a"(value),
+                     "Nd"((uint16_t)(PCI_DATA_PORT + (offset & 2u))));
+    return true;
+}
+
 static void record_function(uint8_t bus, uint8_t device, uint8_t function) {
     uint32_t identity = config_read(bus, device, function, 0);
     uint16_t vendor = (uint16_t)identity;

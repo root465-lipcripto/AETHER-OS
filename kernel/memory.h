@@ -24,6 +24,7 @@ void aether_memory_enable_zeroing(void);
 bool aether_memory_zeroing_selftest(void);
 uint64_t aether_page_alloc(void);
 uint64_t aether_page_alloc_from(uint64_t minimum_address);
+uint64_t aether_page_alloc_contiguous(uint32_t page_count);
 bool aether_page_free(uint64_t physical_address);
 
 #endif

@@ -79,11 +79,12 @@ This roadmap describes a staged path toward a usable independent operating syste
 ## Milestone 5 — Device path for development hardware
 
 - [x] Read PCI configuration mechanism #1 and report a bounded inventory without modifying device configuration. BIOS and UEFI smoke tests require at least one enumerated function.
-- Implement a documented virtual block/network device path (VirtIO is the initial emulator target).
+- [x] Implement a minimal documented legacy VirtIO PCI block path for synchronous 512-byte sector reads and writes; validate with a disposable QEMU disk and host-side persistence check.
+- Implement modern VirtIO PCI transport, broader queue/feature support, and a network device path.
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
-**Acceptance:** device IDs and resource ranges are logged; supported virtual storage and network devices pass functional tests; unknown devices remain untouched and are reported clearly.
+**Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, and host-side image persistence checks. The driver uses one synchronous queue and negotiates no optional features. Modern VirtIO transport, network devices, and physical devices remain open.
 
 ## Milestone 6 — Storage and system services
 

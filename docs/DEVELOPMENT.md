@@ -20,12 +20,16 @@ make e820-test  # force and verify the BIOS incomplete-map rejection path
 make uefi-build # requires mtools and dosfstools
 make uefi-test  # also requires QEMU and OVMF firmware
 make exception-test # requires QEMU, SeaBIOS, and OVMF; tests both boot paths
+make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
+make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU image
 make clean
 ```
 
 `make test` rebuilds the BIOS image, checks its structure, and compiles/runs host tests for BIOS/UEFI map normalization, reserved-over-usable overlap precedence, allocation above 1 GiB, and rejection of incomplete, partial, or overflowing firmware ranges. `make qemu-test` runs a time-limited BIOS boot with COM1 captured to `build/qemu-smoke.log`, requires the E820-backed allocator self-test, flips one embedded kernel byte to confirm stage 2 rejects the image before handoff, then boots an isolated image that forces the E820 continuation path at the 64-entry boundary. That last check verifies that an incomplete map reaches the kernel diagnostic and leaves the allocator disabled. `make e820-test` runs only that case. `make uefi-test` builds a FAT32 EFI image and boots it under OVMF, checks the kernel marker and firmware type, and requires the UEFI physical-page allocator to initialize and pass its allocate/free self-test; it also confirms rejection of empty, truncated, and altered kernel files. `make high-memory-test` runs BIOS and UEFI guests with 2 GiB RAM and requires successful high-page allocation and mappings above 1 GiB. Set `AETHER_QEMU=/absolute/path/to/qemu`, `AETHER_OVMF_CODE=/path/to/OVMF_CODE.fd`, and `AETHER_OVMF_VARS=/path/to/OVMF_VARS.fd` for local emulator bundles. Standard smoke tests use QEMU 11.1.3, SeaBIOS/OVMF, the `qemu64` CPU profile, and 256 MiB guest RAM; the high-memory test uses 2 GiB. QEMU's emulated `AuthenticAMD` identity is not physical-hardware evidence.
 
 `make exception-test` builds per-case BIOS and UEFI test artifacts under `build/exception-test/`, separate from normal build outputs. It requires vector 6 (`#UD`) and vector 0 (`#DE`) on both paths, general vector 14 (`#PF`) with CR2 `0x0000008000000000` on both paths, read-only 4 KiB write faults with CR2 `0x000000003f000000` on both paths, and vector 8 (`#DF`) with `DOUBLE FAULT IST=ok` on both paths. The dispatcher prints saved GPRs, RIP, CS, RFLAGS, and CR2 when relevant, then halts. No external IRQ is unmasked.
+
+`make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, reads it back, and checks the resulting host image bytes. The driver supports PCI ID `1af4:1001`, legacy I/O BAR registers, one queue, and synchronous 512-byte requests. It does not mount a filesystem, access host partitions, use modern VirtIO PCI capabilities, or handle interrupts. This is emulator evidence only.
 
 ## Run in QEMU
 

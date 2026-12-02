@@ -15,6 +15,7 @@ The project is being built as a long-running system, with small milestones that 
 | Kernel | Freestanding x86-64 C/Assembly, own GDT, exception IDT, TSS, double-fault IST stack, central BSS clear, VGA and COM1 output | `#UD`/`#DE`, `#PF`, and `#DF`/IST pass in BIOS and UEFI QEMU |
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
+| VirtIO block | Transitional/legacy PCI block device, one queue, synchronous 512-byte sector reads and writes | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Two isolated built-in tasks exchange bounded messages and exit through the syscall ABI | BIOS and UEFI QEMU self-tests passed; no general loader or preemption |
@@ -34,6 +35,7 @@ make qemu-test
 make e820-test # optional BIOS incomplete-map rejection case
 make exception-test # CPU exceptions and read-only page faults on BIOS and UEFI
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
+make virtio-blk-test # legacy VirtIO read/write against a disposable QEMU image
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

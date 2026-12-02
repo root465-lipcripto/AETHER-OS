@@ -246,6 +246,30 @@ uint64_t aether_page_alloc_from(uint64_t minimum_address) {
     return 0;
 }
 
+uint64_t aether_page_alloc_contiguous(uint32_t page_count) {
+    if (!initialized || page_count == 0 || page_count > AETHER_PAGE_COUNT ||
+        free_pages < page_count) return 0;
+    uint32_t run = 0;
+    uint32_t start = (uint32_t)(AETHER_LOW_RESERVED_LIMIT / AETHER_PAGE_SIZE);
+    for (uint32_t page = start; page < AETHER_PAGE_COUNT; ++page) {
+        if (bit_is_set(used_bitmap, page)) run = 0;
+        else if (++run == page_count) {
+            uint32_t first = page + 1u - page_count;
+            for (uint32_t allocated = first; allocated <= page; ++allocated) {
+                set_bit(used_bitmap, allocated);
+                set_bit(allocated_bitmap, allocated);
+                --free_pages;
+                if ((uint64_t)allocated * AETHER_PAGE_SIZE >= AETHER_HIGH_MEMORY_START)
+                    --free_pages_above_1g;
+                if (zero_allocated_pages)
+                    zero_page_contents((uint64_t)allocated * AETHER_PAGE_SIZE);
+            }
+            return (uint64_t)first * AETHER_PAGE_SIZE;
+        }
+    }
+    return 0;
+}
+
 void aether_memory_enable_zeroing(void) {
     zero_allocated_pages = initialized;
 }
