@@ -11,7 +11,14 @@ fi
 suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 image="$ROOT/build/afs-mount-$suffix.raw"
 corrupt="$ROOT/build/afs-mount-$suffix-corrupt.raw"
+payload="$ROOT/build/afs-payload-$suffix.bin"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
+python3 - "$payload" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(bytes((i * 17 + 3) & 0xff for i in range(9000)))
+PY
+python3 "$ROOT/tools/afs.py" put "$image" payload.bin "$payload"
 
 run_qemu() {
     local marker="$1" logfile="$2" status
@@ -37,6 +44,7 @@ run_qemu() {
 
 AETHER_TEST_AFS_MOUNT=1 "$ROOT/scripts/build.sh"
 run_qemu "AFS v1 read-only mount: PASS" "$ROOT/build/afs-mount.log" "$image"
+rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 python3 - "$image" "$corrupt" <<'PY'
 from pathlib import Path
 import sys

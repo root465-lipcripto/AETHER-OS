@@ -68,6 +68,63 @@ class AFSToolTests(unittest.TestCase):
         self.assertEqual(inspected["total_blocks"], (129 * 1024 * 1024) // 4096)
         self.assertGreater(inspected["free_blocks"], 0)
 
+    def test_put_file_updates_inode_directory_and_extent(self) -> None:
+        layout = self.format()
+        source = self.directory / "payload.bin"
+        payload = bytes((index * 17 + 3) & 0xff for index in range(9000))
+        source.write_bytes(payload)
+        result = json.loads(self.run_tool("put", str(self.image), "payload.bin",
+                                          str(source)).stdout)
+        self.assertEqual(result["size"], len(payload))
+        inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
+        self.assertEqual(inspected["file_count"], 1)
+        self.assertEqual(inspected["used_blocks"], 9)
+        data = self.image.read_bytes()
+        inode_offset = layout["inode_start"] * 4096 + (result["inode"] - 1) * 128
+        inode = data[inode_offset:inode_offset + 128]
+        extent_start = int.from_bytes(inode[48:56], "little")
+        extent_blocks = int.from_bytes(inode[56:64], "little")
+        self.assertEqual(extent_blocks, 3)
+        start = extent_start * 4096
+        self.assertEqual(data[start:start + len(payload)], payload)
+        self.assertEqual(data[start + len(payload):start + extent_blocks * 4096],
+                         bytes(extent_blocks * 4096 - len(payload)))
+
+    def test_empty_file_and_zero_length_reads_are_represented(self) -> None:
+        self.format()
+        source = self.directory / "empty"
+        source.write_bytes(b"")
+        self.run_tool("put", str(self.image), "empty", str(source))
+        inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
+        self.assertEqual(inspected["file_count"], 1)
+        self.assertEqual(inspected["used_blocks"], 6)
+
+    def test_put_allocates_non_overlapping_extents_for_multiple_files(self) -> None:
+        self.format()
+        first = self.directory / "first.bin"
+        second = self.directory / "second.bin"
+        first.write_bytes(b"A" * 5000)
+        second.write_bytes(b"B" * 1000)
+        self.run_tool("put", str(self.image), "first.bin", str(first))
+        self.run_tool("put", str(self.image), "second.bin", str(second))
+        inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
+        self.assertEqual(inspected["file_count"], 2)
+        self.assertEqual(inspected["used_blocks"], 9)
+
+    def test_put_refuses_duplicate_names_and_unsafe_targets(self) -> None:
+        self.format()
+        source = self.directory / "note.txt"
+        source.write_text("abc")
+        self.run_tool("put", str(self.image), "note.txt", str(source))
+        before = self.image.read_bytes()
+        self.run_tool("put", str(self.image), "note.txt", str(source), expected=1)
+        self.assertEqual(self.image.read_bytes(), before)
+        self.run_tool("put", str(self.image), "../escape", str(source), expected=1)
+        link = self.directory / "image-link.afs"
+        link.symlink_to(self.image)
+        self.run_tool("put", str(link), "other.txt", str(source), expected=1)
+        self.assertEqual(self.image.read_bytes(), before)
+
     def test_truncated_image_is_rejected(self) -> None:
         self.format()
         self.image.write_bytes(self.image.read_bytes()[:-1])

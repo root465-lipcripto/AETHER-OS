@@ -33,9 +33,9 @@ make clean
 
 `make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, reads it back, and checks the resulting host image bytes. The driver supports PCI ID `1af4:1001`, legacy I/O BAR registers, one queue, and synchronous 512-byte requests. It does not mount a filesystem, access host partitions, use modern VirtIO PCI capabilities, or handle interrupts. This is emulator evidence only.
 
-`make afs-test` runs host-side format/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image, while `inspect` and `check` validate it. The formatter refuses to overwrite existing files and does not accept block devices. See [AFS_V1.md](AFS_V1.md) for the current image layout and its limits.
+`make afs-test` runs host-side format/populate/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image; `python3 tools/afs.py put build/example.afs notes.txt ./notes.txt` adds a regular file to a validated image; `inspect` and `check` validate its metadata and file extents. `put` mutates the image in place and is not crash-atomic, so use disposable images. The formatter refuses to overwrite existing paths and neither command accepts a block device. See [AFS_V1.md](AFS_V1.md) for the layout and limits.
 
-`make afs-mount-test` uses a formatted disposable 1 MiB AFS image attached to QEMU as a legacy VirtIO block device. It requires a read-only root-metadata mount marker, then verifies that a second image with a corrupted superblock is rejected. The kernel does not expose file lookup or read/write operations yet.
+`make afs-mount-test` inserts a deterministic 9,000-byte payload into a disposable 1 MiB AFS image and attaches it to QEMU as a legacy VirtIO block device. The kernel test mounts read-only, finds the root-level file, reads it in multiple chunks across block boundaries, checks the bytes and EOF behavior, then verifies that a second image with a corrupted superblock is rejected. Kernel file writes and nested directories are not implemented.
 
 ## Run in QEMU
 

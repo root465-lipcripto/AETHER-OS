@@ -16,7 +16,7 @@ The project is being built as a long-running system, with small milestones that 
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
 | VirtIO block | Transitional/legacy PCI block device, one queue, synchronous 512-byte sector reads and writes | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
-| AFS v1 | Host format/inspect/check tools plus a kernel read-only root-metadata mount on VirtIO | Host corruption tests and QEMU mount/rejection pass; file APIs and writes not implemented |
+| AFS v1 | Host image tools and kernel read-only mount, root-directory lookup, bounded file reads | Host corruption tests and QEMU cross-block read/rejection pass; kernel writes and recovery not implemented |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Two isolated built-in tasks exchange bounded messages and exit through the syscall ABI | BIOS and UEFI QEMU self-tests passed; no general loader or preemption |
@@ -25,7 +25,7 @@ The project is being built as a long-running system, with small milestones that 
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
-The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. The kernel can validate and mount its initial root metadata read-only; filesystem file access and writes are not implemented.
+The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. The kernel mounts it read-only and can look up root files and read bounded byte ranges. Kernel writes and recovery are still pending.
 
 ## Build
 

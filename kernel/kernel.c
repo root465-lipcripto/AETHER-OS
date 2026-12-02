@@ -711,6 +711,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("AFS v1 read-only mount: PASS\n");
+            if (!aether_afs_file_selftest()) {
+                serial_puts("AETHER AFS FILE LOOKUP/READ FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AFS file lookup/read self-test: PASS\n");
 #else
             if (aether_afs_mount_readonly()) {
                 serial_puts("AETHER AFS CORRUPTION WAS ACCEPTED\n");

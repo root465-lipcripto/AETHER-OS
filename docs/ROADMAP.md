@@ -91,10 +91,11 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Specify AFS v1 on-disk layout before kernel writes; document that it is an initial, not yet frozen format.
 - [x] Implement host-side image formatting, inspection, and corruption tests before kernel writes are enabled.
 - [x] Mount and validate root metadata read-only from a VirtIO disk; verify malformed-image rejection in QEMU.
-- Add bounded file lookup/read operations, then bounded writes and crash-consistency checks.
+- [x] Add root-directory file lookup and bounded byte-range reads; validate cross-block reads and EOF from a QEMU VirtIO image.
+- Add kernel file creation/writes, free-space updates, and crash-consistency checks.
 - Define service startup, configuration, logs, and recovery modes.
 
-**Acceptance so far:** `make afs-test` formats and inspects temporary 1 MiB images; tests reject truncated and checksum-corrupted superblocks, bitmap, root inode, and directory. The formatter refuses existing paths and symlinks. `make afs-mount-test` proves a BIOS QEMU read-only root-metadata mount over VirtIO and rejection of a corrupted superblock. File lookup/data access, writes, and crash consistency remain open.
+**Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. The formatter refuses existing paths and symlinks. `make afs-mount-test` proves BIOS QEMU mount/rejection and byte-accurate reads of a 9,000-byte file across 4 KiB boundaries, including EOF. Kernel file writes, nested directories, and crash consistency remain open.
 
 ## Milestone 7 — User interaction
 

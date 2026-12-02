@@ -4,8 +4,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct aether_afs_file {
+    uint32_t inode_id;
+    uint64_t size;
+};
+
 bool aether_afs_mount_readonly(void);
 bool aether_afs_is_mounted(void);
 uint64_t aether_afs_block_count(void);
+bool aether_afs_file_lookup(const char *name, struct aether_afs_file *file_out);
+bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
+                          void *buffer, uint32_t capacity, uint32_t *bytes_read_out);
+bool aether_afs_file_selftest(void);
 
 #endif
