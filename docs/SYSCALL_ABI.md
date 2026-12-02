@@ -1,0 +1,18 @@
+# AETHER syscall ABI v1
+
+The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments use `RDI`, `RSI`, `RDX`, `R10`, `R8`, and `R9`. A normal result replaces `RAX`. Errors are negative AETHER error numbers. Other general registers are restored from the saved task frame.
+
+| Number | Operation | Arguments | Result |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION_GET` | none | ABI version (`1`) |
+| 1 | `CONSOLE_WRITE` | `RDI`: user buffer, `RSI`: byte length | bytes written, or a negative error |
+| 2 | `YIELD` | none | `0`; another runnable task may run first |
+| 3 | `IPC_SEND` | `RDI`: receiver handle, `RSI`: source buffer, `RDX`: byte length | bytes copied, or a negative error |
+| 4 | `IPC_RECEIVE` | `RDI`: writable destination, `RSI`: capacity | bytes copied, or a negative error |
+| 5 | `TASK_EXIT` | none | does not return |
+
+`CONSOLE_WRITE` accepts at most 256 bytes. For non-empty writes, the kernel checks user-window bounds and every mapped page before reading any byte. `IPC_SEND` and `IPC_RECEIVE` accept at most 64 bytes and copy through a one-message mailbox. They validate the complete user range and require writable mappings for receive destinations. Receive is nonblocking: an empty mailbox returns `-EAGAIN`; a send to a full mailbox also returns `-EAGAIN`. An unknown or unauthorized receiver handle returns `-EBADF`, an invalid user range returns `-EFAULT`, an oversized request returns `-E2BIG`, and an unknown syscall returns `-ENOSYS`.
+
+The current task service starts two built-in ring-3 test tasks with separate address-space roots. The kernel gives each task its peer handle in `R12`; send checks that handle against the sender's configured peer. The test verifies a bad handle, an unmapped send range, an oversized send, a two-way message exchange, cooperative yield, task exit, and successful release of task page tables and user code/stack frames. The BIOS and UEFI QEMU smoke suites require the task/IPC pass marker.
+
+The scheduler is single-CPU and cooperative: it switches only on yield and exit. If a task yields while it is the only runnable task, it resumes itself. The built-in pair and handles are fixed; there is no general task-creation syscall or validated executable loader. IPC does not block, queue multiple messages, or include sender metadata. Timer preemption, handle reuse/generation, synchronization, filesystem, network, and device services are not implemented.

@@ -1,0 +1,81 @@
+# AETHER OS
+
+AETHER OS is an experimental, independent x86-64 operating system project. Its kernel, boot path, system interfaces, and user environment are intended to be designed for AETHER rather than inherited from Linux, Windows, or a BSD system. It follows hardware and firmware standards where interoperability requires them.
+
+The project is being built as a long-running system, with small milestones that can be inspected and tested. The first milestone now boots a freestanding kernel through two original paths: a custom BIOS bootstrap and an AetherBoot UEFI application. Both paths enter 64-bit mode and report kernel and CPU information over COM1.
+
+## Current state
+
+**The BIOS and UEFI boot paths, memory foundation, CPL3 boundary, and a small cooperative scheduler with isolated IPC pass their current QEMU checks. Physical hardware remains untested.** QEMU’s `qemu64` profile reports `AuthenticAMD`; that is an emulated CPU identity, not proof from an AMD computer.
+
+| Component | Current evidence | State |
+| --- | --- | --- |
+| BIOS stage 1 | Custom 512-byte x86 bootstrap, BIOS extended disk reads | QEMU boot passed |
+| Stage 2 | Checks CPUID, creates a temporary identity map, enters long mode | QEMU boot passed |
+| Kernel | Freestanding x86-64 C/Assembly, own GDT, exception IDT, TSS, double-fault IST stack, central BSS clear, VGA and COM1 output | `#UD`/`#DE`, `#PF`, and `#DF`/IST pass in BIOS and UEFI QEMU |
+| UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
+| PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
+| Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
+| Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
+| Cooperative user tasks and IPC | Two isolated built-in tasks exchange bounded messages and exit through the syscall ABI | BIOS and UEFI QEMU self-tests passed; no general loader or preemption |
+| External interrupts, timers | Not implemented | Planned |
+| Filesystem, networking, graphics, applications | Not implemented | Planned |
+
+See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
+
+## Build
+
+Host prerequisites: Bash, GNU binutils (`as`, `ld`, `objcopy`), GCC with x86-64 freestanding support, Python 3, and standard core utilities. No third-party code or network download is required for the current build.
+
+```sh
+./scripts/build.sh
+make test
+make qemu-test
+make e820-test # optional BIOS incomplete-map rejection case
+make exception-test # CPU exceptions and read-only page faults on BIOS and UEFI
+make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
+```
+
+The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:
+
+```sh
+make uefi-build
+make uefi-test  # requires QEMU and OVMF
+```
+
+Set `AETHER_QEMU`, `AETHER_OVMF_CODE`, and `AETHER_OVMF_VARS` to use local emulator and firmware files. `make uefi-test` boots a disposable copy of the OVMF variable store and checks the serial marker, firmware type, NX/region self-tests, and rejection of empty, truncated, and altered kernel files.
+
+If `qemu-system-x86_64` is available:
+
+```sh
+./scripts/run-qemu.sh
+```
+
+The BIOS image uses a legacy boot path. Stage 1 loads one fixed 128-sector payload in two 64-sector BIOS reads. Stage 2 reserves its first 4 KiB and the embedded flat kernel uses the remaining 60 KiB. The separate UEFI image uses a FAT32 EFI System Partition and loads the kernel from a file, so it has no fixed kernel slot in that payload.
+
+The kernel replaces the firmware-provided code/data selectors with its own GDT, clears BSS, loads a TSS, and installs diagnostic handlers for the 32 architectural exception vectors. Double fault uses a dedicated IST stack. The bitmap allocator normalizes UEFI conventional-memory descriptors and BIOS E820 records, manages physical pages below 4 GiB, and runs allocation/free checks including high-page allocation when memory above 1 GiB exists. After the kernel-owned map is installed, new pages are cleared and checked after reuse. Reserved firmware ranges win overlaps. The kernel installs its own supervisor identity map through 4 GiB using 2 MiB pages, splits mappings into 4 KiB leaves, reclaims empty and coalesced leaf tables, and enables CR0.WP. NX is enabled on CPUs that advertise support. Kernel text is read-only executable, rodata is read-only NX, and data+BSS is read/write NX. User mappings default to NX and allow execution only by explicit policy. Address spaces share the supervisor kernel map and track up to 16 user regions with optional unmapped guards. A shared 64 MiB kernel arena supports up to 16 guarded read-only or read/write NX regions and protects the identity alias of read-only pages. The aligned kernel heap grows over those regions, coalesces freed blocks, and releases empty secondary regions. QEMU tests verify section permissions, region guards and lifetime, heap growth/reclamation, user NX instruction faults, and separate data in equal virtual addresses across two roots. Syscall ABI v1 provides a version query, bounded COM1 output, cooperative yield, bounded IPC send/receive, and task exit. Two built-in user tasks run with separate address-space roots and exchange a one-slot message each way; this is not yet a general executable loader or general task-creation service. The scheduler runs only when a task yields or exits; timer preemption is not implemented. NX is a CPU requirement; physical memory above 4 GiB remains unmanaged. BIOS E820 enumeration is capped at 64 records and an incomplete map disables the allocator. Ordinary images are not built with deliberate faults. Maskable external interrupts remain disabled; controller and timer support are not implemented yet.
+
+## Hardware direction
+
+The initial CPU target is AMD64/x86-64, with AMD processors as the first physical-hardware validation target. The first direct-hardware milestone will use a conservative x86-64 CPU feature baseline and a firmware-provided framebuffer before attempting native AMD GPU acceleration. A CPU being AMD64-compatible does not provide a GPU, Wi-Fi, storage, ACPI, or USB driver automatically.
+
+Do not write either image to a physical disk or attempt to install it on a computer yet. QEMU/OVMF does not validate a real motherboard, AMD CPU configuration, graphics output, storage, or recovery path. Future hardware trials need a separately reviewed removable-media workflow and recovery plan.
+
+## Design boundaries
+
+- The kernel and AETHER services are original project code; standards such as x86-64, BIOS/UEFI, PCIe, ACPI, Ethernet, IP, and HTTP are compatibility contracts, not borrowed operating-system implementations.
+- The UEFI executable will necessarily use the PE/COFF container understood by UEFI firmware. That format does not make it a Windows program.
+- A web browser, TLS, a complete network stack, graphics drivers, and a general-purpose desktop are large later milestones. They are not represented as working in the current build.
+- The proposed component names and format names remain provisional until their specifications and implementations stabilize.
+- A project license has not been selected yet.
+
+## Repository layout
+
+```text
+boot/       BIOS bootstrap source and linker layouts
+uefi/       minimal UEFI ABI declarations and original firmware loader
+kernel/     freestanding kernel entry point and initial C kernel
+docs/       architecture, development, status, and milestone notes
+scripts/    local build, image checks, and emulator smoke tests
+build/      generated artifacts; ignored by Git
+```

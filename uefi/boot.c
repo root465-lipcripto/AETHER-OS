@@ -1,0 +1,250 @@
+#include "efi_min.h"
+#include "../kernel/boot_info.h"
+#include "../kernel/image_format.h"
+
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+#ifndef AETHER_KERNEL_MEMORY_SIZE
+#define AETHER_KERNEL_MEMORY_SIZE 0x5000u
+#endif
+#ifndef AETHER_KERNEL_HEADER_OFFSET
+#define AETHER_KERNEL_HEADER_OFFSET 0u
+#endif
+
+static struct efi_guid loaded_image_guid = {
+    0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
+};
+static struct efi_guid simple_fs_guid = {
+    0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
+};
+static struct efi_guid file_info_guid = {
+    0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
+};
+static efi_char16 kernel_path[] = {
+    '\\', 'A', 'E', 'T', 'H', 'E', 'R', '\\', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', 0
+};
+static efi_char16 boot_message[] = {'A','E','T','H','E','R',' ','U','E','F','I',' ','B','O','O','T','\r','\n',0};
+static efi_char16 handoff_message[] = {'L','o','a','d','i','n','g',' ','k','e','r','n','e','l',' ','a','n','d',' ','e','x','i','t','i','n','g',' ','b','o','o','t',' ','s','e','r','v','i','c','e','s','\r','\n',0};
+static efi_char16 error_message[] = {'A','E','T','H','E','R',' ','U','E','F','I',' ','l','o','a','d',' ','f','a','i','l','e','d','\r','\n',0};
+static const char debug_digits[] = "0123456789abcdef";
+
+
+static inline void io_out8(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+static void debug_init(void) {}
+static void debug_puts(const char *s) {
+    while (*s) io_out8(0xe9u, (uint8_t)*s++);
+}
+static void debug_hex(efi_status status) {
+    debug_puts(" status=0x");
+    for (int shift = 60; shift >= 0; shift -= 4) debug_puts((char[]){debug_digits[(status >> shift) & 15u], 0});
+    debug_puts("\r\n");
+}
+
+static efi_status output(struct efi_system_table *st, efi_char16 *message) {
+    return st->console_out->output_string(st->console_out, message);
+}
+
+static efi_status allocate_pages(struct efi_boot_services *bs, efi_uintn pages, uint64_t *address) {
+    efi_allocate_pages_fn fn = (efi_allocate_pages_fn)bs->slots[EFI_BS_ALLOCATE_PAGES];
+    return fn(EFI_ALLOCATE_ANY_PAGES, EFI_LOADER_DATA, pages, address);
+}
+
+static void zero_bytes(void *memory, efi_uintn size) {
+    volatile uint8_t *p = (volatile uint8_t *)memory;
+    for (efi_uintn i = 0; i < size; ++i) p[i] = 0;
+}
+
+static uint32_t kernel_image_hash(const uint8_t *image, efi_uintn size) {
+    uint32_t hash = UINT32_C(0x811c9dc5);
+    const efi_uintn hash_begin = AETHER_KERNEL_HEADER_OFFSET + AETHER_KERNEL_IMAGE_HASH_OFFSET;
+    const efi_uintn hash_end = hash_begin + sizeof(uint32_t);
+    for (efi_uintn i = 0; i < size; ++i) {
+        uint8_t byte = (i >= hash_begin && i < hash_end) ? 0u : image[i];
+        hash = (hash ^ byte) * UINT32_C(0x01000193);
+    }
+    return hash;
+}
+
+static int validate_kernel_image(const void *buffer, efi_uintn file_size,
+                                 efi_uintn memory_size) {
+    const efi_uintn header_end = AETHER_KERNEL_HEADER_OFFSET + sizeof(struct aether_kernel_image_header);
+    if (file_size < header_end) return 0;
+    const uint8_t *image = (const uint8_t *)buffer;
+    const struct aether_kernel_image_header *header =
+        (const struct aether_kernel_image_header *)(const void *)(image + AETHER_KERNEL_HEADER_OFFSET);
+    return header->magic == AETHER_KERNEL_IMAGE_MAGIC &&
+           header->version == AETHER_KERNEL_IMAGE_VERSION &&
+           header->header_size == sizeof(*header) &&
+           header->architecture == AETHER_KERNEL_ARCH_X86_64 &&
+           header->flags == 0 && header->file_size == file_size &&
+           header->memory_size == memory_size && header->entry_offset == 0 &&
+           header->reserved == 0 && header->image_hash == kernel_image_hash(image, file_size);
+}
+
+static efi_status get_kernel_file(struct efi_system_table *st, efi_handle image,
+                                  void **kernel_buffer, efi_uintn *kernel_size) {
+    struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
+    efi_handle_protocol_fn handle_protocol = (efi_handle_protocol_fn)bs->slots[EFI_BS_HANDLE_PROTOCOL];
+    efi_allocate_pool_fn allocate_pool = (efi_allocate_pool_fn)bs->slots[EFI_BS_ALLOCATE_POOL];
+    struct efi_loaded_image_protocol *loaded = 0;
+    struct efi_simple_file_system_protocol *fs = 0;
+    struct efi_file_protocol *root = 0, *kernel = 0;
+    struct efi_file_info *info = 0;
+    void *info_buffer = 0;
+    efi_uintn info_size = 0;
+    efi_status status;
+
+    status = handle_protocol(image, &loaded_image_guid, (void **)&loaded);
+    if (status & EFI_ERROR_BIT) { debug_puts("LoadedImage protocol failed\r\n"); return status; }
+    status = handle_protocol(loaded->device_handle, &simple_fs_guid, (void **)&fs);
+    if (status & EFI_ERROR_BIT) { debug_puts("SimpleFileSystem protocol failed\r\n"); return status; }
+    status = fs->open_volume(fs, &root);
+    if (status & EFI_ERROR_BIT) { debug_puts("OpenVolume failed\r\n"); return status; }
+    status = root->open(root, &kernel, kernel_path, EFI_FILE_MODE_READ, 0);
+    if (status & EFI_ERROR_BIT) { debug_puts("Kernel file open failed\r\n"); root->close(root); return status; }
+
+    status = kernel->get_info(kernel, &file_info_guid, &info_size, 0);
+    if (status != EFI_BUFFER_TOO_SMALL || info_size < sizeof(struct efi_file_info)) {
+        debug_puts("Kernel GetInfo sizing failed\r\n");
+        status = EFI_ERROR_BIT | 2u;
+        goto cleanup;
+    }
+    status = allocate_pool(EFI_LOADER_DATA, info_size, &info_buffer);
+    if (status & EFI_ERROR_BIT) { debug_puts("File info allocation failed\r\n"); goto cleanup; }
+    info = (struct efi_file_info *)info_buffer;
+    status = kernel->get_info(kernel, &file_info_guid, &info_size, info);
+    if (status & EFI_ERROR_BIT) { debug_puts("Kernel GetInfo failed\r\n"); goto cleanup; }
+    if (info->file_size > EFI_MAX_KERNEL_FILE) {
+        status = EFI_ERROR_BIT | 2u;
+        goto cleanup;
+    }
+    if (info->file_size == 0) {
+        debug_puts("Kernel image rejected: empty file\r\n");
+        status = EFI_ERROR_BIT | 2u;
+        goto cleanup;
+    }
+
+    *kernel_size = (efi_uintn)info->file_size;
+    status = allocate_pool(EFI_LOADER_DATA, *kernel_size, kernel_buffer);
+    if (status & EFI_ERROR_BIT) { debug_puts("Kernel buffer allocation failed\r\n"); goto cleanup; }
+    efi_uintn bytes_read = *kernel_size;
+    status = kernel->read(kernel, &bytes_read, *kernel_buffer);
+    if ((status & EFI_ERROR_BIT) || bytes_read != *kernel_size) {
+        debug_puts("Kernel file read failed\r\n");
+        if (!(status & EFI_ERROR_BIT)) status = EFI_ERROR_BIT | 2u;
+        goto cleanup;
+    }
+
+cleanup:
+    if (info_buffer) ((efi_status (EFIAPI *)(void *))bs->slots[6])(info_buffer);
+    kernel->close(kernel);
+    root->close(root);
+    return status;
+}
+
+static efi_status capture_memory_map(struct efi_boot_services *bs,
+                                     void **map_buffer, efi_uintn *map_size,
+                                     efi_uintn *map_key, efi_uintn *descriptor_size,
+                                     uint32_t *descriptor_version) {
+    efi_get_memory_map_fn get_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
+    efi_allocate_pool_fn allocate_pool = (efi_allocate_pool_fn)bs->slots[EFI_BS_ALLOCATE_POOL];
+    efi_uintn needed = 0;
+    efi_status status = get_map(&needed, 0, map_key, descriptor_size, descriptor_version);
+    if (status != EFI_BUFFER_TOO_SMALL || *descriptor_size == 0) return EFI_ERROR_BIT | 2u;
+
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        efi_uintn capacity = needed + (*descriptor_size * 8u);
+        if (*map_buffer) ((efi_status (EFIAPI *)(void *))bs->slots[6])(*map_buffer);
+        status = allocate_pool(EFI_LOADER_DATA, capacity, map_buffer);
+        if (status & EFI_ERROR_BIT) return status;
+        *map_size = capacity;
+        status = get_map(map_size, *map_buffer, map_key, descriptor_size, descriptor_version);
+        if (status == EFI_SUCCESS) return status;
+        if (status != EFI_BUFFER_TOO_SMALL) return status;
+        needed = *map_size;
+    }
+    return EFI_ERROR_BIT | 9u;
+}
+
+__attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_table *st) {
+    struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
+    efi_get_memory_map_fn get_memory_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
+    efi_exit_boot_services_fn exit_boot_services = (efi_exit_boot_services_fn)bs->slots[EFI_BS_EXIT_BOOT_SERVICES];
+    void *kernel_file = 0, *memory_map = 0;
+    efi_uintn kernel_file_size = 0, map_size = 0, map_key = 0, descriptor_size = 0;
+    uint32_t descriptor_version = 0;
+    uint64_t kernel_address = 0, boot_info_address = 0;
+    efi_status status;
+
+    debug_init();
+    debug_puts("AETHER EFI entry\r\n");
+    (void)output(st, boot_message);
+    debug_puts("Opening kernel file\r\n");
+    status = get_kernel_file(st, image, &kernel_file, &kernel_file_size);
+    if (status & EFI_ERROR_BIT) { debug_puts("Kernel file stage failed"); debug_hex(status); (void)output(st, error_message); return status; }
+    debug_puts("Kernel file read\r\n");
+
+    /* The linked kernel uses a 16 KiB bootstrap stack beyond its file image. */
+    const efi_uintn kernel_memory_size = AETHER_KERNEL_MEMORY_SIZE;
+    if (!validate_kernel_image(kernel_file, kernel_file_size, kernel_memory_size)) {
+        debug_puts("Kernel image rejected: header, bounds, or hash mismatch\r\n");
+        (void)output(st, error_message);
+        return EFI_ERROR_BIT | 2u;
+    }
+    if (kernel_file_size > kernel_memory_size) {
+        (void)output(st, error_message);
+        return EFI_ERROR_BIT | 2u;
+    }
+    const efi_uintn kernel_pages = (kernel_memory_size + EFI_PAGE_SIZE - 1u) / EFI_PAGE_SIZE;
+    status = allocate_pages(bs, kernel_pages, &kernel_address);
+    if (status & EFI_ERROR_BIT) { debug_puts("Kernel page allocation failed"); debug_hex(status); (void)output(st, error_message); return status; }
+    debug_puts("Kernel pages allocated\r\n");
+    zero_bytes((void *)(uintptr_t)kernel_address, kernel_pages * EFI_PAGE_SIZE);
+    for (efi_uintn i = 0; i < kernel_file_size; ++i)
+        ((uint8_t *)(uintptr_t)kernel_address)[i] = ((uint8_t *)kernel_file)[i];
+    ((efi_status (EFIAPI *)(void *))bs->slots[6])(kernel_file);
+
+    status = allocate_pages(bs, 1, &boot_info_address);
+    if (status & EFI_ERROR_BIT) { (void)output(st, error_message); return status; }
+    struct aether_boot_info *info = (struct aether_boot_info *)(uintptr_t)boot_info_address;
+    zero_bytes(info, EFI_PAGE_SIZE);
+    info->magic = AETHER_BOOT_INFO_MAGIC;
+    info->version = AETHER_BOOT_INFO_VERSION;
+    info->size = sizeof(*info);
+    info->firmware_type = AETHER_FIRMWARE_UEFI;
+    info->kernel_address = kernel_address;
+    info->kernel_file_size = kernel_file_size;
+    info->kernel_memory_size = kernel_memory_size;
+
+    (void)output(st, handoff_message);
+    status = capture_memory_map(bs, &memory_map, &map_size, &map_key,
+                               &descriptor_size, &descriptor_version);
+    if (status & EFI_ERROR_BIT) { debug_puts("Memory map stage failed"); debug_hex(status); (void)output(st, error_message); return status; }
+    debug_puts("Memory map captured\r\n");
+    info->memory_map_address = (uint64_t)(uintptr_t)memory_map;
+    info->memory_map_size = map_size;
+    info->memory_descriptor_size = descriptor_size;
+    info->memory_descriptor_version = descriptor_version;
+
+    debug_puts("ExitBootServices\r\n");
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        status = exit_boot_services(image, map_key);
+        if (status == EFI_SUCCESS) break;
+        if (attempt == 3) { debug_puts("ExitBootServices failed"); debug_hex(status); return status; }
+        status = get_memory_map(&map_size, memory_map, &map_key,
+                                &descriptor_size, &descriptor_version);
+        if (status & EFI_ERROR_BIT) return status;
+        info->memory_map_size = map_size;
+        info->memory_descriptor_size = descriptor_size;
+        info->memory_descriptor_version = descriptor_version;
+    }
+
+    debug_puts("Boot services exited; jumping to kernel\r\n");
+    /* UEFI x64 boot services use identity mappings until the OS changes them. */
+    typedef void (__attribute__((sysv_abi)) *kernel_entry_fn)(struct aether_boot_info *);
+    kernel_entry_fn entry = (kernel_entry_fn)(uintptr_t)kernel_address;
+    entry(info);
+    for (;;) __asm__ volatile("cli; hlt");
+}

@@ -1,0 +1,19 @@
+#ifndef AETHER_KERNEL_TASK_H
+#define AETHER_KERNEL_TASK_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "interrupts.h"
+#include "vm.h"
+
+bool aether_task_prepare(void);
+struct aether_exception_frame *aether_task_dispatch(
+    struct aether_exception_frame *frame);
+bool aether_task_active(void);
+bool aether_task_test_passed(void);
+const struct aether_vm_space *aether_task_address_space(void);
+uintptr_t aether_task_kernel_stack_top(void);
+uint64_t aether_task_first_entry(void);
+uint64_t aether_task_first_user_stack(void);
+
+#endif

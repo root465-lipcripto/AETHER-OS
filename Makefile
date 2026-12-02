@@ -1,0 +1,31 @@
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test clean
+
+build:
+	./scripts/build.sh
+
+test: build
+	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 129*512; print("image structure smoke check passed")'
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/memory.c tests/test_memory.c -o build/test-memory
+	./build/test-memory
+
+qemu-test: build
+	./scripts/test-qemu.sh
+	./scripts/test-e820-truncation.sh
+
+e820-test:
+	./scripts/test-e820-truncation.sh
+
+uefi-build:
+	./scripts/build-uefi.sh
+
+uefi-test: uefi-build
+	./scripts/test-uefi.sh
+
+exception-test:
+	./scripts/test-exceptions.sh
+
+high-memory-test: build uefi-build
+	./scripts/test-high-memory.sh
+
+clean:
+	rm -f build/*

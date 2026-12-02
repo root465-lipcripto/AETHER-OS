@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="${AETHER_BUILD_DIR:-$ROOT/build}"
+TEST_EXCEPTION="${AETHER_TEST_EXCEPTION:-0}"
+TEST_E820_TRUNCATED="${AETHER_TEST_E820_TRUNCATED:-0}"
+PAYLOAD_SECTORS=128
+PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
+STAGE2_CAPACITY=4096
+KERNEL_PAYLOAD_OFFSET=$STAGE2_CAPACITY
+KERNEL_CAPACITY=$((PAYLOAD_BYTES - KERNEL_PAYLOAD_OFFSET))
+mkdir -p "$BUILD"
+
+for tool in as ld objcopy; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 1; }
+done
+command -v gcc >/dev/null 2>&1 || { echo "missing required tool: gcc" >&2; exit 1; }
+
+as --32 -o "$BUILD/boot.o" "$ROOT/boot/boot.S"
+ld -m elf_i386 -T "$ROOT/boot/boot.ld" --oformat binary -o "$BUILD/boot.bin" "$BUILD/boot.o"
+boot_size=$(stat -c %s "$BUILD/boot.bin")
+if [[ "$boot_size" -ne 512 ]]; then
+    echo "stage 1 must be exactly 512 bytes, got $boot_size" >&2
+    exit 1
+fi
+
+as --64 -o "$BUILD/kernel-entry.o" "$ROOT/kernel/entry.S"
+as --64 -o "$BUILD/kernel-interrupts.o" "$ROOT/kernel/interrupts.S"
+as --64 -o "$BUILD/kernel-user-test.o" "$ROOT/kernel/user_test.S"
+as --64 -o "$BUILD/kernel-task-test.o" "$ROOT/kernel/task_test.S"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
+    -nostdlib -c "$ROOT/kernel/kernel.c" \
+    -o "$BUILD/kernel.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/memory.c" \
+    -o "$BUILD/kernel-memory.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/vm.c" \
+    -o "$BUILD/kernel-vm.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/heap.c" \
+    -o "$BUILD/kernel-heap.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/task.c" \
+    -o "$BUILD/kernel-task.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/pci.c" \
+    -o "$BUILD/kernel-pci.o"
+ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
+    -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-interrupts.o" \
+    "$BUILD/kernel-user-test.o" \
+    "$BUILD/kernel-task-test.o" \
+    "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
+    "$BUILD/kernel-heap.o" "$BUILD/kernel-task.o" "$BUILD/kernel-pci.o"
+objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
+python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
+    > "$BUILD/kernel-layout.txt"
+read -r kernel_header_offset kernel_size kernel_memory_size kernel_entry_offset \
+    < "$BUILD/kernel-layout.txt"
+kernel_size=$(stat -c %s "$BUILD/kernel.bin")
+if [[ "$kernel_size" -eq 0 || "$kernel_size" -gt "$KERNEL_CAPACITY" ]]; then
+    echo "BIOS payload reserves $KERNEL_CAPACITY bytes for the kernel; got $kernel_size bytes" >&2
+    exit 1
+fi
+
+stage2_test_symbols=()
+if [[ "$TEST_E820_TRUNCATED" == 1 ]]; then
+    stage2_test_symbols+=(--defsym AETHER_TEST_E820_TRUNCATED=1)
+fi
+as --32 "${stage2_test_symbols[@]}" --defsym KERNEL_SIZE="$kernel_size" \
+    --defsym KERNEL_PAYLOAD_PHYS="$((0x8000 + KERNEL_PAYLOAD_OFFSET))" \
+    --defsym KERNEL_PAYLOAD_SEGMENT="$((0x800 + KERNEL_PAYLOAD_OFFSET / 16))" \
+    --defsym KERNEL_HEADER_OFFSET="$kernel_header_offset" \
+    --defsym KERNEL_MEMORY_SIZE="$kernel_memory_size" \
+    -o "$BUILD/stage2.o" "$ROOT/boot/stage2.S"
+ld -m elf_i386 -T "$ROOT/boot/stage2.ld" --oformat binary -o "$BUILD/stage2.raw" "$BUILD/stage2.o"
+stage2_size=$(stat -c %s "$BUILD/stage2.raw")
+if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then
+    echo "stage 2 code exceeds its reserved $STAGE2_CAPACITY bytes ($stage2_size bytes)" >&2
+    exit 1
+fi
+
+# Stage 1 reads one fixed 128-sector payload. Stage 2 reserves 8 sectors and
+# the remaining 120 sectors carry the embedded kernel image.
+truncate -s "$PAYLOAD_BYTES" "$BUILD/stage2.bin"
+dd if="$BUILD/stage2.raw" of="$BUILD/stage2.bin" conv=notrunc status=none
+dd if="$BUILD/kernel.bin" of="$BUILD/stage2.bin" bs=1 seek="$KERNEL_PAYLOAD_OFFSET" conv=notrunc status=none
+printf '%s\n' "$KERNEL_PAYLOAD_OFFSET" > "$BUILD/kernel-payload-offset.txt"
+image="$BUILD/AETHER.img"
+cat "$BUILD/boot.bin" "$BUILD/stage2.bin" > "$image"
+
+python3 - "$image" "$BUILD/kernel.bin" "$BUILD/kernel-payload-offset.txt" <<'PY'
+from pathlib import Path
+import sys
+image = Path(sys.argv[1]).read_bytes()
+kernel = Path(sys.argv[2]).read_bytes()
+offset = int(Path(sys.argv[3]).read_text())
+assert len(image) == (1 + 128) * 512, "unexpected image length"
+assert image[510:512] == b"\x55\xaa", "missing BIOS boot signature"
+assert image[512:512 + offset].rstrip(b"\0") != b"", "stage 2 is empty"
+assert image[512 + offset:512 + offset + len(kernel)] == kernel, "embedded kernel payload mismatch"
+print("Image layout OK: 1 boot sector + 128 payload sectors (stage 2 + embedded kernel)")
+PY
+
+printf 'Built %s (%s bytes; kernel %s bytes)\n' "$image" "$(stat -c %s "$image")" "$kernel_size"

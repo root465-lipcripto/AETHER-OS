@@ -1,0 +1,120 @@
+# AETHER OS roadmap
+
+This roadmap describes a staged path toward a usable independent operating system. A feature moves to **implemented** only when source exists and its acceptance checks have passed. Physical-hardware support is not inferred from a successful emulator run.
+
+## Milestone 0 — Bootstrap proof of life
+
+**Status: built and booted in QEMU; physical-hardware verification pending.**
+
+- [x] Custom BIOS stage 1 and stage 2.
+- [x] Load a freestanding x86-64 kernel without GRUB or a host OS loader.
+- [x] Check long mode, PAE, and 2 MiB page support before switching modes.
+- [x] Enter 64-bit mode and show kernel/CPU information through VGA text memory.
+- [x] Produce a raw disk image and validate its boot signature and layout.
+- [x] Emit a minimal serial marker at kernel entry for machine-readable smoke tests.
+- [x] Boot under QEMU and capture a passing COM1 serial smoke test.
+- [ ] Boot on a physical AMD-based machine (after safe test-media workflow exists).
+
+## Milestone 1 — Modern firmware and observable boot
+
+**Status: the UEFI kernel handoff boots in QEMU/OVMF; broader acceptance remains open.**
+
+- [x] Build a separate AetherBoot UEFI x86-64 application and FAT EFI System Partition image.
+- [x] Read and validate a versioned kernel image header, exact bounds, and accidental-corruption hash.
+- [x] Reject empty, truncated, and altered kernel files in QEMU/OVMF before the handoff.
+- [x] Pass a versioned boot-information structure.
+- [x] Obtain, preserve, validate, and report conventional-memory descriptors from the UEFI memory map.
+- [x] Report firmware mode and CPU vendor over serial.
+- [ ] Define stable machine-readable boot failure codes.
+- [ ] Hand off and use the firmware framebuffer.
+- Keep a BIOS image only if it remains useful for compatibility and testing.
+
+**Acceptance:** QEMU/OVMF boots the kernel and reports firmware, CPU, and conventional memory; empty, truncated, and altered images are rejected. Repeated clean boots, broader malformed-header cases, and framebuffer handoff still need dedicated checks. BIOS QEMU also rejects an altered embedded kernel before the jump.
+
+## Milestone 2 — CPU foundation
+
+**Status: GDT/TSS/IDT path, central BSS initialization, kernel-owned page tables, CR0.WP, and diagnostic exception panic implemented. Targeted QEMU coverage passes for `#UD`/`#DE`, `#PF`, and `#DF`/IST on BIOS+UEFI.**
+
+- Define the supported x86-64 baseline and CPUID policy.
+- [x] Install an AETHER GDT, TSS, IDT exception gates, and dedicated double-fault IST stack.
+- [x] Clear the linker-defined BSS before selecting the kernel stack.
+- [x] Report deliberate invalid-opcode and divide-error exceptions with register context over COM1 in BIOS and UEFI QEMU.
+- [x] Report a page fault and CR2 value in BIOS QEMU.
+- [x] Trigger a double fault in BIOS QEMU and confirm its frame is on the dedicated IST stack.
+- [x] Replace reliance on inherited firmware page tables with a kernel-owned identity map and verify `#PF`/`#DF` delivery plus IST under OVMF.
+- [ ] Install external interrupt gates and controller handling before unmasking IRQs.
+- Add UART output, timer support, and local APIC support with a safe fallback.
+- Parse ACPI tables with bounds checks; keep firmware tables read-only.
+- Start with one CPU. Add SMP only after locking and interrupt behavior are specified.
+
+**Acceptance so far:** QEMU/SeaBIOS and QEMU/OVMF delivered `#UD` (`vector=6`), `#DE` (`vector=0`), general `#PF` (`vector=14`, expected CR2), a read-only 4 KiB write `#PF`, and `#DF` (`vector=8`) with `DOUBLE FAULT IST=ok`. Remaining exception types, timer stability, and AMD physical hardware remain unverified.
+
+## Milestone 3 — Memory and isolation
+
+- [x] Build an initial physical page allocator from UEFI conventional-memory descriptors and BIOS E820 records; reserve bootstrap/kernel allocations and test allocate/free/double-free behavior at startup.
+- [x] Zero every allocated physical page after the kernel-owned map is active; verify page reuse below and above 1 GiB.
+- [x] Normalize both firmware descriptor formats into one versioned AETHER memory-region format and reject incomplete BIOS E820 enumeration; a QEMU test forces the stage-2 64-entry truncation path and verifies allocator shutdown.
+- [x] Replace firmware page tables with kernel-owned 2 MiB identity maps through 4 GiB; enable supervisor write protection.
+- [x] Split a large mapping into 4 KiB pages and implement supervisor map, unmap, and translation operations; test TLB invalidation, read-only write faults, empty-leaf reclamation, and coalescing back to a large page.
+- [x] Extend the bitmap allocator and identity map through 4 GiB; verify physical allocation above 1 GiB and high virtual mappings in BIOS and UEFI QEMU with 2 GiB guests.
+- [x] Create independent page-table roots that share the supervisor kernel map; map/unmap user pages and reclaim private tables on teardown.
+- [x] Enter a minimal CPL3 test image, return from `int 0x80`, recover from an unmapped stack-guard `#PF`, then verify a user-mode read from a supervisor page raises `#PF` with the expected CR2 and protection bits.
+- [x] Track bounded user virtual-memory regions per address space, enforce read-only/read-write mappings, reserve optional unmapped guard pages, and release regions with caller-owned frames preserved.
+- [x] Enable NX from CPUID/EFER, protect static kernel sections, and implement guarded read-only/read-write kernel regions that are always NX.
+- [x] Add an aligned kernel heap over guarded NX regions, with splitting, coalescing, bounded growth, zeroed allocation, and reclamation of empty secondary regions.
+- Add a validated executable loader and a general user task model.
+
+**Acceptance so far:** the version 1 common region representation contains 95 regions under QEMU/OVMF and 7 under QEMU/SeaBIOS with 256 MiB guests. Both pass the 32-round, 16-page allocation/free self-test and reject invalid frees. Host tests cover high physical allocation at 1 GiB, reserved BIOS/UEFI ranges winning overlaps, and rejection of incomplete, partial, or overflowing maps. A separate QEMU image forces the BIOS 64-entry cap branch and confirms allocator shutdown. BIOS and UEFI 2 GiB guests each report free pages above 1 GiB; startup tests allocate and free a high physical page, clear it on reuse, map a high virtual page, and verify the 4 GiB map boundary. Both firmware paths split a large page, update the TLB, coalesce uniform entries, reclaim empty leaf tables, and pass read-only fault checks. Address-space tests create two roots sharing supervisor kernel mappings and verify separate data. The CPL3 self-test queries syscall ABI v1, checks invalid and oversized writes plus an unknown call, writes a message through the bounded console syscall, executes from a user executable page, stores to a user NX page, and returns through `int 0x80`, recovers from a read fault on its unmapped stack guard, proves an instruction-fetch fault on NX data, then proves a supervisor-page read faults with user protection bits and CR2 at 1 MiB. BIOS and UEFI runs, including 2 GiB guests, verify these transitions. NX is a CPU prerequisite. Kernel text is read-only/executable, rodata read-only/NX, and data+BSS read/write/NX. The kernel heap grows over guarded regions, aligns allocations to 16 bytes, coalesces freed adjacent blocks, reclaims empty secondary regions, and tests allocation errors and zeroing. A shared 64 MiB high kernel arena supports up to 16 owned read-only or read/write regions with one-page guards and NX; read-only mappings also protect their identity aliases. Physical memory above 4 GiB is unmanaged; a built-in cooperative task/IPC test now exists, but general task creation and a validated executable loader do not.
+
+## Milestone 4 — Kernel services and process model
+
+- [x] Define and verify initial syscall ABI v1 with version query, bounded console output, and checked error returns for the built-in CPL3 address space.
+- [x] Specify a bounded one-message IPC mailbox and peer-handle checks for the built-in task pair.
+- [x] Add cooperative yield/exit switching between two isolated built-in user tasks; defer preemption until timer and context-switch tests exist.
+- [ ] Add a validated executable loader and general task creation/reaping APIs.
+- Move drivers and services out of the kernel when the isolation model supports it.
+
+**Acceptance evidence:** BIOS and UEFI QEMU runs switch between two distinct address-space roots, reject an invalid handle, unmapped send range, and oversized message, exchange 8-byte messages both ways, exit both tasks, and require successful release of their page tables and user code/stack frames. The task pair is built into the kernel; general task loading, blocking IPC, handle reuse, and timer preemption remain open.
+
+## Milestone 5 — Device path for development hardware
+
+- [x] Read PCI configuration mechanism #1 and report a bounded inventory without modifying device configuration. BIOS and UEFI smoke tests require at least one enumerated function.
+- Implement a documented virtual block/network device path (VirtIO is the initial emulator target).
+- Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
+- Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
+
+**Acceptance:** device IDs and resource ranges are logged; supported virtual storage and network devices pass functional tests; unknown devices remain untouched and are reported clearly.
+
+## Milestone 6 — Storage and system services
+
+- Specify AFS on-disk layout before writing a formatter.
+- Implement a host-side image inspection/formatting tool and corruption tests before kernel writes are enabled.
+- Add a read-only mount, then bounded write operations and crash-consistency checks.
+- Define service startup, configuration, logs, and recovery modes.
+
+**Acceptance:** images can be formatted, inspected, and checked without mounting or modifying a host filesystem; kernel tests cover truncated, malformed, and interrupted metadata updates.
+
+## Milestone 7 — User interaction
+
+- Build a shell with a small documented grammar and a useful serial/console mode.
+- Add input, a framebuffer console, and then a 2D compositor and window protocol.
+- Build the file manager, settings, and editor on a documented UI toolkit.
+
+**Acceptance:** core tools work without a browser or network; UI services can restart without corrupting kernel state; keyboard-only operation is supported.
+
+## Milestone 8 — Networking and secure updates
+
+- Add Ethernet and IPv4/IPv6 incrementally, backed by packet-level tests.
+- Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
+- Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
+- Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
+
+**Acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
+
+## Milestone 9 — Browser and broader compatibility
+
+- Define a realistic browser scope, starting with a constrained document renderer.
+- Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
+- Expand hardware support based on named devices and reproducible test machines.
+
+A modern browser engine and broad desktop hardware support are multi-year work. They are not prerequisites for a useful early AETHER developer system.

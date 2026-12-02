@@ -1,0 +1,745 @@
+#include <stdint.h>
+#include <stddef.h>
+#include "boot_info.h"
+#include "interrupts.h"
+#include "memory.h"
+#include "vm.h"
+#include "syscall.h"
+#include "heap.h"
+#include "task.h"
+#include "pci.h"
+
+#define VGA_WIDTH 80u
+#define VGA_HEIGHT 25u
+#define COLOR 0x0b00u
+#define UART_COM1 0x3f8u
+
+#ifndef AETHER_TEST_EXCEPTION
+#define AETHER_TEST_EXCEPTION 0
+#endif
+
+static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
+
+static inline void outb(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint8_t inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static void serial_init(void) {
+    outb(UART_COM1 + 1u, 0x00u); /* Disable UART interrupts. */
+    outb(UART_COM1 + 3u, 0x80u); /* Enable divisor latch. */
+    outb(UART_COM1 + 0u, 0x03u); /* 38400 baud at the conventional 115200 clock. */
+    outb(UART_COM1 + 1u, 0x00u);
+    outb(UART_COM1 + 3u, 0x03u); /* 8 data bits, no parity, one stop bit. */
+    outb(UART_COM1 + 2u, 0xc7u); /* Enable and clear FIFOs. */
+    outb(UART_COM1 + 4u, 0x0bu);
+}
+
+static void serial_putc(char c) {
+    for (uint32_t spin = 0; spin < 5000000u; ++spin) {
+        if ((inb(UART_COM1 + 5u) & 0x20u) != 0u) {
+            outb(UART_COM1, (uint8_t)c);
+            return;
+        }
+    }
+}
+
+static void serial_puts(const char *s) {
+    while (*s) {
+        if (*s == '\n') {
+            serial_putc('\r');
+        }
+        serial_putc(*s++);
+    }
+}
+
+static void serial_put_u64(uint64_t value) {
+    char digits[20];
+    size_t count = 0;
+    do {
+        digits[count++] = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value != 0 && count < sizeof(digits));
+    while (count != 0) serial_putc(digits[--count]);
+}
+
+static void serial_put_hex_u64(uint64_t value) {
+    static const char digits[] = "0123456789abcdef";
+    for (int shift = 60; shift >= 0; shift -= 4)
+        serial_putc(digits[(value >> shift) & 0x0fu]);
+}
+
+static void serial_put_hex_width(uint32_t value, uint8_t digits_count) {
+    static const char digits[] = "0123456789abcdef";
+    for (int shift = ((int)digits_count - 1) * 4; shift >= 0; shift -= 4)
+        serial_putc(digits[(value >> shift) & 0x0fu]);
+}
+
+static void serial_put_register(const char *name, uint64_t value) {
+    serial_puts(name);
+    serial_puts("=0x");
+    serial_put_hex_u64(value);
+    serial_putc(' ');
+}
+
+struct aether_idt_gate {
+    uint16_t offset_low;
+    uint16_t selector;
+    uint8_t ist;
+    uint8_t attributes;
+    uint16_t offset_middle;
+    uint32_t offset_high;
+    uint32_t reserved;
+} __attribute__((packed));
+
+struct aether_idtr {
+    uint16_t limit;
+    uint64_t base;
+} __attribute__((packed));
+
+struct aether_tss {
+    uint32_t reserved0;
+    uint64_t rsp0;
+    uint64_t rsp1;
+    uint64_t rsp2;
+    uint64_t reserved1;
+    uint64_t ist[7];
+    uint64_t reserved2;
+    uint16_t reserved3;
+    uint16_t io_map_base;
+} __attribute__((packed));
+
+_Static_assert(sizeof(struct aether_idt_gate) == 16, "IDT gate layout");
+_Static_assert(sizeof(struct aether_tss) == 104, "x86-64 TSS layout");
+_Static_assert(offsetof(struct aether_tss, ist) == 36, "TSS IST offset");
+
+static struct aether_idt_gate idt[256] __attribute__((aligned(16)));
+static struct aether_tss tss __attribute__((aligned(16)));
+static struct aether_boot_info bios_boot_info;
+uintptr_t aether_ring3_saved_rsp;
+static volatile uint32_t ring3_test_active;
+static const struct aether_vm_space *ring3_active_space;
+static volatile uint32_t ring3_syscall_count;
+static volatile uint32_t ring3_fault_seen;
+static volatile uint64_t ring3_fault_error;
+static volatile uint64_t ring3_fault_cr2;
+static volatile uint64_t ring3_fault_rip;
+static volatile uint64_t ring3_fault_cs;
+static volatile uint64_t ring3_fault_user_rsp;
+static volatile uint64_t ring3_fault_user_ss;
+static volatile uint32_t ring3_guard_seen;
+static volatile uint64_t ring3_guard_error;
+static volatile uint64_t ring3_guard_cr2;
+static volatile uint64_t ring3_guard_rip;
+static volatile uint64_t ring3_guard_fault_rip;
+static volatile uint64_t ring3_guard_resume_rip;
+static volatile uint64_t ring3_guard_address;
+static volatile uint32_t ring3_nx_seen;
+static volatile uint64_t ring3_nx_error;
+static volatile uint64_t ring3_nx_cr2;
+static volatile uint64_t ring3_nx_rip;
+static volatile uint64_t ring3_nx_fault_rip;
+static volatile uint64_t ring3_nx_resume_rip;
+static volatile uint64_t ring3_nx_address;
+
+extern uint64_t aether_gdt_start[];
+extern uint64_t aether_tss_descriptor[];
+extern uintptr_t aether_exception_link_addresses[];
+extern uint8_t _start[];
+extern uint8_t kernel_end[];
+extern uint8_t __kernel_text_start[];
+extern uint8_t __kernel_text_end[];
+extern uint8_t __kernel_rodata_start[];
+extern uint8_t __kernel_rodata_end[];
+extern uint8_t __kernel_data_start[];
+extern uint8_t __kernel_data_end[];
+extern uint8_t kernel_stack_top[];
+extern uint8_t aether_double_fault_stack_bottom[];
+extern uint8_t aether_double_fault_stack_top[];
+extern uint8_t aether_ring3_stack_top[];
+extern uint8_t aether_user_test_start[];
+extern uint8_t aether_user_test_supervisor_load[];
+extern uint8_t aether_user_test_end[];
+extern uint8_t aether_user_test_guard_load[];
+extern uint8_t aether_user_test_guard_resume[];
+extern uint8_t aether_user_test_nx_jump[];
+extern uint8_t aether_user_test_nx_resume[];
+extern uintptr_t aether_syscall_link_address[];
+
+void aether_install_exceptions(void) {
+    tss.rsp0 = (uintptr_t)kernel_stack_top;
+    tss.ist[0] = (uintptr_t)aether_double_fault_stack_top;
+    tss.io_map_base = sizeof(tss);
+
+    uintptr_t tss_base = (uintptr_t)&tss;
+    uint64_t tss_limit = sizeof(tss) - 1u;
+    aether_tss_descriptor[0] =
+        (tss_limit & 0xffffu) |
+        ((tss_base & 0xffffffu) << 16) |
+        (UINT64_C(0x89) << 40) |
+        ((tss_limit & 0xf0000u) << 32) |
+        ((tss_base & 0xff000000u) << 32);
+    aether_tss_descriptor[1] = (uint64_t)(tss_base >> 32);
+    __asm__ volatile("ltr %0" : : "r"((uint16_t)0x18u) : "memory");
+
+    uintptr_t image_base = (uintptr_t)_start;
+    for (uint32_t vector = 0; vector < 32; ++vector) {
+        uintptr_t address = image_base +
+            (aether_exception_link_addresses[vector] - AETHER_KERNEL_LINK_BASE);
+        idt[vector].offset_low = (uint16_t)address;
+        idt[vector].selector = 0x08u;
+        idt[vector].ist = vector == 8u ? 1u : 0u;
+        idt[vector].attributes = 0x8eu;
+        idt[vector].offset_middle = (uint16_t)(address >> 16);
+        idt[vector].offset_high = (uint32_t)(address >> 32);
+        idt[vector].reserved = 0;
+    }
+
+    uintptr_t syscall_address = image_base +
+        (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[128].offset_low = (uint16_t)syscall_address;
+    idt[128].selector = 0x08u;
+    idt[128].ist = 0;
+    idt[128].attributes = 0xeeu; /* present, DPL 3, 64-bit interrupt gate */
+    idt[128].offset_middle = (uint16_t)(syscall_address >> 16);
+    idt[128].offset_high = (uint32_t)(syscall_address >> 32);
+    idt[128].reserved = 0;
+
+    struct aether_idtr idtr = {
+        .limit = (uint16_t)(sizeof(idt) - 1u),
+        .base = (uintptr_t)idt,
+    };
+    __asm__ volatile("lidt %0" : : "m"(idtr) : "memory");
+}
+
+uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
+    uint64_t cr2 = 0;
+    if (frame->vector == 14u) {
+        __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+    }
+    if ((frame->cs & 3u) == 3u && ring3_test_active) {
+        if (frame->vector == 14u && ring3_guard_resume_rip != 0 &&
+            frame->error_code == 4u && cr2 == ring3_guard_address &&
+            frame->rip == ring3_guard_fault_rip) {
+            ring3_guard_seen = 1;
+            ring3_guard_error = frame->error_code;
+            ring3_guard_cr2 = cr2;
+            ring3_guard_rip = frame->rip;
+            frame->rip = ring3_guard_resume_rip;
+            ring3_guard_resume_rip = 0;
+            return 0;
+        }
+        if (frame->vector == 14u && ring3_nx_resume_rip != 0 &&
+            frame->error_code == 0x15u && cr2 == ring3_nx_address &&
+            frame->rip == ring3_nx_fault_rip) {
+            ring3_nx_seen = 1;
+            ring3_nx_error = frame->error_code;
+            ring3_nx_cr2 = cr2;
+            ring3_nx_rip = frame->rip;
+            frame->rip = ring3_nx_resume_rip;
+            ring3_nx_resume_rip = 0;
+            return 0;
+        }
+        ring3_fault_seen = frame->vector == 14u;
+        ring3_fault_error = frame->error_code;
+        ring3_fault_cr2 = cr2;
+        ring3_fault_rip = frame->rip;
+        ring3_fault_cs = frame->cs;
+        ring3_fault_user_rsp = frame->user_rsp;
+        ring3_fault_user_ss = frame->user_ss;
+        ring3_test_active = 0;
+        aether_vm_activate_kernel();
+        aether_ring3_abort();
+    }
+    serial_puts("AETHER EXCEPTION vector=");
+    serial_put_u64(frame->vector);
+    serial_puts(" error=");
+    serial_put_u64(frame->error_code);
+    serial_puts(" rip=0x");
+    serial_put_hex_u64(frame->rip);
+    serial_puts(" cs=0x");
+    serial_put_hex_u64(frame->cs);
+    serial_puts(" rflags=0x");
+    serial_put_hex_u64(frame->rflags);
+    serial_puts("\n");
+    serial_put_register("RAX", frame->rax);
+    serial_put_register("RBX", frame->rbx);
+    serial_put_register("RCX", frame->rcx);
+    serial_put_register("RDX", frame->rdx);
+    serial_put_register("RSI", frame->rsi);
+    serial_put_register("RDI", frame->rdi);
+    serial_put_register("RBP", frame->rbp);
+    serial_puts("\n");
+    serial_put_register("R8", frame->r8);
+    serial_put_register("R9", frame->r9);
+    serial_put_register("R10", frame->r10);
+    serial_put_register("R11", frame->r11);
+    serial_put_register("R12", frame->r12);
+    serial_put_register("R13", frame->r13);
+    serial_put_register("R14", frame->r14);
+    serial_put_register("R15", frame->r15);
+    serial_puts("\n");
+    if (frame->vector == 14u) {
+        serial_puts("CR2=0x");
+        serial_put_hex_u64(cr2);
+        serial_puts("\n");
+    }
+    if (frame->vector == 8u) {
+        uintptr_t frame_address = (uintptr_t)frame;
+        uintptr_t ist_bottom = (uintptr_t)aether_double_fault_stack_bottom;
+        uintptr_t ist_top = (uintptr_t)aether_double_fault_stack_top;
+        serial_puts("DOUBLE FAULT IST=");
+        serial_puts(frame_address >= ist_bottom && frame_address < ist_top ? "ok\n" : "invalid\n");
+    }
+    for (;;) __asm__ volatile("cli; hlt");
+}
+
+static __attribute__((noreturn)) void kernel_halt(void) {
+    for (;;) __asm__ volatile("cli; hlt");
+}
+
+uint64_t aether_syscall_dispatch(struct aether_exception_frame *frame) {
+    if (!frame || frame->vector != 128u || (frame->cs & 3u) != 3u) return 0;
+    if (aether_task_active()) {
+        struct aether_exception_frame *next = aether_task_dispatch(frame);
+        if (next) {
+            ring3_active_space = aether_task_address_space();
+            tss.rsp0 = aether_task_kernel_stack_top();
+            return (uint64_t)(uintptr_t)next;
+        }
+        ring3_active_space = 0;
+        ring3_test_active = 0;
+        tss.rsp0 = (uintptr_t)kernel_stack_top;
+        return 0;
+    }
+    if (!ring3_test_active || !ring3_active_space) return 0;
+    ++ring3_syscall_count;
+    if (frame->rax == AETHER_SYSCALL_ABI_VERSION_GET) {
+        frame->rax = AETHER_SYSCALL_ABI_VERSION;
+        return (uint64_t)(uintptr_t)frame;
+    }
+    if (frame->rax != AETHER_SYSCALL_CONSOLE_WRITE) {
+        frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOSYS;
+        return (uint64_t)(uintptr_t)frame;
+    }
+    uint64_t address = frame->rdi;
+    uint64_t length = frame->rsi;
+    if (length > AETHER_SYSCALL_MAX_WRITE) {
+        frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        return (uint64_t)(uintptr_t)frame;
+    }
+    if (length == 0) {
+        frame->rax = 0;
+        return (uint64_t)(uintptr_t)frame;
+    }
+    if (address < AETHER_VM_USER_BASE || address >= AETHER_VM_USER_LIMIT ||
+        length > AETHER_VM_USER_LIMIT - address) {
+        frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        return 0;
+    }
+    uint64_t end = address + length;
+    for (uint64_t cursor = address; cursor < end;) {
+        uint64_t flags = 0;
+        if (!aether_vm_space_translate(ring3_active_space, cursor, 0, &flags) ||
+            (flags & AETHER_VM_USER) == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return (uint64_t)(uintptr_t)frame;
+        }
+        uint64_t next_page = (cursor & ~(AETHER_VM_PAGE_SIZE - 1u)) +
+                             AETHER_VM_PAGE_SIZE;
+        cursor = next_page < end ? next_page : end;
+    }
+    const volatile char *buffer = (const volatile char *)(uintptr_t)address;
+    for (uint64_t i = 0; i < length; ++i) serial_putc(buffer[i]);
+    frame->rax = length;
+    return (uint64_t)(uintptr_t)frame;
+}
+
+static bool task_selftest(void) {
+    if (!aether_task_prepare()) return false;
+    ring3_active_space = aether_task_address_space();
+    ring3_test_active = 1;
+    tss.rsp0 = aether_task_kernel_stack_top();
+    if (!aether_vm_space_activate(ring3_active_space)) {
+        ring3_test_active = 0;
+        ring3_active_space = 0;
+        tss.rsp0 = (uintptr_t)kernel_stack_top;
+        return false;
+    }
+    (void)aether_enter_ring3(aether_task_first_entry(),
+                             aether_task_first_user_stack(),
+                             UINT64_C(0xa37e00010002));
+    aether_vm_activate_kernel();
+    ring3_test_active = 0;
+    ring3_active_space = 0;
+    tss.rsp0 = (uintptr_t)kernel_stack_top;
+    return aether_task_test_passed();
+}
+
+static bool ring3_selftest(void) {
+    const uint64_t code_va = AETHER_VM_USER_BASE + 0x1000u;
+    const uint64_t data_va = AETHER_VM_USER_BASE + 0x2000u;
+    const uint64_t guard_va = AETHER_VM_USER_BASE + 0x3000u;
+    const uint64_t stack_va = AETHER_VM_USER_BASE + 0x4000u;
+    const uint64_t marker = UINT64_C(0xa37e5afe55aa0011);
+    uint64_t code_page = aether_page_alloc();
+    uint64_t data_page = aether_page_alloc();
+    uint64_t stack_page = aether_page_alloc();
+    struct aether_vm_space space = {0};
+    bool valid = false;
+
+    if (!code_page || !data_page || !stack_page ||
+        !aether_vm_space_create(&space)) goto cleanup;
+    size_t code_size = (size_t)(aether_user_test_end - aether_user_test_start);
+    size_t supervisor_offset = (size_t)(aether_user_test_supervisor_load -
+                                         aether_user_test_start);
+    size_t guard_offset = (size_t)(aether_user_test_guard_load -
+                                    aether_user_test_start);
+    size_t resume_offset = (size_t)(aether_user_test_guard_resume -
+                                     aether_user_test_start);
+    size_t nx_offset = (size_t)(aether_user_test_nx_jump - aether_user_test_start);
+    size_t nx_resume_offset = (size_t)(aether_user_test_nx_resume -
+                                        aether_user_test_start);
+    if (code_size > AETHER_VM_PAGE_SIZE ||
+        supervisor_offset >= code_size ||
+        guard_offset + 2u != resume_offset || resume_offset >= code_size ||
+        nx_offset + 2u != nx_resume_offset || nx_resume_offset >= code_size)
+        goto cleanup;
+    for (size_t i = 0; i < code_size; ++i)
+        ((uint8_t *)(uintptr_t)code_page)[i] = aether_user_test_start[i];
+
+    if (!aether_vm_space_region_add(&space, code_va, 1,
+                                    AETHER_VM_EXECUTE, 0, 0) ||
+        !aether_vm_space_region_add(&space, data_va, 1,
+                                    AETHER_VM_WRITE, 0, 0) ||
+        !aether_vm_space_region_add(&space, stack_va, 1,
+                                    AETHER_VM_WRITE, 1, 0) ||
+        aether_vm_space_region_add(&space, guard_va, 1, 0, 0, 0) ||
+        !aether_vm_space_map_page(&space, code_va, code_page,
+                                  AETHER_VM_EXECUTE) ||
+        !aether_vm_space_map_page(&space, data_va, data_page,
+                                  AETHER_VM_WRITE) ||
+        !aether_vm_space_map_page(&space, stack_va, stack_page,
+                                  AETHER_VM_WRITE) ||
+        aether_vm_space_translate(&space, guard_va, 0, 0)) goto cleanup;
+
+    ring3_syscall_count = 0;
+    ring3_fault_seen = 0;
+    ring3_fault_error = ring3_fault_cr2 = ring3_fault_rip = 0;
+    ring3_fault_cs = ring3_fault_user_rsp = ring3_fault_user_ss = 0;
+    ring3_guard_seen = 0;
+    ring3_guard_error = ring3_guard_cr2 = ring3_guard_rip = 0;
+    ring3_guard_address = guard_va;
+    ring3_guard_fault_rip = code_va + guard_offset;
+    ring3_guard_resume_rip = code_va + resume_offset;
+    ring3_nx_seen = 0;
+    ring3_nx_error = ring3_nx_cr2 = ring3_nx_rip = 0;
+    ring3_nx_address = data_va;
+    /* An instruction-fetch #PF reports the NX target in RIP. */
+    ring3_nx_fault_rip = data_va;
+    ring3_nx_resume_rip = code_va + nx_resume_offset;
+    ring3_active_space = &space;
+    ring3_test_active = 1;
+    tss.rsp0 = (uintptr_t)aether_ring3_stack_top;
+    if (!aether_vm_space_activate(&space)) {
+        ring3_test_active = 0;
+        ring3_active_space = 0;
+        tss.rsp0 = (uintptr_t)kernel_stack_top;
+        goto cleanup;
+    }
+    (void)aether_enter_ring3(code_va, stack_va + AETHER_VM_PAGE_SIZE - 16u, 0);
+    aether_vm_activate_kernel();
+    tss.rsp0 = (uintptr_t)kernel_stack_top;
+    ring3_test_active = 0;
+    ring3_active_space = 0;
+
+    valid = ring3_syscall_count == 5u && ring3_fault_seen &&
+        ring3_fault_error == 5u && ring3_fault_cr2 == AETHER_KERNEL_LINK_BASE &&
+        ring3_fault_rip == code_va + supervisor_offset &&
+        (ring3_fault_cs & 3u) == 3u && ring3_fault_user_ss == 0x33u &&
+        ring3_fault_user_rsp >= stack_va &&
+        ring3_fault_user_rsp < stack_va + AETHER_VM_PAGE_SIZE &&
+        ring3_guard_seen && ring3_guard_error == 4u &&
+        ring3_guard_cr2 == guard_va &&
+        ring3_guard_rip == code_va + guard_offset &&
+        ring3_nx_seen && ring3_nx_error == 0x15u &&
+        ring3_nx_cr2 == data_va && ring3_nx_rip == data_va &&
+        *(volatile uint64_t *)(uintptr_t)data_page == marker;
+    if (!valid) {
+        serial_puts("CPL3 diag syscall="); serial_put_u64(ring3_syscall_count);
+        serial_puts(" fault="); serial_put_u64(ring3_fault_seen);
+        serial_puts(" error=0x"); serial_put_hex_u64(ring3_fault_error);
+        serial_puts(" cr2=0x"); serial_put_hex_u64(ring3_fault_cr2);
+        serial_puts(" rip=0x"); serial_put_hex_u64(ring3_fault_rip);
+        serial_puts(" cs=0x"); serial_put_hex_u64(ring3_fault_cs);
+        serial_puts(" rsp=0x"); serial_put_hex_u64(ring3_fault_user_rsp);
+        serial_puts(" ss=0x"); serial_put_hex_u64(ring3_fault_user_ss);
+        serial_puts(" data=0x");
+        serial_put_hex_u64(*(volatile uint64_t *)(uintptr_t)data_page);
+        serial_puts("\n");
+    }
+
+cleanup:
+    ring3_test_active = 0;
+    ring3_guard_resume_rip = 0;
+    ring3_guard_fault_rip = 0;
+    ring3_nx_resume_rip = 0;
+    ring3_nx_fault_rip = 0;
+    tss.rsp0 = (uintptr_t)kernel_stack_top;
+    aether_vm_activate_kernel();
+    if (space.root_physical && !aether_vm_space_destroy(&space)) valid = false;
+    if (code_page && !aether_page_free(code_page)) valid = false;
+    if (data_page && !aether_page_free(data_page)) valid = false;
+    if (stack_page && !aether_page_free(stack_page)) valid = false;
+    return valid;
+}
+
+static struct aether_boot_info *prepare_bios_boot_info(void) {
+    volatile const uint16_t *map_count = (volatile const uint16_t *)(uintptr_t)0x4ff0u;
+    uint16_t raw_count = *map_count;
+    uint16_t count = raw_count & 0x7fffu;
+    if (count > 64u) count = 64u;
+
+    bios_boot_info.magic = AETHER_BOOT_INFO_MAGIC;
+    bios_boot_info.version = AETHER_BOOT_INFO_VERSION;
+    bios_boot_info.size = sizeof(bios_boot_info);
+    bios_boot_info.firmware_type = AETHER_FIRMWARE_BIOS;
+    bios_boot_info.memory_descriptor_version = 1u |
+        ((raw_count & 0x8000u) != 0 ? 0x80000000u : 0u);
+    bios_boot_info.memory_map_address = 0x5000u;
+    bios_boot_info.memory_map_size = (uint64_t)count * 24u;
+    bios_boot_info.memory_descriptor_size = 24u;
+    bios_boot_info.kernel_address = (uintptr_t)_start;
+    bios_boot_info.kernel_file_size = 0;
+    bios_boot_info.kernel_memory_size = (uintptr_t)kernel_end - (uintptr_t)_start;
+    return &bios_boot_info;
+}
+
+static bool initialize_physical_memory(const struct aether_boot_info *boot_info) {
+    if (!boot_info || (boot_info->firmware_type != AETHER_FIRMWARE_UEFI &&
+                       boot_info->firmware_type != AETHER_FIRMWARE_BIOS)) {
+        serial_puts("Physical page allocator: no usable boot memory map\n");
+        return false;
+    }
+    if (boot_info->memory_map_size == 0) {
+        serial_puts("Physical page allocator: BIOS E820 map unavailable\n");
+        return false;
+    }
+
+    struct aether_memory_stats stats;
+    if (!aether_memory_init(boot_info, &stats)) {
+        if (boot_info->firmware_type == AETHER_FIRMWARE_BIOS) {
+            serial_puts("BIOS E820 map incomplete or malformed; allocator disabled\n");
+            return false;
+        }
+        serial_puts("AETHER MEMORY INIT FAILED\n");
+        kernel_halt();
+    }
+    serial_puts("AETHER memory-map format version: ");
+    serial_put_u64(AETHER_MEMORY_MAP_VERSION);
+    serial_puts(" regions: ");
+    serial_put_u64(stats.normalized_regions);
+    serial_puts("\n");
+    serial_puts("Physical pages managed: ");
+    serial_put_u64(stats.managed_pages);
+    serial_puts("\nPhysical pages free: ");
+    serial_put_u64(stats.free_pages);
+    serial_puts(" (MiB): ");
+    serial_put_u64(((uint64_t)stats.free_pages * AETHER_PAGE_SIZE) /
+                   (1024u * 1024u));
+    serial_puts("\n");
+    serial_puts("Physical pages free above 1 GiB: ");
+    serial_put_u64(stats.free_pages_above_1g);
+    serial_puts("\n");
+    if (!aether_memory_selftest()) {
+        serial_puts("AETHER MEMORY SELFTEST FAILED\n");
+        kernel_halt();
+    }
+    serial_puts("Physical page allocator self-test: PASS\n");
+    return true;
+}
+
+static void clear_screen(void) {
+    for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; ++i) {
+        vga[i] = COLOR | ' ';
+    }
+}
+
+static void write_at(size_t row, size_t col, const char *s) {
+    size_t i = row * VGA_WIDTH + col;
+    while (*s && i < VGA_WIDTH * VGA_HEIGHT) {
+        vga[i++] = COLOR | (uint8_t)*s++;
+    }
+}
+
+static void cpu_vendor(char out[13]) {
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+    for (unsigned i = 0; i < 4; ++i) {
+        out[i] = (char)(b >> (i * 8));
+        out[i + 4] = (char)(d >> (i * 8));
+        out[i + 8] = (char)(c >> (i * 8));
+    }
+    out[12] = '\0';
+}
+
+void kernel_main(struct aether_boot_info *boot_info) {
+    char vendor[13];
+    serial_init();
+    uint32_t pci_devices = aether_pci_scan();
+    serial_puts("AETHER PCI inventory devices=");
+    serial_put_u64(pci_devices);
+    serial_puts(aether_pci_scan_truncated() ? " truncated\n" : " complete\n");
+    for (uint32_t i = 0; i < pci_devices; ++i) {
+        struct aether_pci_device device;
+        if (!aether_pci_get(i, &device)) continue;
+        serial_puts("PCI ");
+        serial_put_hex_width(device.bus, 2);
+        serial_putc(':');
+        serial_put_hex_width(device.device, 2);
+        serial_putc('.');
+        serial_put_hex_width(device.function, 1);
+        serial_puts(" id=");
+        serial_put_hex_width(device.vendor_id, 4);
+        serial_putc(':');
+        serial_put_hex_width(device.device_id, 4);
+        serial_puts(" class=");
+        serial_put_hex_width(device.class_code, 2);
+        serial_putc(':');
+        serial_put_hex_width(device.subclass, 2);
+        serial_puts("\n");
+    }
+    if (!boot_info) boot_info = prepare_bios_boot_info();
+    aether_install_exceptions();
+    cpu_vendor(vendor);
+
+    serial_puts("AETHER OS BOOT OK\n");
+    serial_puts("AetherKernel entered long mode.\n");
+    serial_puts("Architecture: AMD64 / x86-64\n");
+    if (boot_info && boot_info->magic == AETHER_BOOT_INFO_MAGIC &&
+        boot_info->version == AETHER_BOOT_INFO_VERSION &&
+        boot_info->size >= sizeof(*boot_info)) {
+        if (boot_info->firmware_type == AETHER_FIRMWARE_UEFI)
+            serial_puts("Firmware: UEFI\n");
+        else if (boot_info->firmware_type == AETHER_FIRMWARE_BIOS)
+            serial_puts("Firmware: BIOS\n");
+        else
+            serial_puts("Firmware: unknown\n");
+    } else {
+        serial_puts("Boot info: unavailable\n");
+    }
+    if (initialize_physical_memory(boot_info)) {
+        /* UEFI chooses the physical load base; section lengths remain fixed
+           by the linked image and are added to that runtime base. */
+        const uint64_t kernel_base = boot_info->kernel_address;
+        const uint64_t text_size = (uintptr_t)__kernel_text_end -
+                                   (uintptr_t)__kernel_text_start;
+        const uint64_t rodata_size = (uintptr_t)__kernel_rodata_end -
+                                     (uintptr_t)__kernel_rodata_start;
+        const uint64_t data_size = (uintptr_t)__kernel_data_end -
+                                   (uintptr_t)__kernel_data_start;
+        struct aether_vm_kernel_layout layout = {
+            .text_start = kernel_base,
+            .text_end = kernel_base + text_size,
+            .rodata_start = kernel_base + text_size,
+            .rodata_end = kernel_base + text_size + rodata_size,
+            .data_start = kernel_base + text_size + rodata_size,
+            .data_end = kernel_base + text_size + rodata_size + data_size,
+        };
+        if (!aether_vm_init(boot_info, boot_info->kernel_address,
+                            (uintptr_t)kernel_end - (uintptr_t)_start,
+                            &layout)) {
+            serial_puts("Virtual memory: NX or memory-map prerequisites unavailable\n");
+        } else {
+            aether_memory_enable_zeroing();
+            if (!aether_memory_zeroing_selftest()) {
+                serial_puts("AETHER PAGE ZEROING SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Physical page zeroing self-test: PASS\n");
+            if (!aether_vm_selftest()) {
+                serial_puts("AETHER VM SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Virtual memory self-test: PASS\n");
+            if (!aether_vm_space_selftest()) {
+                serial_puts("AETHER ADDRESS-SPACE SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Address-space isolation self-test: PASS\n");
+            if (!aether_vm_kernel_region_selftest()) {
+                serial_puts("AETHER KERNEL REGION/NX SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Kernel NX and region lifecycle self-test: PASS\n");
+            if (!aether_heap_init() || !aether_heap_selftest()) {
+                serial_puts("AETHER KERNEL HEAP SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Kernel heap self-test: PASS\n");
+            if (!ring3_selftest()) {
+                serial_puts("AETHER RING-3 SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Ring 3 NX, isolation, syscall, and stack-guard self-test: PASS\n");
+            if (!task_selftest()) {
+                serial_puts("AETHER TASK/IPC SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Cooperative task switching and isolated IPC self-test: PASS\n");
+            serial_puts("Virtual memory: kernel-owned 0..4 GiB identity map\n");
+        }
+    }
+    serial_puts("CPU vendor: ");
+    serial_puts(vendor);
+    serial_puts("\n");
+
+#if AETHER_TEST_EXCEPTION == 1
+    serial_puts("AETHER EXCEPTION TEST: executing UD2\n");
+    __asm__ volatile("ud2" ::: "memory");
+#elif AETHER_TEST_EXCEPTION == 2
+    serial_puts("AETHER EXCEPTION TEST: triggering divide error\n");
+    __asm__ volatile("movl $1, %%eax; xorl %%edx, %%edx; divl %%ecx"
+                     : : "c"(0u) : "rax", "rdx", "memory");
+#elif AETHER_TEST_EXCEPTION == 3
+    serial_puts("AETHER EXCEPTION TEST: triggering page fault\n");
+    __asm__ volatile("movabsq $0x0000008000000000, %%rax; movq (%%rax), %%rax"
+                     : : : "rax", "memory");
+#elif AETHER_TEST_EXCEPTION == 4
+    serial_puts("AETHER EXCEPTION TEST: forcing double fault through absent #PF gate\n");
+    idt[14].attributes = 0;
+    __asm__ volatile("movabsq $0x0000008000000000, %%rax; movq (%%rax), %%rax"
+                     : : : "rax", "memory");
+#elif AETHER_TEST_EXCEPTION == 5
+    {
+        const uint64_t test_virtual = UINT64_C(0x3f000000);
+        uint64_t test_physical = aether_page_alloc();
+        if (test_physical == 0 || !aether_vm_unmap_page(test_virtual) ||
+            !aether_vm_map_page(test_virtual, test_physical, 0)) {
+            serial_puts("AETHER VM protection test setup failed\n");
+            kernel_halt();
+        }
+        *(volatile uint8_t *)(uintptr_t)test_physical = 0x42u;
+        serial_puts("AETHER EXCEPTION TEST: writing a read-only 4 KiB page\n");
+        *(volatile uint8_t *)(uintptr_t)test_virtual = 0x99u;
+    }
+#endif
+
+    clear_screen();
+    write_at(2, 4, "AETHER OS  |  DEVELOPMENT BUILD 0.1.0");
+    write_at(4, 4, "AetherKernel entered long mode successfully.");
+    write_at(6, 4, "Architecture: AMD64 / x86-64");
+    write_at(7, 4, "CPU vendor:");
+    write_at(7, 16, vendor);
+    write_at(9, 4, "Boot path: AetherBoot -> 64-bit kernel");
+    write_at(11, 4, "This is an original freestanding kernel milestone.");
+    write_at(13, 4, "Next: isolation, drivers, and system services.");
+    for (;;) {
+        __asm__ volatile("hlt");
+    }
+}

@@ -1,0 +1,55 @@
+# Development guide
+
+## Build locally
+
+From the repository root:
+
+```sh
+./scripts/build.sh
+```
+
+The script assembles the BIOS stages, compiles the freestanding kernel, links the kernel ELF, emits a flat kernel image, builds the raw disk image, and checks basic image invariants. Artifacts are written to `build/` under this project.
+
+Equivalent make targets:
+
+```sh
+make build
+make test
+make qemu-test  # requires QEMU, supports AETHER_QEMU=/absolute/path/to/qemu
+make e820-test  # force and verify the BIOS incomplete-map rejection path
+make uefi-build # requires mtools and dosfstools
+make uefi-test  # also requires QEMU and OVMF firmware
+make exception-test # requires QEMU, SeaBIOS, and OVMF; tests both boot paths
+make clean
+```
+
+`make test` rebuilds the BIOS image, checks its structure, and compiles/runs host tests for BIOS/UEFI map normalization, reserved-over-usable overlap precedence, allocation above 1 GiB, and rejection of incomplete, partial, or overflowing firmware ranges. `make qemu-test` runs a time-limited BIOS boot with COM1 captured to `build/qemu-smoke.log`, requires the E820-backed allocator self-test, flips one embedded kernel byte to confirm stage 2 rejects the image before handoff, then boots an isolated image that forces the E820 continuation path at the 64-entry boundary. That last check verifies that an incomplete map reaches the kernel diagnostic and leaves the allocator disabled. `make e820-test` runs only that case. `make uefi-test` builds a FAT32 EFI image and boots it under OVMF, checks the kernel marker and firmware type, and requires the UEFI physical-page allocator to initialize and pass its allocate/free self-test; it also confirms rejection of empty, truncated, and altered kernel files. `make high-memory-test` runs BIOS and UEFI guests with 2 GiB RAM and requires successful high-page allocation and mappings above 1 GiB. Set `AETHER_QEMU=/absolute/path/to/qemu`, `AETHER_OVMF_CODE=/path/to/OVMF_CODE.fd`, and `AETHER_OVMF_VARS=/path/to/OVMF_VARS.fd` for local emulator bundles. Standard smoke tests use QEMU 11.1.3, SeaBIOS/OVMF, the `qemu64` CPU profile, and 256 MiB guest RAM; the high-memory test uses 2 GiB. QEMU's emulated `AuthenticAMD` identity is not physical-hardware evidence.
+
+`make exception-test` builds per-case BIOS and UEFI test artifacts under `build/exception-test/`, separate from normal build outputs. It requires vector 6 (`#UD`) and vector 0 (`#DE`) on both paths, general vector 14 (`#PF`) with CR2 `0x0000008000000000` on both paths, read-only 4 KiB write faults with CR2 `0x000000003f000000` on both paths, and vector 8 (`#DF`) with `DOUBLE FAULT IST=ok` on both paths. The dispatcher prints saved GPRs, RIP, CS, RFLAGS, and CR2 when relevant, then halts. No external IRQ is unmasked.
+
+## Run in QEMU
+
+If you already have a QEMU x86 system emulator, run:
+
+```sh
+./scripts/run-qemu.sh
+```
+
+The BIOS launcher expects `qemu-system-x86_64` on `PATH` and boots `build/AETHER.img` as a legacy BIOS disk. `make uefi-build` separately creates `build/AETHER-UEFI.img`, a FAT32 EFI System Partition with `EFI/BOOT/BOOTX64.EFI` and `AETHER/KERNEL.BIN`.
+
+The kernel emits a basic COM1 marker so automated checks can detect entry without inspecting the VGA screen. `docs/KERNEL_IMAGE_FORMAT.md` defines the image header checked by both boot paths. The UEFI loader passes firmware type and memory-map location/size/descriptor details in `struct aether_boot_info`; the kernel uses these descriptors for its initial page allocator. Tests across additional emulated CPU profiles and physical AMD hardware remain open.
+
+BIOS startup gathers up to 64 E820 records; if firmware indicates more remain, the kernel disables the allocator rather than using an incomplete map. UEFI startup consumes conventional-memory descriptors. Separate firmware readers convert both formats into a versioned AETHER region list, which feeds the bitmap allocator through 4 GiB and reserves low memory plus kernel and boot metadata. After installing the kernel-owned map, every newly allocated page is cleared; startup checks dirty and recycled pages below and above 1 GiB. The allocator and page-table manager are single-CPU and unsynchronized. NX is a CPU requirement and is enabled through CPUID/EFER. Static kernel text is read-only executable, rodata read-only NX, and data+BSS read/write NX. User regions default to NX and allow explicit read-only executable mappings; writable+executable permissions are rejected. Address-space roots share the supervisor kernel map and support user mappings, CR3 activation, unmap, and private-table teardown. A shared supervisor-only 64 MiB kernel arena supports up to 16 owned, guarded read-only or read/write NX regions; read-only regions also protect their physical identity aliases. The kernel heap builds on guarded NX kernel regions, uses 16-byte-aligned first-fit blocks, splits and coalesces them, grows on demand, and releases empty secondary regions. It is single-CPU and unsynchronized. BIOS and UEFI QEMU tests exercise these permissions, heap growth/release, CPL3 protection faults, and syscall ABI v1. The kernel also runs two built-in isolated tasks: cooperative yield/exit switches saved syscall frames, and bounded one-slot IPC copies messages after validating peer handles and user memory. This is not yet a general task service: there is no executable loader, task-creation API, or timer preemption. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for registers, limits, and errors. Physical memory above 4 GiB remains unmanaged.
+
+## Physical hardware policy
+
+Both images are development artifacts, not installers. Do not write them to an internal drive. A physical test should use reviewed removable media only after repeatable UEFI checks, recovery instructions, and image checks are complete. Record motherboard, firmware, CPU model, memory map, and exact image digest in a test note; never treat one machine as proof of general AMD compatibility.
+
+## Debugging checklist
+
+1. Confirm `scripts/build.sh` reports the image layout and expected sizes.
+2. Inspect the first sector signature with `od -An -tx1 -j510 -N2 build/AETHER.img`; expected bytes are `55 aa`.
+3. Check the ELF entry and segments with `readelf -h -l build/kernel.elf`.
+4. In QEMU, use a minimal PC machine and `qemu64` CPU profile first; avoid adding graphics and network devices until kernel entry is confirmed.
+5. If the screen stays blank, inspect `build/qemu-smoke.log` first; it captures the COM1 boot marker.
+6. If the machine resets, inspect mode-transition assembly, CPU feature checks, GDT descriptors, CR3 contents, and the exact target address of each far jump.

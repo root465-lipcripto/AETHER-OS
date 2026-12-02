@@ -1,0 +1,264 @@
+.code64
+.section .text.exceptions,"ax",@progbits
+
+.extern aether_exception_dispatch
+.extern aether_syscall_dispatch
+.extern aether_ring3_saved_rsp
+
+.macro AETHER_ISR_NO_ERROR vector
+.global aether_isr_\vector
+.type aether_isr_\vector,@function
+aether_isr_\vector:
+    pushq $0
+    pushq $\vector
+    jmp aether_exception_common
+.size aether_isr_\vector, .-aether_isr_\vector
+.endm
+
+.macro AETHER_ISR_ERROR vector
+.global aether_isr_\vector
+.type aether_isr_\vector,@function
+aether_isr_\vector:
+    pushq $\vector
+    jmp aether_exception_common
+.size aether_isr_\vector, .-aether_isr_\vector
+.endm
+
+AETHER_ISR_NO_ERROR 0
+AETHER_ISR_NO_ERROR 1
+AETHER_ISR_NO_ERROR 2
+AETHER_ISR_NO_ERROR 3
+AETHER_ISR_NO_ERROR 4
+AETHER_ISR_NO_ERROR 5
+AETHER_ISR_NO_ERROR 6
+AETHER_ISR_NO_ERROR 7
+AETHER_ISR_ERROR 8
+AETHER_ISR_NO_ERROR 9
+AETHER_ISR_ERROR 10
+AETHER_ISR_ERROR 11
+AETHER_ISR_ERROR 12
+AETHER_ISR_ERROR 13
+AETHER_ISR_ERROR 14
+AETHER_ISR_NO_ERROR 15
+AETHER_ISR_NO_ERROR 16
+AETHER_ISR_ERROR 17
+AETHER_ISR_NO_ERROR 18
+AETHER_ISR_NO_ERROR 19
+AETHER_ISR_NO_ERROR 20
+AETHER_ISR_ERROR 21
+AETHER_ISR_NO_ERROR 22
+AETHER_ISR_NO_ERROR 23
+AETHER_ISR_NO_ERROR 24
+AETHER_ISR_NO_ERROR 25
+AETHER_ISR_NO_ERROR 26
+AETHER_ISR_NO_ERROR 27
+AETHER_ISR_NO_ERROR 28
+AETHER_ISR_ERROR 29
+AETHER_ISR_ERROR 30
+AETHER_ISR_NO_ERROR 31
+
+.global aether_exception_common
+.type aether_exception_common,@function
+aether_exception_common:
+    cld
+    pushq %rax
+    pushq %rbx
+    pushq %rcx
+    pushq %rdx
+    pushq %rsi
+    pushq %rdi
+    pushq %rbp
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, %rdi
+    movq %rsp, %rbx
+    andq $-16, %rsp
+    call aether_exception_dispatch
+    movq %rbx, %rsp
+    testq %rax, %rax
+    jnz 1f
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rbp
+    popq %rdi
+    popq %rsi
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+    addq $16, %rsp
+    iretq
+1:
+    cli
+    hlt
+    jmp 1b
+.size aether_exception_common, .-aether_exception_common
+
+/* int 0x80 saves the same frame layout as exceptions and returns with IRETQ. */
+.global aether_syscall_gate
+.type aether_syscall_gate,@function
+aether_syscall_gate:
+    pushq $0
+    pushq $128
+    cld
+    pushq %rax
+    pushq %rbx
+    pushq %rcx
+    pushq %rdx
+    pushq %rsi
+    pushq %rdi
+    pushq %rbp
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, %rbx
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movq %rbx, %rdi
+    andq $-16, %rsp
+    call aether_syscall_dispatch
+    testq %rax, %rax
+    jz aether_ring3_abort
+    movq %rax, %rsp
+    movw $0x33, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rbp
+    popq %rdi
+    popq %rsi
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+    addq $16, %rsp
+    iretq
+.size aether_syscall_gate, .-aether_syscall_gate
+
+/* Save the kernel continuation, then enter a single CPL3 test image. */
+.global aether_enter_ring3
+.type aether_enter_ring3,@function
+aether_enter_ring3:
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, aether_ring3_saved_rsp(%rip)
+    movq %rdi, %r8
+    movq %rsi, %r9
+    movq %rdx, %r12
+    movw $0x33, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+    pushq $0x33
+    pushq %r9
+    pushq $0x2
+    pushq $0x2b
+    pushq %r8
+    iretq
+.size aether_enter_ring3, .-aether_enter_ring3
+
+/* Called on the dedicated TSS.RSP0 stack after a user fault or bad syscall. */
+.global aether_ring3_abort
+.type aether_ring3_abort,@function
+aether_ring3_abort:
+    cli
+    movq aether_ring3_saved_rsp(%rip), %rsp
+    testq %rsp, %rsp
+    jz 1f
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbx
+    popq %rbp
+    xorq %rax, %rax
+    ret
+1:  hlt
+    jmp 1b
+.size aether_ring3_abort, .-aether_ring3_abort
+
+.section .rodata.exceptions,"a",@progbits
+.balign 4
+.global aether_exception_link_addresses
+aether_exception_link_addresses:
+.macro AETHER_ISR_ADDRESS vector
+    .quad aether_isr_\vector
+.endm
+AETHER_ISR_ADDRESS 0
+AETHER_ISR_ADDRESS 1
+AETHER_ISR_ADDRESS 2
+AETHER_ISR_ADDRESS 3
+AETHER_ISR_ADDRESS 4
+AETHER_ISR_ADDRESS 5
+AETHER_ISR_ADDRESS 6
+AETHER_ISR_ADDRESS 7
+AETHER_ISR_ADDRESS 8
+AETHER_ISR_ADDRESS 9
+AETHER_ISR_ADDRESS 10
+AETHER_ISR_ADDRESS 11
+AETHER_ISR_ADDRESS 12
+AETHER_ISR_ADDRESS 13
+AETHER_ISR_ADDRESS 14
+AETHER_ISR_ADDRESS 15
+AETHER_ISR_ADDRESS 16
+AETHER_ISR_ADDRESS 17
+AETHER_ISR_ADDRESS 18
+AETHER_ISR_ADDRESS 19
+AETHER_ISR_ADDRESS 20
+AETHER_ISR_ADDRESS 21
+AETHER_ISR_ADDRESS 22
+AETHER_ISR_ADDRESS 23
+AETHER_ISR_ADDRESS 24
+AETHER_ISR_ADDRESS 25
+AETHER_ISR_ADDRESS 26
+AETHER_ISR_ADDRESS 27
+AETHER_ISR_ADDRESS 28
+AETHER_ISR_ADDRESS 29
+AETHER_ISR_ADDRESS 30
+AETHER_ISR_ADDRESS 31
+
+.section .rodata.exceptions,"a",@progbits
+.balign 8
+.global aether_syscall_link_address
+aether_syscall_link_address:
+    .quad aether_syscall_gate
