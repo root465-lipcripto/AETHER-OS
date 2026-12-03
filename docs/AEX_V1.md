@@ -31,6 +31,6 @@ python3 tools/aex.py pack build/example.aex --code build/example.bin \
 python3 tools/aex.py check build/example.aex
 ```
 
-The output path is created exclusively. AFS stores the resulting image as a regular file; the kernel reads it through the read-only AFS API. The current loader and task pool are single-CPU and bounded. AEX does not yet define arguments, environment variables, a C runtime, standard streams, dynamic libraries, or a stable application compatibility promise. Executable instructions are not sandboxed from other kernel bugs; ring-3 page permissions and syscall validation are the current isolation boundary.
+The output path is created exclusively. AFS stores the resulting image as a regular file; the kernel reads it through the AFS file-read API. The current loader and task pool are single-CPU and bounded. AEX does not yet define arguments, environment variables, a C runtime, standard streams, dynamic libraries, or a stable application compatibility promise. Executable instructions are not sandboxed from other kernel bugs; ring-3 page permissions and syscall validation are the current isolation boundary.
 
 The BIOS QEMU acceptance path loads two copies of one AEX image at once. Each task checks its initialized data and zeroed BSS from ring 3, exits through the syscall ABI, and has its address space and physical pages reclaimed. The test also mutates a code byte without updating the CRC and requires the kernel loader to reject that image.
