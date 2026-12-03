@@ -1,14 +1,24 @@
 #include "task.h"
+#include "aex.h"
+#include "afs.h"
+#include "heap.h"
 #include "memory.h"
 #include "syscall.h"
 #include <stddef.h>
 
-#define TASK_COUNT 2u
+#define TASK_COUNT 8u
 #define TASK_KERNEL_STACK_SIZE 8192u
+#define TASK_CODE_PAGES_MAX (AETHER_AEX_MAX_CODE / AETHER_VM_PAGE_SIZE)
+#define TASK_DATA_PAGES_MAX (AETHER_AEX_MAX_DATA_BSS / AETHER_VM_PAGE_SIZE)
+#define TASK_STACK_PAGES_MAX AETHER_AEX_MAX_STACK_PAGES
 #define TASK_HANDLE_SENDER UINT64_C(0xa37e00010001)
 #define TASK_HANDLE_RECEIVER UINT64_C(0xa37e00010002)
 #define TASK_CODE_VA (AETHER_VM_USER_BASE + UINT64_C(0x1000))
 #define TASK_STACK_VA (AETHER_VM_USER_BASE + UINT64_C(0x4000))
+#define TASK_AEX_CODE_VA (AETHER_VM_USER_BASE + UINT64_C(0x10000))
+#define TASK_AEX_DATA_VA (AETHER_VM_USER_BASE + UINT64_C(0x50000))
+#define TASK_AEX_STACK_VA (AETHER_VM_USER_BASE + UINT64_C(0x70000))
+#define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
 
 enum task_state { TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_DEAD };
 
@@ -20,12 +30,18 @@ struct task_mailbox {
 
 struct task_control {
     struct aether_vm_space space;
-    uint64_t code_page;
-    uint64_t stack_page;
+    uint64_t code_pages[TASK_CODE_PAGES_MAX];
+    uint64_t data_pages[TASK_DATA_PAGES_MAX];
+    uint64_t stack_pages[TASK_STACK_PAGES_MAX];
+    uint32_t code_page_count;
+    uint32_t data_page_count;
+    uint32_t stack_page_count;
     uint64_t handle;
     uint64_t peer_handle;
     uint64_t entry;
     uint64_t user_stack;
+    uint64_t exit_value;
+    bool executable;
     uint8_t kernel_stack[TASK_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
     struct aether_exception_frame *saved_frame;
     struct task_mailbox mailbox;
@@ -38,6 +54,7 @@ static uint32_t task_switches;
 static bool prepared;
 static bool passed;
 static bool cleanup_succeeded;
+static uint32_t aex_loaded_count;
 
 extern uint8_t aether_task_sender[];
 extern uint8_t aether_task_receiver[];
@@ -69,14 +86,21 @@ static bool user_range(struct task_control *task, uint64_t address,
 static bool cleanup_task(struct task_control *task) {
     if (task->space.root_physical && !aether_vm_space_destroy(&task->space))
         return false;
-    if (task->code_page) {
-        if (!aether_page_free(task->code_page)) return false;
-        task->code_page = 0;
+    for (uint32_t i = 0; i < task->code_page_count; ++i) {
+        if (task->code_pages[i] && !aether_page_free(task->code_pages[i])) return false;
+        task->code_pages[i] = 0;
     }
-    if (task->stack_page) {
-        if (!aether_page_free(task->stack_page)) return false;
-        task->stack_page = 0;
+    for (uint32_t i = 0; i < task->data_page_count; ++i) {
+        if (task->data_pages[i] && !aether_page_free(task->data_pages[i])) return false;
+        task->data_pages[i] = 0;
     }
+    for (uint32_t i = 0; i < task->stack_page_count; ++i) {
+        if (task->stack_pages[i] && !aether_page_free(task->stack_pages[i])) return false;
+        task->stack_pages[i] = 0;
+    }
+    task->code_page_count = 0;
+    task->data_page_count = 0;
+    task->stack_page_count = 0;
     return true;
 }
 
@@ -84,17 +108,19 @@ static bool create_task(struct task_control *task, uint64_t handle,
                         uint64_t peer, uint64_t entry_offset) {
     task->handle = handle;
     task->peer_handle = peer;
-    task->code_page = aether_page_alloc();
-    task->stack_page = aether_page_alloc();
-    if (!task->code_page || !task->stack_page ||
+    task->code_pages[0] = aether_page_alloc();
+    if (task->code_pages[0]) task->code_page_count = 1;
+    task->stack_pages[0] = aether_page_alloc();
+    if (task->stack_pages[0]) task->stack_page_count = 1;
+    if (!task->code_pages[0] || !task->stack_pages[0] ||
         !aether_vm_space_create(&task->space)) return false;
     size_t code_size = (size_t)(aether_task_code_end - aether_task_sender);
     if (code_size == 0 || code_size > AETHER_VM_PAGE_SIZE ||
         entry_offset >= code_size) return false;
     const uint8_t *source = aether_task_sender;
-    uint8_t *code = (uint8_t *)(uintptr_t)task->code_page;
+    uint8_t *code = (uint8_t *)(uintptr_t)task->code_pages[0];
     for (size_t i = 0; i < code_size; ++i) code[i] = source[i];
-    uint8_t *user_stack = (uint8_t *)(uintptr_t)task->stack_page;
+    uint8_t *user_stack = (uint8_t *)(uintptr_t)task->stack_pages[0];
     clear_bytes(user_stack, AETHER_VM_PAGE_SIZE);
     if (handle == TASK_HANDLE_SENDER)
         *(uint64_t *)(uintptr_t)(user_stack + 0x100u) = UINT64_C(0x4145544845522d31);
@@ -106,9 +132,9 @@ static bool create_task(struct task_control *task, uint64_t handle,
         !aether_vm_space_region_add(&task->space, TASK_STACK_VA, 1,
                                     AETHER_VM_WRITE, 1, 0) ||
         !aether_vm_space_map_page(&task->space, TASK_CODE_VA,
-                                  task->code_page, AETHER_VM_EXECUTE) ||
+                                  task->code_pages[0], AETHER_VM_EXECUTE) ||
         !aether_vm_space_map_page(&task->space, TASK_STACK_VA,
-                                  task->stack_page, AETHER_VM_WRITE)) return false;
+                                  task->stack_pages[0], AETHER_VM_WRITE)) return false;
 
     task->entry = TASK_CODE_VA + entry_offset;
     task->user_stack = TASK_STACK_VA + AETHER_VM_PAGE_SIZE - 16u;
@@ -134,6 +160,7 @@ bool aether_task_prepare(void) {
     task_switches = 0;
     passed = false;
     cleanup_succeeded = true;
+    aex_loaded_count = 0;
     size_t receiver_offset = (size_t)(aether_task_receiver - aether_task_sender);
     if (!create_task(&tasks[0], TASK_HANDLE_SENDER, TASK_HANDLE_RECEIVER, 0) ||
         !create_task(&tasks[1], TASK_HANDLE_RECEIVER, TASK_HANDLE_SENDER,
@@ -147,6 +174,130 @@ bool aether_task_prepare(void) {
     }
     tasks[0].state = TASK_RUNNING;
     current_task = 0;
+    prepared = true;
+    return true;
+}
+
+bool aether_task_load_aex(const char *name) {
+    if (prepared || !name || !aether_afs_is_mounted())
+        return false;
+    uint32_t slot = 2;
+    while (slot < TASK_COUNT && tasks[slot].state != TASK_UNUSED &&
+           tasks[slot].state != TASK_DEAD) ++slot;
+    if (slot == TASK_COUNT) return false;
+    struct aether_afs_file file;
+    if (!aether_afs_file_lookup(name, &file) || file.size > AETHER_AEX_MAX_IMAGE ||
+        file.size < AETHER_AEX_HEADER_SIZE) return false;
+    uint8_t *bytes = aether_heap_alloc(file.size);
+    if (!bytes) return false;
+    uint32_t bytes_read = 0;
+    struct aether_aex_image image;
+    bool valid = aether_afs_file_read(&file, 0, bytes, (uint32_t)file.size,
+                                      &bytes_read) &&
+        bytes_read == file.size && aether_aex_validate(bytes, file.size, &image);
+    if (!valid) {
+        (void)aether_heap_free(bytes);
+        return false;
+    }
+    struct task_control *task = &tasks[slot];
+    if (task->state == TASK_DEAD && !cleanup_task(task)) {
+        (void)aether_heap_free(bytes);
+        return false;
+    }
+    clear_bytes(task, sizeof(*task));
+    static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
+    task->handle = ++next_aex_handle;
+    task->executable = true;
+    if (!aether_vm_space_create(&task->space)) goto fail;
+
+    uint32_t code_pages = (image.code_size + (uint32_t)AETHER_VM_PAGE_SIZE - 1u) /
+                          (uint32_t)AETHER_VM_PAGE_SIZE;
+    uint32_t data_memory_size = image.data_size + image.bss_size;
+    uint32_t data_pages = (data_memory_size + (uint32_t)AETHER_VM_PAGE_SIZE - 1u) /
+                          (uint32_t)AETHER_VM_PAGE_SIZE;
+    uint64_t stack_bytes = (uint64_t)image.stack_pages * AETHER_VM_PAGE_SIZE;
+    if (!aether_vm_space_region_add(&task->space, TASK_AEX_CODE_VA, code_pages,
+                                    AETHER_VM_EXECUTE, 0, 0) ||
+        (data_pages && !aether_vm_space_region_add(&task->space, TASK_AEX_DATA_VA,
+                                    data_pages, AETHER_VM_WRITE, 0, 0)) ||
+        !aether_vm_space_region_add(&task->space, TASK_AEX_STACK_VA,
+                                    image.stack_pages, AETHER_VM_WRITE, 1, 1))
+        goto fail;
+
+    for (uint32_t i = 0; i < code_pages; ++i) {
+        task->code_pages[i] = aether_page_alloc();
+        if (!task->code_pages[i]) goto fail;
+        ++task->code_page_count;
+        if (!aether_vm_space_map_page(&task->space,
+                TASK_AEX_CODE_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
+                task->code_pages[i], AETHER_VM_EXECUTE)) goto fail;
+    }
+    for (uint32_t i = 0; i < data_pages; ++i) {
+        task->data_pages[i] = aether_page_alloc();
+        if (!task->data_pages[i]) goto fail;
+        ++task->data_page_count;
+        if (!aether_vm_space_map_page(&task->space,
+                TASK_AEX_DATA_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
+                task->data_pages[i], AETHER_VM_WRITE)) goto fail;
+    }
+    for (uint32_t i = 0; i < image.stack_pages; ++i) {
+        task->stack_pages[i] = aether_page_alloc();
+        if (!task->stack_pages[i]) goto fail;
+        ++task->stack_page_count;
+        if (!aether_vm_space_map_page(&task->space,
+                TASK_AEX_STACK_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
+                task->stack_pages[i], AETHER_VM_WRITE)) goto fail;
+    }
+    for (uint32_t i = 0; i < code_pages; ++i)
+        clear_bytes((void *)(uintptr_t)task->code_pages[i], AETHER_VM_PAGE_SIZE);
+    for (uint32_t i = 0; i < data_pages; ++i)
+        clear_bytes((void *)(uintptr_t)task->data_pages[i], AETHER_VM_PAGE_SIZE);
+    for (uint32_t i = 0; i < image.code_size; ++i)
+        ((uint8_t *)(uintptr_t)task->code_pages[i / AETHER_VM_PAGE_SIZE])
+            [i % AETHER_VM_PAGE_SIZE] = bytes[image.code_offset + i];
+    if (image.data_size) {
+        for (uint32_t i = 0; i < image.data_size; ++i)
+            ((uint8_t *)(uintptr_t)task->data_pages[i / AETHER_VM_PAGE_SIZE])
+                [i % AETHER_VM_PAGE_SIZE] = bytes[image.data_offset + i];
+    }
+    task->entry = TASK_AEX_CODE_VA + image.entry_offset;
+    task->user_stack = TASK_AEX_STACK_VA + stack_bytes - 16u;
+    uintptr_t top = (uintptr_t)(task->kernel_stack + sizeof(task->kernel_stack));
+    task->saved_frame = (struct aether_exception_frame *)(top - sizeof(*task->saved_frame));
+    clear_bytes(task->saved_frame, sizeof(*task->saved_frame));
+    task->saved_frame->rip = task->entry;
+    task->saved_frame->cs = 0x2bu;
+    task->saved_frame->rflags = 0x2u;
+    task->saved_frame->user_rsp = task->user_stack;
+    task->saved_frame->user_ss = 0x33u;
+    task->state = TASK_READY;
+    if (!aether_heap_free(bytes)) goto fail;
+    ++aex_loaded_count;
+    return true;
+
+fail:
+    aether_vm_activate_kernel();
+    cleanup_succeeded = cleanup_task(task);
+    clear_bytes(task, sizeof(*task));
+    (void)aether_heap_free(bytes);
+    return false;
+}
+
+bool aether_task_start_loaded(void) {
+    if (prepared) return false;
+    int32_t first = -1;
+    for (uint32_t i = 2; i < TASK_COUNT; ++i) {
+        if (tasks[i].state == TASK_READY) {
+            first = (int32_t)i;
+            break;
+        }
+    }
+    if (first < 0) return false;
+    current_task = first;
+    tasks[first].state = TASK_RUNNING;
+    task_switches = 0;
+    cleanup_succeeded = true;
+    passed = false;
     prepared = true;
     return true;
 }
@@ -246,6 +397,7 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     case AETHER_SYSCALL_EXIT:
         current->mailbox.full = false;
+        current->exit_value = frame->rdi;
         current->state = TASK_DEAD;
         return switch_to(select_next());
     default:
@@ -256,6 +408,17 @@ struct aether_exception_frame *aether_task_dispatch(
 
 bool aether_task_active(void) { return prepared; }
 bool aether_task_test_passed(void) { return passed; }
+bool aether_task_executable_passed(void) {
+    if (aex_loaded_count == 0 || !cleanup_succeeded) return false;
+    uint32_t seen = 0;
+    for (uint32_t i = 2; i < TASK_COUNT; ++i) {
+        if (!tasks[i].executable) continue;
+        ++seen;
+        if (tasks[i].state != TASK_DEAD ||
+            tasks[i].exit_value != TASK_AEX_EXIT_MARKER) return false;
+    }
+    return seen == aex_loaded_count;
+}
 const struct aether_vm_space *aether_task_address_space(void) {
     return current_task < 0 ? 0 : &tasks[current_task].space;
 }
@@ -263,5 +426,9 @@ uintptr_t aether_task_kernel_stack_top(void) {
     return current_task < 0 ? 0 :
         (uintptr_t)(tasks[current_task].kernel_stack + TASK_KERNEL_STACK_SIZE);
 }
-uint64_t aether_task_first_entry(void) { return tasks[0].entry; }
-uint64_t aether_task_first_user_stack(void) { return tasks[0].user_stack; }
+uint64_t aether_task_first_entry(void) {
+    return current_task < 0 ? 0 : tasks[current_task].entry;
+}
+uint64_t aether_task_first_user_stack(void) {
+    return current_task < 0 ? 0 : tasks[current_task].user_stack;
+}

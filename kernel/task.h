@@ -7,10 +7,13 @@
 #include "vm.h"
 
 bool aether_task_prepare(void);
+bool aether_task_load_aex(const char *name);
+bool aether_task_start_loaded(void);
 struct aether_exception_frame *aether_task_dispatch(
     struct aether_exception_frame *frame);
 bool aether_task_active(void);
 bool aether_task_test_passed(void);
+bool aether_task_executable_passed(void);
 const struct aether_vm_space *aether_task_address_space(void);
 uintptr_t aether_task_kernel_stack_top(void);
 uint64_t aether_task_first_entry(void);

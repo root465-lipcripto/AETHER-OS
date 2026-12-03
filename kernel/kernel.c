@@ -389,6 +389,32 @@ static bool task_selftest(void) {
     return aether_task_test_passed();
 }
 
+#if AETHER_TEST_AFS_MOUNT == 1
+static bool aex_task_selftest(void) {
+    if (!aether_task_load_aex("smoke.aex") ||
+        !aether_task_load_aex("smoke.aex") || !aether_task_start_loaded())
+        return false;
+    ring3_active_space = aether_task_address_space();
+    /* This is a scheduler task, not the legacy CPL3 fault-recovery test. */
+    ring3_test_active = 0;
+    tss.rsp0 = aether_task_kernel_stack_top();
+    uint64_t entry = aether_task_first_entry();
+    if (!aether_vm_space_activate(ring3_active_space)) {
+        ring3_test_active = 0;
+        ring3_active_space = 0;
+        tss.rsp0 = (uintptr_t)kernel_stack_top;
+        return false;
+    }
+    (void)aether_enter_ring3(entry,
+                             aether_task_first_user_stack(), 0);
+    aether_vm_activate_kernel();
+    ring3_test_active = 0;
+    ring3_active_space = 0;
+    tss.rsp0 = (uintptr_t)kernel_stack_top;
+    return aether_task_executable_passed();
+}
+#endif
+
 static bool ring3_selftest(void) {
     const uint64_t code_va = AETHER_VM_USER_BASE + 0x1000u;
     const uint64_t data_va = AETHER_VM_USER_BASE + 0x2000u;
@@ -716,6 +742,16 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("AFS file lookup/read self-test: PASS\n");
+            if (!aex_task_selftest()) {
+                serial_puts("AETHER AEX LOAD/EXECUTE SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AEX AFS ring-3 load/exit self-test: PASS\n");
+            if (aether_task_load_aex("broken.aex")) {
+                serial_puts("AETHER AEX ACCEPTED A DAMAGED IMAGE\n");
+                kernel_halt();
+            }
+            serial_puts("AEX damaged-image rejection: PASS\n");
 #else
             if (aether_afs_mount_readonly()) {
                 serial_puts("AETHER AFS CORRUPTION WAS ACCEPTED\n");

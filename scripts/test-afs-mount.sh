@@ -12,6 +12,8 @@ suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 image="$ROOT/build/afs-mount-$suffix.raw"
 corrupt="$ROOT/build/afs-mount-$suffix-corrupt.raw"
 payload="$ROOT/build/afs-payload-$suffix.bin"
+executable="$ROOT/build/aex-smoke-$suffix.aex"
+broken_executable="$ROOT/build/aex-broken-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 python3 - "$payload" <<'PY'
 from pathlib import Path
@@ -19,6 +21,21 @@ import sys
 Path(sys.argv[1]).write_bytes(bytes((i * 17 + 3) & 0xff for i in range(9000)))
 PY
 python3 "$ROOT/tools/afs.py" put "$image" payload.bin "$payload"
+as --64 -o "$ROOT/build/aex-smoke.o" "$ROOT/tests/aex_smoke.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-smoke.o" "$ROOT/build/aex-smoke.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-smoke.o" "$ROOT/build/aex-smoke.data"
+python3 "$ROOT/tools/aex.py" pack "$executable" --code "$ROOT/build/aex-smoke.bin" \
+    --data "$ROOT/build/aex-smoke.data" --bss-size 8 --stack-pages 2
+python3 "$ROOT/tools/afs.py" put "$image" smoke.aex "$executable"
+python3 - "$executable" "$broken_executable" <<'PY'
+from pathlib import Path
+import sys
+source, target = map(Path, sys.argv[1:])
+image = bytearray(source.read_bytes())
+image[64] ^= 1
+target.write_bytes(image)
+PY
+python3 "$ROOT/tools/afs.py" put "$image" broken.aex "$broken_executable"
 
 run_qemu() {
     local marker="$1" logfile="$2" status
@@ -45,6 +62,8 @@ run_qemu() {
 AETHER_TEST_AFS_MOUNT=1 "$ROOT/scripts/build.sh"
 run_qemu "AFS v1 read-only mount: PASS" "$ROOT/build/afs-mount.log" "$image"
 rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AEX AFS ring-3 load/exit self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AEX damaged-image rejection: PASS\r?$' "$ROOT/build/afs-mount.log"
 python3 - "$image" "$corrupt" <<'PY'
 from pathlib import Path
 import sys
