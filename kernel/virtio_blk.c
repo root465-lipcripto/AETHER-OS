@@ -12,6 +12,8 @@
 #define STATUS_ACK 1u
 #define STATUS_DRIVER 2u
 #define STATUS_DRIVER_OK 4u
+#define VIRTIO_BLK_F_RO (1u << 5)
+#define VIRTIO_BLK_F_FLUSH (1u << 9)
 
 struct virtq_desc { uint64_t address; uint32_t length; uint16_t flags; uint16_t next; };
 struct virtq_used_elem { uint32_t id; uint32_t length; };
@@ -26,6 +28,7 @@ static uint32_t queue_pages;
 static uint16_t last_used;
 static bool ready;
 static bool read_only;
+static bool flush_supported;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
 
@@ -94,10 +97,10 @@ bool aether_virtio_blk_init(void) {
     for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT && inb(io_base + 0x12u) != 0; ++spin) { }
     if (inb(io_base + 0x12u) != 0) return false;
     outb(io_base + 0x12u, STATUS_ACK | STATUS_DRIVER);
-    /* This driver intentionally negotiates no optional legacy features. */
     uint32_t host_features = inl(io_base);
-    read_only = (host_features & (1u << 5)) != 0;
-    outl(io_base + 0x04u, 0);
+    read_only = (host_features & VIRTIO_BLK_F_RO) != 0;
+    flush_supported = (host_features & VIRTIO_BLK_F_FLUSH) != 0;
+    outl(io_base + 0x04u, host_features & (VIRTIO_BLK_F_RO | VIRTIO_BLK_F_FLUSH));
     outw(io_base + 0x0eu, 0);
     queue_size = inw(io_base + 0x0cu);
     if (queue_size < 3u || queue_size > 256u ||
@@ -161,6 +164,37 @@ bool aether_virtio_blk_write_sector(uint64_t sector, const void *buffer) {
     return transfer(sector, (void *)buffer, true);
 }
 
+bool aether_virtio_blk_flush_supported(void) {
+    return ready && flush_supported && !read_only;
+}
+
+bool aether_virtio_blk_flush(void) {
+    if (!ready || !flush_supported || read_only) return false;
+    struct virtq_desc *descs = (struct virtq_desc *)(uintptr_t)queue_physical;
+    request_header.type = 4u;
+    request_header.reserved = 0;
+    request_header.sector = 0;
+    request_status = 0xffu;
+    descs[0] = (struct virtq_desc){(uintptr_t)&request_header,
+        sizeof(request_header), DESC_NEXT, 1};
+    descs[1] = (struct virtq_desc){(uintptr_t)&request_status, 1u, DESC_WRITE, 0};
+    uint16_t avail = *avail_index();
+    avail_ring()[avail % queue_size] = 0;
+    __asm__ volatile("sfence" ::: "memory");
+    *avail_index() = (uint16_t)(avail + 1u);
+    __asm__ volatile("sfence" ::: "memory");
+    outw(io_base + 0x10u, 0);
+    for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
+        if (*used_index() != last_used) break;
+        if (spin + 1u == VIRTIO_TIMEOUT) return false;
+    }
+    __asm__ volatile("lfence" ::: "memory");
+    volatile struct virtq_used_elem *used = used_ring();
+    struct virtq_used_elem result = used[last_used % queue_size];
+    ++last_used;
+    return result.id == 0 && result.length >= 1u && request_status == 0;
+}
+
 bool aether_virtio_blk_test(void) {
     uint8_t expected[512];
     uint8_t output[512];
@@ -171,6 +205,7 @@ bool aether_virtio_blk_test(void) {
     }
     for (uint32_t i = 0; i < 512; ++i) expected[i] = (uint8_t)(i * 3u + 7u);
     if (!aether_virtio_blk_write_sector(8, expected) ||
+        (flush_supported && !aether_virtio_blk_flush()) ||
         !aether_virtio_blk_read_sector(8, output)) return false;
     for (uint32_t i = 0; i < 512; ++i)
         if (expected[i] != output[i]) return false;

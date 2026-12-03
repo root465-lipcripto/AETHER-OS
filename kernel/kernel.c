@@ -732,11 +732,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
 #if AETHER_TEST_AFS_MOUNT == 1
-            if (!aether_afs_mount_readonly()) {
-                serial_puts("AETHER AFS READ-ONLY MOUNT FAILED\n");
+            if (!aether_afs_mount()) {
+                serial_puts("AETHER AFS MOUNT FAILED\n");
                 kernel_halt();
             }
-            serial_puts("AFS v1 read-only mount: PASS\n");
+            serial_puts("AFS v1 mount and journal recovery: PASS\n");
             if (!aether_afs_file_selftest()) {
                 serial_puts("AETHER AFS FILE LOOKUP/READ FAILED\n");
                 kernel_halt();
@@ -752,8 +752,27 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("AEX damaged-image rejection: PASS\n");
+            static const uint8_t written_payload[] = "AFS journal write survived reboot";
+            struct aether_afs_file written_file;
+            uint8_t written_output[sizeof(written_payload)];
+            uint32_t written_size = 0;
+            if (!aether_afs_file_write("written.txt", written_payload,
+                                       sizeof(written_payload)) ||
+                !aether_afs_file_lookup("written.txt", &written_file) ||
+                !aether_afs_file_read(&written_file, 0, written_output,
+                                      sizeof(written_output), &written_size) ||
+                written_size != sizeof(written_payload)) {
+                serial_puts("AETHER AFS JOURNAL WRITE TEST FAILED\n");
+                kernel_halt();
+            }
+            for (uint32_t i = 0; i < sizeof(written_payload); ++i)
+                if (written_output[i] != written_payload[i]) {
+                    serial_puts("AETHER AFS JOURNAL WRITE DATA MISMATCH\n");
+                    kernel_halt();
+                }
+            serial_puts("AFS journal file write/read self-test: PASS\n");
 #else
-            if (aether_afs_mount_readonly()) {
+            if (aether_afs_mount()) {
                 serial_puts("AETHER AFS CORRUPTION WAS ACCEPTED\n");
                 kernel_halt();
             }

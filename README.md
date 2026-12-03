@@ -6,7 +6,7 @@ The project is being built as a long-running system, with small milestones that 
 
 ## Current state
 
-**The BIOS and UEFI boot paths, memory foundation, CPL3 boundary, cooperative scheduler, AFS read path, and first AEX executable load pass their current QEMU checks. Physical hardware remains untested.** QEMU’s `qemu64` profile reports `AuthenticAMD`; that is an emulated CPU identity, not proof from an AMD computer.
+**The BIOS and UEFI boot paths, memory foundation, CPL3 boundary, cooperative scheduler, journaled AFS kernel writes, and first AEX executable load pass their current checks. Physical hardware remains untested.** QEMU’s `qemu64` profile reports `AuthenticAMD`; that is an emulated CPU identity, not proof from an AMD computer.
 
 | Component | Current evidence | State |
 | --- | --- | --- |
@@ -15,8 +15,8 @@ The project is being built as a long-running system, with small milestones that 
 | Kernel | Freestanding x86-64 C/Assembly, own GDT, exception IDT, TSS, double-fault IST stack, central BSS clear, VGA and COM1 output | `#UD`/`#DE`, `#PF`, and `#DF`/IST pass in BIOS and UEFI QEMU |
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
-| VirtIO block | Transitional/legacy PCI block device, one queue, synchronous 512-byte sector reads and writes | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
-| AFS v1 | Host image tools and kernel read-only mount, root-directory lookup, bounded file reads | Host corruption tests and QEMU cross-block read/rejection pass; kernel writes and recovery not implemented |
+| VirtIO block | Transitional/legacy PCI block device, one queue, synchronous sector reads/writes, negotiated `FLUSH` support | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
+| AFS v1 | Host image tools; kernel root-file lookup/read and journaled copy-on-write creation/replacement | Host corruption tests and QEMU write/remount/recovery checks pass; write API remains kernel-internal |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
@@ -26,7 +26,7 @@ The project is being built as a long-running system, with small milestones that 
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [AEX v1](docs/AEX_V1.md) for the initial executable format, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
-The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. The kernel mounts it read-only and can look up root files and read bounded byte ranges. Kernel writes and recovery are still pending.
+The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. The kernel can look up and read root files, and its internal AFS API can create or replace files through a redo journal when VirtIO `FLUSH` is available. No filesystem write syscall or physical-hardware validation exists yet.
 
 ## Build
 
@@ -42,7 +42,7 @@ make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO read/write against a disposable QEMU image
 make afs-test # host-side AFS image format and corruption checks
 make aex-test # host and kernel AEX v1 image validation
-make afs-mount-test # BIOS QEMU AFS reads, AEX load/exit, and malformed-image rejection
+make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malformed-image rejection
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

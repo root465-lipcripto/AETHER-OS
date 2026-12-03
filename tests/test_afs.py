@@ -46,8 +46,30 @@ class AFSToolTests(unittest.TestCase):
         self.assertEqual(inspected["format"], "AFS")
         self.assertEqual(inspected["version"], 1)
         self.assertEqual(inspected["root_inode"], 1)
+        self.assertEqual(inspected["journal_blocks"], 40)
+        self.assertEqual(inspected["journal_state"], 0)
+        self.assertEqual(inspected["journal_sequence"], 0)
         self.assertGreater(inspected["free_blocks"], 0)
         self.assertIn("AFS v1 image check passed", self.run_tool("check", str(self.image)).stdout)
+
+    def test_journal_uses_second_valid_header_copy(self) -> None:
+        self.format()
+        sys.path.insert(0, str(ROOT))
+        from tools.afs import BLOCK_SIZE
+        journal = int.from_bytes(self.image.read_bytes()[112:120], "little")
+        self.flip((journal + 1) * BLOCK_SIZE + 500)
+        inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
+        self.assertEqual(inspected["journal_state"], 0)
+
+    def test_journal_rejects_when_both_header_copies_are_invalid(self) -> None:
+        self.format()
+        sys.path.insert(0, str(ROOT))
+        from tools.afs import BLOCK_SIZE
+        journal = int.from_bytes(self.image.read_bytes()[112:120], "little")
+        self.flip(journal * BLOCK_SIZE + 500)
+        self.flip((journal + 1) * BLOCK_SIZE + 500)
+        result = self.run_tool("check", str(self.image), expected=1)
+        self.assertIn("journal header: both copies are invalid", result.stderr)
 
     def test_formatter_never_overwrites_existing_path(self) -> None:
         self.image.write_bytes(b"preserve")
@@ -78,7 +100,7 @@ class AFSToolTests(unittest.TestCase):
         self.assertEqual(result["size"], len(payload))
         inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
         self.assertEqual(inspected["file_count"], 1)
-        self.assertEqual(inspected["used_blocks"], 9)
+        self.assertEqual(inspected["used_blocks"], 49)
         data = self.image.read_bytes()
         inode_offset = layout["inode_start"] * 4096 + (result["inode"] - 1) * 128
         inode = data[inode_offset:inode_offset + 128]
@@ -97,7 +119,7 @@ class AFSToolTests(unittest.TestCase):
         self.run_tool("put", str(self.image), "empty", str(source))
         inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
         self.assertEqual(inspected["file_count"], 1)
-        self.assertEqual(inspected["used_blocks"], 6)
+        self.assertEqual(inspected["used_blocks"], 46)
 
     def test_put_allocates_non_overlapping_extents_for_multiple_files(self) -> None:
         self.format()
@@ -109,7 +131,7 @@ class AFSToolTests(unittest.TestCase):
         self.run_tool("put", str(self.image), "second.bin", str(second))
         inspected = json.loads(self.run_tool("inspect", str(self.image)).stdout)
         self.assertEqual(inspected["file_count"], 2)
-        self.assertEqual(inspected["used_blocks"], 9)
+        self.assertEqual(inspected["used_blocks"], 49)
 
     def test_put_refuses_duplicate_names_and_unsafe_targets(self) -> None:
         self.format()

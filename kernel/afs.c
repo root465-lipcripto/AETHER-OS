@@ -10,21 +10,36 @@
 #define AFS_CRC_SUPER_OFFSET 104u
 #define AFS_CRC_INODE_OFFSET 124u
 #define AFS_CRC_DIR_OFFSET 60u
+#define AFS_JOURNAL_BLOCKS 40u
+#define AFS_JOURNAL_CRC_OFFSET 500u
 
 static const uint8_t super_magic[8] = {'A','E','T','H','E','R','F','S'};
 static const uint8_t inode_magic[4] = {'A','I','N','O'};
 static const uint8_t directory_magic[4] = {'A','D','I','R'};
+static const uint8_t journal_magic[8] = {'A','F','S','J','N','L','1',0};
 static uint8_t superblock[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t scratch[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+static uint8_t directory_copy[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t allocation_bitmap[AFS_MAX_BITMAP_BLOCKS * AFS_BLOCK_SIZE];
+static uint8_t transaction_bitmap[AFS_MAX_BITMAP_BLOCKS * AFS_BLOCK_SIZE];
+static uint8_t journal_payloads[38][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static bool mounted;
 static uint64_t mounted_blocks;
 static uint64_t mounted_inode_start;
 static uint64_t mounted_inode_count;
 static uint64_t mounted_data_start;
+static uint64_t mounted_file_data_start;
+static uint64_t mounted_journal_start;
+static uint64_t mounted_journal_blocks;
 static uint64_t mounted_root_dir;
 static uint64_t mounted_backup;
 static uint64_t mounted_bitmap_blocks;
+static uint64_t journal_sequence;
+static bool mounted_journaled;
+static uint64_t journal_targets[38];
+
+static bool load_file_inode(uint32_t inode_id, uint64_t *size_out,
+                            uint64_t *extent_start_out, uint64_t *extent_blocks_out);
 
 static bool bytes_equal(const uint8_t *left, const uint8_t *right, uint32_t length) {
     for (uint32_t i = 0; i < length; ++i)
@@ -67,9 +82,311 @@ static bool read_fs_block(uint64_t block, uint8_t *output) {
     return true;
 }
 
+static bool write_fs_block(uint64_t block, const uint8_t *input) {
+    if (!input || block >= mounted_blocks) return false;
+    uint64_t first_sector = block * AFS_SECTORS_PER_BLOCK;
+    for (uint32_t i = 0; i < AFS_SECTORS_PER_BLOCK; ++i) {
+        if (!aether_virtio_blk_write_sector(first_sector + i,
+                input + (uint64_t)i * 512u)) return false;
+    }
+    return true;
+}
+
+static void journal_header(uint8_t *header, uint32_t state, uint32_t count,
+                           uint64_t sequence) {
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) header[i] = 0;
+    for (uint32_t i = 0; i < sizeof(journal_magic); ++i) header[i] = journal_magic[i];
+    header[8] = 1;
+    header[12] = (uint8_t)state;
+    header[24] = (uint8_t)count;
+    header[25] = (uint8_t)(count >> 8);
+    header[26] = (uint8_t)(count >> 16);
+    header[27] = (uint8_t)(count >> 24);
+    for (uint32_t i = 0; i < 8; ++i) header[16 + i] = (uint8_t)(sequence >> (i * 8u));
+    for (uint32_t index = 0; index < count; ++index) {
+        uint64_t target = journal_targets[index];
+        for (uint32_t i = 0; i < 8; ++i)
+            header[32u + index * 8u + i] = (uint8_t)(target >> (i * 8u));
+        uint32_t crc = crc32(journal_payloads[index], AFS_BLOCK_SIZE,
+                             UINT32_MAX, UINT32_MAX);
+        for (uint32_t i = 0; i < 4; ++i)
+            header[344u + index * 4u + i] = (uint8_t)(crc >> (i * 8u));
+    }
+    uint32_t crc = crc32(header, AFS_BLOCK_SIZE, AFS_JOURNAL_CRC_OFFSET,
+                         AFS_JOURNAL_CRC_OFFSET + 4u);
+    for (uint32_t i = 0; i < 4; ++i)
+        header[AFS_JOURNAL_CRC_OFFSET + i] = (uint8_t)(crc >> (i * 8u));
+}
+
+static bool journal_header_valid(const uint8_t *header) {
+    return bytes_equal(header, journal_magic, sizeof(journal_magic)) &&
+        get32(header + 8) == 1u &&
+        crc32(header, AFS_BLOCK_SIZE, AFS_JOURNAL_CRC_OFFSET,
+              AFS_JOURNAL_CRC_OFFSET + 4u) == get32(header + AFS_JOURNAL_CRC_OFFSET);
+}
+
+static bool metadata_target(uint64_t block) {
+    return block == 0 || block == mounted_backup || block == mounted_root_dir ||
+        (block >= 1 && block < 1 + mounted_bitmap_blocks) ||
+        (block >= mounted_inode_start &&
+         block < mounted_inode_start + (mounted_inode_count * AFS_INODE_SIZE +
+                                         AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE);
+}
+
+static bool commit_metadata(uint32_t count) {
+    if (!mounted || !mounted_journaled || !aether_virtio_blk_flush_supported() ||
+        count == 0 || count > 38u) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!metadata_target(journal_targets[i])) return false;
+        for (uint32_t j = 0; j < i; ++j)
+            if (journal_targets[i] == journal_targets[j]) return false;
+    }
+    for (uint32_t i = 0; i < count; ++i)
+        if (!write_fs_block(mounted_journal_start + 2u + i, journal_payloads[i]))
+            return false;
+    if (!aether_virtio_blk_flush()) return false;
+    uint64_t next_sequence = journal_sequence + 1u;
+    uint64_t prepared_slot = next_sequence & 1u;
+    journal_header(scratch, 1, count, next_sequence);
+    if (!write_fs_block(mounted_journal_start + prepared_slot, scratch))
+        return false;
+    if (!aether_virtio_blk_flush()) { mounted = false; return false; }
+    for (uint32_t i = 0; i < count; ++i)
+        if (!write_fs_block(journal_targets[i], journal_payloads[i])) {
+            mounted = false;
+            return false;
+        }
+    if (!aether_virtio_blk_flush()) {
+        mounted = false;
+        return false;
+    }
+    ++journal_sequence;
+    journal_header(scratch, 0, 0, journal_sequence);
+    if (!write_fs_block(mounted_journal_start + (prepared_slot ^ 1u), scratch) ||
+        !aether_virtio_blk_flush()) {
+        mounted = false;
+        return false;
+    }
+    if (!write_fs_block(mounted_journal_start + prepared_slot, scratch) ||
+        !aether_virtio_blk_flush()) {
+        mounted = false;
+        return false;
+    }
+    return true;
+}
+
+static void set32(uint8_t *p, uint32_t value) {
+    for (uint32_t i = 0; i < 4; ++i) p[i] = (uint8_t)(value >> (i * 8u));
+}
+static void set64(uint8_t *p, uint64_t value) {
+    for (uint32_t i = 0; i < 8; ++i) p[i] = (uint8_t)(value >> (i * 8u));
+}
+static void stage_block(uint32_t index, uint64_t block, const uint8_t *payload) {
+    journal_targets[index] = block;
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
+        journal_payloads[index][i] = payload[i];
+}
+static bool bit_is_set(const uint8_t *bitmap, uint64_t block) {
+    return (bitmap[block >> 3] & (1u << (block & 7u))) != 0;
+}
+static void set_bit(uint8_t *bitmap, uint64_t block, bool value) {
+    uint8_t mask = (uint8_t)(1u << (block & 7u));
+    if (value) bitmap[block >> 3] |= mask;
+    else bitmap[block >> 3] &= (uint8_t)~mask;
+}
+
+bool aether_afs_file_write(const char *name, const void *data, uint64_t size) {
+    if (!mounted || !mounted_journaled || !aether_virtio_blk_flush_supported() ||
+        !name || (!data && size != 0)) return false;
+    uint32_t name_length = 0;
+    while (name_length <= 56u && name[name_length] != '\0') {
+        if (name[name_length] == '/') return false;
+        ++name_length;
+    }
+    if (name_length == 0 || name_length > 56u ||
+        (name_length == 1 && name[0] == '.') ||
+        (name_length == 2 && name[0] == '.' && name[1] == '.')) return false;
+    if (size > UINT32_MAX) return false;
+    uint64_t needed = (size + AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE;
+    if (needed > mounted_backup - mounted_file_data_start) return false;
+
+    if (!read_fs_block(mounted_root_dir, scratch) ||
+        !bytes_equal(scratch, directory_magic, sizeof(directory_magic)) ||
+        crc32(scratch, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u) !=
+            get32(scratch + AFS_CRC_DIR_OFFSET)) return false;
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) directory_copy[i] = scratch[i];
+    uint32_t entry_count = get32(scratch + 8);
+    if (entry_count < 2 || entry_count > 63) return false;
+    uint32_t entry_offset = 0;
+    uint32_t inode_id = 0;
+    uint64_t old_start = 0, old_blocks = 0;
+    for (uint32_t index = 2; index < entry_count; ++index) {
+        uint32_t at = 64u + index * 64u;
+        uint8_t stored_length = scratch[at + 5u];
+        if (stored_length == name_length &&
+            bytes_equal(directory_copy + at + 8u, (const uint8_t *)name, name_length)) {
+            inode_id = get32(directory_copy + at);
+            entry_offset = at;
+            struct aether_afs_file old_file = {inode_id, 0};
+            if (!load_file_inode(inode_id, &old_file.size, &old_start, &old_blocks)) return false;
+            break;
+        }
+    }
+    bool is_new = inode_id == 0;
+    if (is_new) {
+        if (entry_count >= 63) return false;
+        for (uint32_t candidate = 2; candidate <= mounted_inode_count; ++candidate) {
+            bool used = false;
+            for (uint32_t index = 2; index < entry_count; ++index)
+                if (get32(directory_copy + 64u + index * 64u) == candidate) used = true;
+            if (used) continue;
+            uint64_t inode_offset = (uint64_t)(candidate - 1u) * AFS_INODE_SIZE;
+            if (!read_fs_block(mounted_inode_start + inode_offset / AFS_BLOCK_SIZE, scratch))
+                return false;
+            const uint8_t *candidate_inode = scratch + inode_offset % AFS_BLOCK_SIZE;
+            if (!bytes_equal(candidate_inode, inode_magic, sizeof(inode_magic))) {
+                inode_id = candidate;
+                break;
+            }
+        }
+        if (inode_id == 0) return false;
+        entry_offset = 64u + entry_count * 64u;
+    }
+
+    for (uint64_t i = 0; i < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++i)
+        transaction_bitmap[i] = allocation_bitmap[i];
+    uint64_t new_start = 0;
+    if (needed) {
+        bool found = false;
+        for (uint64_t start = mounted_file_data_start;
+             start <= mounted_backup - needed; ++start) {
+            uint64_t length = 0;
+            while (length < needed && !bit_is_set(transaction_bitmap, start + length)) ++length;
+            if (length == needed) { new_start = start; found = true; break; }
+            start += length;
+        }
+        if (!found) return false;
+        for (uint64_t i = 0; i < needed; ++i) set_bit(transaction_bitmap, new_start + i, true);
+    }
+    for (uint64_t i = 0; i < old_blocks; ++i) set_bit(transaction_bitmap, old_start + i, false);
+
+    const uint8_t *source = (const uint8_t *)data;
+    uint64_t copied = 0;
+    for (uint64_t index = 0; index < needed; ++index) {
+        for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) scratch[i] = 0;
+        uint32_t chunk = (uint32_t)((size - copied) < AFS_BLOCK_SIZE ?
+                                    size - copied : AFS_BLOCK_SIZE);
+        for (uint32_t i = 0; i < chunk; ++i) scratch[i] = source[copied + i];
+        if (!write_fs_block(new_start + index, scratch)) return false;
+        copied += chunk;
+    }
+    if (!aether_virtio_blk_flush()) return false;
+
+    uint64_t inode_byte_offset = (uint64_t)(inode_id - 1u) * AFS_INODE_SIZE;
+    uint64_t inode_block = mounted_inode_start + inode_byte_offset / AFS_BLOCK_SIZE;
+    if (!read_fs_block(inode_block, scratch)) return false;
+    uint8_t *inode = scratch + inode_byte_offset % AFS_BLOCK_SIZE;
+    for (uint32_t i = 0; i < AFS_INODE_SIZE; ++i) inode[i] = 0;
+    inode[0] = 'A'; inode[1] = 'I'; inode[2] = 'N'; inode[3] = 'O';
+    inode[4] = 1; inode[6] = 1;
+    set32(inode + 12, 0644); set32(inode + 24, 1); set32(inode + 28, needed ? 1u : 0u);
+    set64(inode + 32, size); set64(inode + 40, 1);
+    set64(inode + 48, needed ? new_start : 0); set64(inode + 56, needed);
+    set32(inode + AFS_CRC_INODE_OFFSET, 0);
+    set32(inode + AFS_CRC_INODE_OFFSET,
+          crc32(inode, AFS_INODE_SIZE, AFS_CRC_INODE_OFFSET, AFS_CRC_INODE_OFFSET + 4u));
+    uint32_t count = 0;
+    stage_block(count++, inode_block, scratch);
+
+    if (is_new) {
+        if (!read_fs_block(mounted_root_dir, scratch)) return false;
+        for (uint32_t i = 0; i < 64; ++i) scratch[entry_offset + i] = 0;
+        set32(scratch + entry_offset, inode_id);
+        scratch[entry_offset + 4u] = 1;
+        scratch[entry_offset + 5u] = (uint8_t)name_length;
+        for (uint32_t i = 0; i < name_length; ++i) scratch[entry_offset + 8u + i] = (uint8_t)name[i];
+        set32(scratch + 8, entry_count + 1u);
+        set32(scratch + AFS_CRC_DIR_OFFSET, 0);
+        set32(scratch + AFS_CRC_DIR_OFFSET,
+              crc32(scratch, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u));
+        stage_block(count++, mounted_root_dir, scratch);
+    }
+
+    uint32_t bitmap_crc_state = UINT32_MAX;
+    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index) {
+        uint8_t *bitmap_block = transaction_bitmap + block_index * AFS_BLOCK_SIZE;
+        bitmap_crc_state = crc_update(bitmap_crc_state, bitmap_block, AFS_BLOCK_SIZE,
+                                      UINT32_MAX, UINT32_MAX);
+    }
+    uint32_t bitmap_crc = ~bitmap_crc_state;
+    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index)
+        if (!bytes_equal(transaction_bitmap + block_index * AFS_BLOCK_SIZE,
+                         allocation_bitmap + block_index * AFS_BLOCK_SIZE, AFS_BLOCK_SIZE))
+            stage_block(count++, 1u + block_index,
+                        transaction_bitmap + block_index * AFS_BLOCK_SIZE);
+    uint8_t updated_super[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) updated_super[i] = superblock[i];
+    set32(updated_super + 108, bitmap_crc);
+    set32(updated_super + AFS_CRC_SUPER_OFFSET, 0);
+    set32(updated_super + AFS_CRC_SUPER_OFFSET,
+          crc32(updated_super, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET, AFS_CRC_SUPER_OFFSET + 4u));
+    stage_block(count++, 0, updated_super);
+    stage_block(count++, mounted_backup, updated_super);
+    if (!commit_metadata(count)) return false;
+    for (uint64_t i = 0; i < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++i)
+        allocation_bitmap[i] = transaction_bitmap[i];
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) superblock[i] = updated_super[i];
+    return true;
+}
+
+static bool recover_journal(void) {
+    uint8_t first[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    uint8_t second[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    bool first_ok = read_fs_block(mounted_journal_start, first) && journal_header_valid(first);
+    bool second_ok = read_fs_block(mounted_journal_start + 1u, second) &&
+        journal_header_valid(second);
+    if (!mounted_journaled || (!first_ok && !second_ok)) return false;
+    uint64_t slot = second_ok && (!first_ok || get64(second + 16) > get64(first + 16) ||
+        (get64(second + 16) == get64(first + 16) &&
+         get32(second + 12) == 0u && get32(first + 12) != 0u)) ? 1u : 0u;
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) scratch[i] = slot ? second[i] : first[i];
+    uint32_t state = get32(scratch + 12);
+    uint64_t sequence = get64(scratch + 16);
+    uint32_t count = get32(scratch + 24);
+    if (state == 0) {
+        if (count != 0) return false;
+        journal_sequence = sequence;
+        return true;
+    }
+    if (state != 1 || count == 0 || count > 38u ||
+        !aether_virtio_blk_flush_supported()) return false;
+    for (uint32_t index = 0; index < count; ++index) {
+        uint64_t target = get64(scratch + 32u + index * 8u);
+        if (!metadata_target(target)) return false;
+        for (uint32_t previous = 0; previous < index; ++previous)
+            if (target == journal_targets[previous]) return false;
+        journal_targets[index] = target;
+    }
+    for (uint32_t index = 0; index < count; ++index) {
+        if (!read_fs_block(mounted_journal_start + 2u + index, journal_payloads[index]) ||
+            crc32(journal_payloads[index], AFS_BLOCK_SIZE, UINT32_MAX, UINT32_MAX) !=
+                get32(scratch + 344u + index * 4u)) return false;
+    }
+    for (uint32_t index = 0; index < count; ++index)
+        if (!write_fs_block(journal_targets[index], journal_payloads[index])) return false;
+    if (!aether_virtio_blk_flush()) return false;
+    journal_sequence = sequence;
+    journal_header(scratch, 0, 0, journal_sequence);
+    if (!write_fs_block(mounted_journal_start + (slot ^ 1u), scratch) ||
+        !aether_virtio_blk_flush()) return false;
+    return write_fs_block(mounted_journal_start + slot, scratch) &&
+        aether_virtio_blk_flush();
+}
+
 static bool validate_bitmap(uint64_t total, uint64_t bitmap_start,
                             uint64_t bitmap_blocks, uint64_t inode_start,
                             uint64_t inode_blocks, uint64_t root_dir,
+                            uint64_t journal_start, uint64_t journal_blocks,
                             uint64_t backup, uint32_t expected_crc) {
     uint32_t crc = UINT32_MAX;
     uint64_t bit_index = 0;
@@ -85,7 +402,9 @@ static bool validate_bitmap(uint64_t total, uint64_t bitmap_start,
                 bool must_be_allocated = bit_index >= total || bit_index == 0 ||
                     (bit_index >= bitmap_start && bit_index < bitmap_start + bitmap_blocks) ||
                     (bit_index >= inode_start && bit_index < inode_start + inode_blocks) ||
-                    bit_index == root_dir || bit_index == backup;
+                    bit_index == root_dir ||
+                    (bit_index >= journal_start && bit_index < journal_start + journal_blocks) ||
+                    bit_index == backup;
                 if (must_be_allocated && !allocated) return false;
             }
         }
@@ -93,7 +412,7 @@ static bool validate_bitmap(uint64_t total, uint64_t bitmap_start,
     return ~crc == expected_crc;
 }
 
-bool aether_afs_mount_readonly(void) {
+bool aether_afs_mount(void) {
     mounted = false;
     mounted_blocks = 0;
     mounted_bitmap_blocks = 0;
@@ -105,7 +424,7 @@ bool aether_afs_mount_readonly(void) {
     if (!bytes_equal(superblock, super_magic, sizeof(super_magic)) ||
         get16(superblock + 8) != 1 || get16(superblock + 10) != 128 ||
         get32(superblock + 12) != AFS_BLOCK_SIZE ||
-        get64(superblock + 96) != 0 ||
+        get64(superblock + 96) > 1u ||
         crc32(superblock, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET,
               AFS_CRC_SUPER_OFFSET + 4u) != get32(superblock + AFS_CRC_SUPER_OFFSET))
         goto fail;
@@ -119,6 +438,14 @@ bool aether_afs_mount_readonly(void) {
     uint64_t backup = get64(superblock + 64);
     uint64_t inode_count = get64(superblock + 72);
     uint64_t root_dir = get64(superblock + 88);
+    uint64_t features = get64(superblock + 96);
+    uint64_t journal_start = get64(superblock + 112);
+    uint64_t journal_blocks = get64(superblock + 120);
+    uint64_t expected_journal_start = root_dir + 1u;
+    uint64_t expected_file_data_start = expected_journal_start + AFS_JOURNAL_BLOCKS;
+    if ((features == 1u && (journal_start != expected_journal_start ||
+                            journal_blocks != AFS_JOURNAL_BLOCKS)) ||
+        (features == 0u && (journal_start != 0 || journal_blocks != 0))) goto fail;
     if (total > AFS_MAX_BLOCKS || total * AFS_SECTORS_PER_BLOCK != device_sectors ||
         bitmap_start != 1 || bitmap_blocks != (total + 32767u) / 32768u ||
         bitmap_blocks > AFS_MAX_BITMAP_BLOCKS ||
@@ -127,19 +454,27 @@ bool aether_afs_mount_readonly(void) {
         get32(superblock + 80) != 1 || get32(superblock + 84) != AFS_INODE_SIZE ||
         inode_blocks != (inode_count * AFS_INODE_SIZE + AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE ||
         data_start != inode_start + inode_blocks || root_dir != data_start ||
-        backup != total - 1u || root_dir >= backup) goto fail;
+        backup != total - 1u || root_dir >= backup ||
+        (features == 1u && expected_file_data_start >= backup)) goto fail;
 
     mounted_blocks = total;
     mounted_inode_start = inode_start;
     mounted_inode_count = inode_count;
     mounted_data_start = data_start;
+    mounted_file_data_start = features == 1u ? expected_file_data_start : root_dir + 1u;
+    mounted_journal_start = journal_start;
+    mounted_journal_blocks = journal_blocks;
     mounted_root_dir = root_dir;
     mounted_backup = backup;
     mounted_bitmap_blocks = bitmap_blocks;
+    mounted_journaled = features == 1u;
+    if (mounted_journaled && (!recover_journal() || !read_fs_block(0, superblock)))
+        goto fail;
     if (!read_fs_block(backup, scratch) ||
         !bytes_equal(superblock, scratch, AFS_BLOCK_SIZE) ||
         !validate_bitmap(total, bitmap_start, bitmap_blocks, inode_start,
-                         inode_blocks, root_dir, backup, get32(superblock + 108)))
+                         inode_blocks, root_dir, journal_start, journal_blocks,
+                         backup, get32(superblock + 108)))
         goto fail;
 
     if (!read_fs_block(inode_start, scratch) ||
@@ -205,11 +540,11 @@ static bool load_file_inode(uint32_t inode_id, uint64_t *size_out,
     uint64_t extent_start = get64(inode + 48);
     uint64_t extent_blocks = get64(inode + 56);
     uint64_t required_blocks = (size + AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE;
-    uint64_t maximum_file_size = (mounted_backup - mounted_data_start - 1u) * AFS_BLOCK_SIZE;
+    uint64_t maximum_file_size = (mounted_backup - mounted_file_data_start) * AFS_BLOCK_SIZE;
     if (size > maximum_file_size || extent_count != (required_blocks ? 1u : 0u) ||
         extent_blocks != required_blocks) return false;
     if (required_blocks) {
-        if (extent_start <= mounted_data_start || extent_start >= mounted_backup ||
+        if (extent_start < mounted_file_data_start || extent_start >= mounted_backup ||
             extent_blocks > mounted_backup - extent_start) return false;
         for (uint64_t index = 0; index < extent_blocks; ++index)
             if (!bitmap_block_allocated(extent_start + index)) return false;

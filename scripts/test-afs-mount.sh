@@ -60,10 +60,68 @@ run_qemu() {
 }
 
 AETHER_TEST_AFS_MOUNT=1 "$ROOT/scripts/build.sh"
-run_qemu "AFS v1 read-only mount: PASS" "$ROOT/build/afs-mount.log" "$image"
+run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-mount.log" "$image"
 rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX AFS ring-3 load/exit self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX damaged-image rejection: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AFS journal file write/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
+run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-remount.log" "$image"
+rg -q '^AFS journal file write/read self-test: PASS\r?$' "$ROOT/build/afs-remount.log"
+python3 "$ROOT/tools/afs.py" check "$image"
+python3 - "$image" <<'PY'
+from pathlib import Path
+import struct
+import sys
+image = Path(sys.argv[1]).read_bytes()
+total = struct.unpack_from("<Q", image, 16)[0]
+bitmap_blocks = struct.unpack_from("<Q", image, 32)[0]
+inode_start = struct.unpack_from("<Q", image, 40)[0]
+inode_count = struct.unpack_from("<Q", image, 72)[0]
+root = struct.unpack_from("<Q", image, 88)[0]
+directory = image[root * 4096:(root + 1) * 4096]
+count = struct.unpack_from("<I", directory, 8)[0]
+target_id = None
+for index in range(2, count):
+    off = 64 + index * 64
+    length = directory[off + 5]
+    if directory[off + 8:off + 8 + length] == b"written.txt":
+        target_id = struct.unpack_from("<I", directory, off)[0]
+        break
+assert target_id is not None
+inode_off = inode_start * 4096 + (target_id - 1) * 128
+size = struct.unpack_from("<Q", image, inode_off + 32)[0]
+extent = struct.unpack_from("<Q", image, inode_off + 48)[0]
+payload = b"AFS journal write survived reboot\0"
+assert size == len(payload)
+assert image[extent * 4096:extent * 4096 + size] == payload
+assert struct.unpack_from("<Q", image, 16)[0] == total
+assert bitmap_blocks >= 1 and inode_count >= target_id
+print("AFS kernel-created file persisted and passed host validation")
+PY
+
+# Simulate power loss after a redo record is prepared but before home metadata is written.
+recovery="$ROOT/build/afs-recovery-$suffix.raw"
+cp "$image" "$recovery"
+python3 - "$recovery" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools.afs import BLOCK_SIZE, JOURNAL_HEADER_CRC_OFFSET, make_journal_header
+path = Path(sys.argv[1])
+data = bytearray(path.read_bytes())
+journal = int.from_bytes(data[112:120], "little")
+headers = [data[(journal + i) * BLOCK_SIZE:(journal + i + 1) * BLOCK_SIZE]
+           for i in range(2)]
+sequence = max(int.from_bytes(h[16:24], "little") for h in headers) + 1
+slot = sequence & 1
+payload = bytes(data[BLOCK_SIZE:2 * BLOCK_SIZE])
+header = make_journal_header(sequence, 1, [(1, payload)])
+data[(journal + 2) * BLOCK_SIZE:(journal + 3) * BLOCK_SIZE] = payload
+data[(journal + slot) * BLOCK_SIZE:(journal + slot + 1) * BLOCK_SIZE] = header
+path.write_bytes(data)
+PY
+run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-recovery.log" "$recovery"
+python3 "$ROOT/tools/afs.py" check "$recovery"
 python3 - "$image" "$corrupt" <<'PY'
 from pathlib import Path
 import sys
@@ -74,4 +132,4 @@ target.write_bytes(data)
 PY
 AETHER_TEST_AFS_MOUNT=2 "$ROOT/scripts/build.sh"
 run_qemu "AFS corrupt-image rejection: PASS" "$ROOT/build/afs-corrupt-mount.log" "$corrupt"
-printf 'AFS QEMU read-only mount and corrupt-image rejection passed\n'
+printf 'AFS QEMU mount, journal recovery, file writes, and corrupt-image rejection passed\n'

@@ -1,28 +1,31 @@
 # AFS version 1 disk format
 
-AFS (AETHER File System) v1 is an initial on-disk format for disposable disk images. Host tools format, populate, inspect, and check images. The kernel can mount AFS read-only from a VirtIO block device, look up files in the root directory, and read bounded byte ranges from a file's single contiguous extent. AFS v1 is not yet a compatibility promise for later releases.
+AFS (AETHER File System) v1 is an initial on-disk format for disposable development images. Host tools format, populate, inspect, and check images. The kernel mounts AFS, reads root-level files, and exposes an internal API for journaled file creation and replacement. AFS v1 is not a compatibility promise for later releases.
 
 ## Geometry and block layout
 
-- Sector size: 512 bytes, matching the current block driver API.
-- Filesystem block size: 4096 bytes (eight sectors).
-- Image size: at least 1 MiB, at most 1 TiB, and an exact multiple of 4096 bytes.
+- Sector size: 512 bytes; filesystem block size: 4096 bytes (eight sectors).
+- Image size: at least 1 MiB, at most 1 TiB in host tools, and an exact multiple of 4096 bytes.
 - Block 0: primary superblock.
-- Blocks starting at 1: allocation bitmap. One bit describes one filesystem block; set means allocated. Bits past the declared image end must be set.
-- Following blocks: inode table. Inodes are 128 bytes. Capacity is `min(4096, max(64, total_blocks / 8))` rounded up to whole blocks.
-- First block after the inode table: root directory data block.
+- Blocks starting at 1: allocation bitmap. A set bit means allocated. Bits past the declared image end must be set.
+- Following blocks: inode table. Inodes are 128 bytes. Capacity is `min(4096, max(64, total_blocks / 8))`, rounded up to whole blocks.
+- First block after the inode table: root-directory data block.
+- Journaled images reserve 40 blocks after the root directory: two alternating header blocks followed by 38 redo payload blocks. File data starts after the journal.
 - Last block: backup superblock, byte-identical to block 0.
-- Other blocks: file data extents or free space.
 
-The formatter marks block 0, the bitmap, inode table, root directory, and backup superblock allocated. It starts inode numbering at 1; inode 1 is the root directory. AFS v1 stores no partition table and does not preserve a boot sector in the filesystem image. The root directory holds at most 61 regular files plus `.` and `..`; nested directories are not supported.
+The formatter marks the superblocks, bitmap, inode table, root directory, and journal as allocated. Inode 1 is the root directory. AFS has no partition table and does not preserve a boot sector in the filesystem image. The root directory holds at most 61 regular files plus `.` and `..`; nested directories are not supported.
 
-## Metadata encoding
+## Metadata encoding and journal
 
-All integer fields are little-endian. Checksums are CRC-32/ISO-HDLC as provided by Python's `zlib.crc32`, calculated over the full block or inode after treating its checksum field as zero.
+All integer fields are little-endian. Checksums are CRC-32/ISO-HDLC, calculated over the full block or inode after treating its checksum field as zero.
 
-The superblock begins with the 8-byte magic `AETHERFS`, version 1, a 128-byte header size, and the 4096-byte block size. It contains total blocks; bitmap start/count; inode-table start/count; data start; backup-superblock location; inode count; root inode ID; inode size; root-directory block; zero feature flags; a 32-bit superblock checksum at byte offset 104; and a CRC-32 of the bitmap at byte offset 108. Unused bytes are zero.
+The superblock starts with `AETHERFS`, version 1, a 128-byte header size, and the 4096-byte block size. It contains total blocks; bitmap and inode-table locations; data start; backup-superblock location; inode count; root inode ID; inode size; root-directory block; feature flags at offset 96; superblock checksum at offset 104; bitmap CRC-32 at offset 108; and journal start/count at offsets 112/120. Feature bit 0 enables the redo journal. Feature-zero legacy images remain read-only; unknown features are rejected.
 
-The root inode begins with `AINO`, version 1, directory kind 2, zero flags, mode `0755`, UID/GID 0, two links, size 4096, generation 1, and one extent containing the root-directory block. Its 32-bit checksum is at inode offset 124. A regular file inode uses kind 1, mode `0644`, one link, a byte size, and either one contiguous extent or no extent for an empty file. The initial root directory begins with `ADIR`, version 1, 64-byte entries, and two entries: `.` and `..`, both referring to inode 1. Regular-file entries contain inode ID, type 1, UTF-8 name length, and up to 56 name bytes; `/`, NUL, `.` and `..` are not valid file names. The directory checksum occupies bytes 60–63; the entry array starts at byte 64.
+Each journal header contains `AFSJNL1\0`, version, state, sequence, target count, target block numbers, payload CRC-32 values, and a header CRC-32 at offset 500. The header copies alternate by sequence. The newest valid header is selected; a clean header wins a same-sequence tie with a prepared header. Both copies are made clean before another transaction begins, preserving a clean record while new payloads and a prepared header are written.
+
+Kernel updates write new file data to a free contiguous extent and flush it first. The kernel then writes and flushes redo payload blocks, writes and flushes a prepared header, applies the metadata blocks, flushes them, and writes clean headers. Mount replays a valid prepared transaction before checking the bitmap and root metadata. A transaction may touch bitmap blocks, one inode-table block, the root directory, and both superblocks; the current metadata layout needs at most 36 targets. Writes require VirtIO block `FLUSH`; a device without it remains read-only. File replacement uses copy-on-write, keeping the previous extent allocated until the new metadata is committed.
+
+The root inode starts with `AINO`, version 1, directory kind 2, zero flags, mode `0755`, UID/GID 0, two links, size 4096, generation 1, and one extent containing the root-directory block. Its checksum is at inode offset 124. A regular file inode uses kind 1, mode `0644`, one link, a byte size, and either one contiguous extent or no extent for an empty file. The root directory starts with `ADIR`, version 1, 64-byte entries, and `.` and `..`, both referring to inode 1. File entries hold an inode ID, type 1, UTF-8 name length, and up to 56 name bytes. `/`, NUL, `.` and `..` are not valid names. The directory checksum occupies bytes 60–63; entries start at byte 64.
 
 ## Host tooling and validation
 
@@ -35,6 +38,6 @@ make afs-test
 make afs-mount-test
 ```
 
-`format` creates a new regular file exclusively and refuses to replace an existing path, including a symlink. `put` first checks that its target is a valid regular-file AFS image, refuses symlinks, devices, duplicate names, and non-contiguous capacity failures, then writes one file and updates the inode, directory, bitmap, and checksums. It mutates the image in place and is not crash-atomic; keep a disposable copy. `inspect` and `check` validate both superblocks, metadata placement/checksums, root-directory entries, file inode fields, and extent bounds/allocation. `make afs-mount-test` boots BIOS QEMU with a formatted image and a 9,000-byte test file, verifies lookup and reads across block boundaries, loads two copies of an AEX v1 program from AFS, checks initialized data and zeroed BSS in ring 3, rejects a checksum-damaged AEX image, then corrupts a second image's superblock and requires kernel rejection. The kernel mount supports up to 4 GiB though host tools can create images up to 1 TiB. Host tests use temporary regular files and exercise truncation, metadata corruption, file insertion, and extent allocation.
+`format` creates a new image exclusively and refuses existing paths, including symlinks. Host `put` validates the image, rejects symlinks, devices, duplicate names, and insufficient contiguous space, then updates a file and its metadata in place; it is not crash-atomic, so use a disposable copy. `inspect` and `check` validate both superblocks, journal headers, metadata checksums, directory entries, inode fields, and extent bounds/allocation. `make afs-mount-test` checks BIOS QEMU reads, AEX loading/execution, kernel file creation and replacement across separate boots, host-side data/metadata validation, malformed-image rejection, and recovery from a prepared redo record. The kernel supports images up to 4 GiB; host tools support up to 1 TiB.
 
-AFS v1 has no kernel file creation, block allocation, free-space mutation, journal, copy-on-write, crash recovery, or power-loss guarantee. Kernel reads support root-level regular files with a single contiguous extent and one synchronous device request stream; nested directories and concurrent access are absent. The host `put` tool is not crash-atomic. Kernel writes and filesystem crash-consistency checks remain later milestones.
+The kernel write API is internal; no syscall exposes it. Access is root-only, files use one contiguous extent, and I/O is synchronous and single-CPU. Concurrent filesystem callers are not supported. The QEMU prepared-record recovery test and VirtIO flush path pass, but physical-disk and real power-loss behavior have not been tested. This remains a development format, not a general-purpose storage system.

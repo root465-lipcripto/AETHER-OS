@@ -27,6 +27,11 @@ DIR_HEADER_SIZE = 64
 DIR_ENTRY_SIZE = 64
 DIR_ENTRY_COUNT = (BLOCK_SIZE - DIR_HEADER_SIZE) // DIR_ENTRY_SIZE
 DIR_CRC_OFFSET = DIR_HEADER_SIZE - 4
+JOURNAL_BLOCKS = 40
+FEATURE_REDO_JOURNAL = 1
+JOURNAL_MAGIC = b"AFSJNL1\0"
+JOURNAL_HEADER_CRC_OFFSET = 500
+JOURNAL_TARGET_MAX = JOURNAL_BLOCKS - 2
 
 
 class AFSError(ValueError):
@@ -45,6 +50,23 @@ def seal(data: bytearray, checksum_offset: int) -> bytes:
     return bytes(data)
 
 
+def make_journal_header(sequence: int, state: int,
+                        targets: list[tuple[int, bytes]]) -> bytes:
+    if state not in (0, 1) or len(targets) > JOURNAL_TARGET_MAX:
+        raise AFSError("invalid journal header state or target count")
+    if (state == 0 and targets) or (state == 1 and not targets):
+        raise AFSError("journal state does not match its target list")
+    block = bytearray(BLOCK_SIZE)
+    block[:8] = JOURNAL_MAGIC
+    struct.pack_into("<IIQII", block, 8, 1, state, sequence, len(targets), 0)
+    for index, (block_number, payload) in enumerate(targets):
+        if len(payload) != BLOCK_SIZE:
+            raise AFSError("journal targets must contain complete filesystem blocks")
+        struct.pack_into("<Q", block, 32 + index * 8, block_number)
+        struct.pack_into("<I", block, 344 + index * 4, zlib.crc32(payload) & 0xFFFFFFFF)
+    return seal(block, JOURNAL_HEADER_CRC_OFFSET)
+
+
 def check_crc(data: bytes, checksum_offset: int, what: str) -> None:
     if len(data) != BLOCK_SIZE:
         raise AFSError(f"{what}: incomplete block")
@@ -59,7 +81,8 @@ def inode_count_for(total_blocks: int) -> int:
 
 
 def make_superblock(total_blocks: int, bitmap_blocks: int, inode_blocks: int,
-                    inode_count: int, data_start: int, bitmap_crc: int) -> bytes:
+                    inode_count: int, data_start: int, bitmap_crc: int,
+                    journal_start: int, journal_blocks: int) -> bytes:
     block = bytearray(BLOCK_SIZE)
     block[:8] = SUPER_MAGIC
     struct.pack_into("<HHI", block, 8, VERSION, 128, BLOCK_SIZE)
@@ -67,8 +90,9 @@ def make_superblock(total_blocks: int, bitmap_blocks: int, inode_blocks: int,
                      total_blocks, 1, bitmap_blocks, 1 + bitmap_blocks,
                      inode_blocks, data_start, total_blocks - 1, inode_count)
     struct.pack_into("<IIQ", block, 80, 1, INODE_SIZE, data_start)
-    struct.pack_into("<Q", block, 96, 0)  # Feature flags, all unsupported bits clear.
+    struct.pack_into("<Q", block, 96, FEATURE_REDO_JOURNAL)
     struct.pack_into("<I", block, 108, bitmap_crc)
+    struct.pack_into("<QQ", block, 112, journal_start, journal_blocks)
     return seal(block, SUPER_CRC_OFFSET)
 
 
@@ -102,7 +126,7 @@ def make_directory(root_inode: int = 1) -> bytes:
     return seal(block, DIR_CRC_OFFSET)
 
 
-def layout_for(image_size: int) -> dict[str, int]:
+def layout_for(image_size: int, with_journal: bool = True) -> dict[str, int]:
     if image_size < MIN_IMAGE_SIZE:
         raise AFSError(f"image must be at least {MIN_IMAGE_SIZE} bytes")
     if image_size > MAX_IMAGE_SIZE:
@@ -116,8 +140,11 @@ def layout_for(image_size: int) -> dict[str, int]:
     inode_start = 1 + bitmap_blocks
     data_start = inode_start + inode_blocks
     root_dir_block = data_start
+    journal_start = root_dir_block + 1 if with_journal else 0
+    journal_blocks = JOURNAL_BLOCKS if with_journal else 0
+    file_data_start = journal_start + journal_blocks if with_journal else root_dir_block + 1
     backup = total - 1
-    if root_dir_block >= backup:
+    if file_data_start >= backup:
         raise AFSError("image is too small for AFS metadata")
     return {
         "total_blocks": total,
@@ -127,6 +154,9 @@ def layout_for(image_size: int) -> dict[str, int]:
         "inode_blocks": inode_blocks,
         "data_start": data_start,
         "root_dir_block": root_dir_block,
+        "journal_start": journal_start,
+        "journal_blocks": journal_blocks,
+        "file_data_start": file_data_start,
         "backup_superblock": backup,
         "inode_count": inode_count,
     }
@@ -145,7 +175,10 @@ def format_image(path: Path, image_size: int) -> dict[str, int]:
                                   layout["bitmap_start"] + layout["bitmap_blocks"]))
             reserved.extend(range(layout["inode_start"],
                                   layout["inode_start"] + layout["inode_blocks"]))
-            reserved.extend((layout["root_dir_block"], layout["backup_superblock"]))
+            reserved.append(layout["root_dir_block"])
+            reserved.extend(range(layout["journal_start"],
+                                  layout["journal_start"] + layout["journal_blocks"]))
+            reserved.append(layout["backup_superblock"])
             for block_number in reserved:
                 bitmap[block_number >> 3] |= 1 << (block_number & 7)
             bit_capacity = len(bitmap) * 8
@@ -154,7 +187,9 @@ def format_image(path: Path, image_size: int) -> dict[str, int]:
             superblock = make_superblock(
                 layout["total_blocks"], layout["bitmap_blocks"],
                 layout["inode_blocks"], layout["inode_count"], layout["data_start"],
-                zlib.crc32(bitmap) & 0xFFFFFFFF)
+                zlib.crc32(bitmap) & 0xFFFFFFFF,
+                layout["journal_start"], layout["journal_blocks"])
+            journal_header = make_journal_header(sequence=0, state=0, targets=[])
             image.seek(0)
             image.write(superblock)
             image.seek(layout["bitmap_start"] * BLOCK_SIZE)
@@ -164,6 +199,9 @@ def format_image(path: Path, image_size: int) -> dict[str, int]:
             image.write(make_inode(layout["root_dir_block"]))
             image.seek(layout["root_dir_block"] * BLOCK_SIZE)
             image.write(make_directory())
+            image.seek(layout["journal_start"] * BLOCK_SIZE)
+            image.write(journal_header)
+            image.write(journal_header)
             image.seek(layout["backup_superblock"] * BLOCK_SIZE)
             image.write(superblock)
             image.flush()
@@ -198,21 +236,33 @@ def parse_superblock(block: bytes, image_size: int, where: str) -> dict[str, int
     root_inode, inode_size, root_dir_block = struct.unpack_from("<IIQ", block, 80)
     features = struct.unpack_from("<Q", block, 96)[0]
     bitmap_crc = struct.unpack_from("<I", block, 108)[0]
-    if features:
+    if features not in (0, FEATURE_REDO_JOURNAL):
         raise AFSError(f"{where}: unsupported feature flags 0x{features:x}")
+    journal_start, journal_blocks = struct.unpack_from("<QQ", block, 112)
+    if features == FEATURE_REDO_JOURNAL:
+        expected = layout_for(image_size, with_journal=True)
+        if (journal_start != expected["journal_start"] or
+                journal_blocks != expected["journal_blocks"]):
+            raise AFSError(f"{where}: invalid redo journal location")
+    else:
+        if journal_start != 0 or journal_blocks != 0:
+            raise AFSError(f"{where}: journal fields set without the journal feature")
+        expected = layout_for(image_size, with_journal=False)
     if root_inode != 1 or inode_size != INODE_SIZE:
         raise AFSError(f"{where}: unsupported root inode or inode size")
     if layout["total_blocks"] * BLOCK_SIZE != image_size:
         raise AFSError(f"{where}: image length does not match declared block count")
-    expected = layout_for(image_size)
-    for key, expected_value in expected.items():
-        if key == "root_dir_block":
-            continue
+    for key in ("total_blocks", "bitmap_start", "bitmap_blocks", "inode_start",
+                "inode_blocks", "data_start", "backup_superblock", "inode_count"):
+        expected_value = expected[key]
         if layout.get(key) != expected_value:
             raise AFSError(f"{where}: invalid {key}")
     if root_dir_block != expected["root_dir_block"]:
         raise AFSError(f"{where}: invalid root directory location")
-    return {**layout, "root_inode": root_inode, "inode_size": inode_size,
+    return {**layout, **{"journal_start": journal_start,
+                         "journal_blocks": journal_blocks,
+                         "file_data_start": expected["file_data_start"]},
+            "root_inode": root_inode, "inode_size": inode_size,
             "root_dir_block": root_dir_block, "bitmap_crc": bitmap_crc}
 
 
@@ -232,6 +282,29 @@ def inspect_image(path: Path) -> dict[str, int | str]:
         if backup != primary:
             raise AFSError("primary and backup superblocks differ")
 
+        journal_state = 0
+        journal_sequence = 0
+        if layout["journal_blocks"]:
+            headers = [read_block(image, layout["journal_start"] + index) for index in range(2)]
+            valid_headers = []
+            for journal in headers:
+                try:
+                    check_crc(journal, JOURNAL_HEADER_CRC_OFFSET, "journal header")
+                except AFSError:
+                    continue
+                if journal[:8] == JOURNAL_MAGIC and struct.unpack_from("<I", journal, 8)[0] == 1:
+                    valid_headers.append(journal)
+            if not valid_headers:
+                raise AFSError("journal header: both copies are invalid")
+            journal = max(valid_headers, key=lambda item: (
+                struct.unpack_from("<Q", item, 16)[0],
+                struct.unpack_from("<I", item, 12)[0] == 0))
+            journal_state = struct.unpack_from("<I", journal, 12)[0]
+            journal_sequence = struct.unpack_from("<Q", journal, 16)[0]
+            target_count = struct.unpack_from("<I", journal, 24)[0]
+            if journal_state != 0 or target_count != 0:
+                raise AFSError("journal has a pending transaction; mount it to recover")
+
         bitmap_bytes = layout["bitmap_blocks"] * BLOCK_SIZE
         image.seek(layout["bitmap_start"] * BLOCK_SIZE)
         bitmap = image.read(bitmap_bytes)
@@ -244,7 +317,10 @@ def inspect_image(path: Path) -> dict[str, int | str]:
                               layout["bitmap_start"] + layout["bitmap_blocks"]))
         reserved.extend(range(layout["inode_start"],
                               layout["inode_start"] + layout["inode_blocks"]))
-        reserved.extend((layout["root_dir_block"], layout["backup_superblock"]))
+        reserved.append(layout["root_dir_block"])
+        reserved.extend(range(layout["journal_start"],
+                              layout["journal_start"] + layout["journal_blocks"]))
+        reserved.append(layout["backup_superblock"])
         for block_number in reserved:
             if not (bitmap[block_number >> 3] & (1 << (block_number & 7))):
                 raise AFSError(f"bitmap: reserved block {block_number} is marked free")
@@ -322,7 +398,7 @@ def inspect_image(path: Path) -> dict[str, int | str]:
                     VERSION, 1, 0, 0o644, 0, 0, 1, expected_count, 1, wanted_blocks):
                 raise AFSError("file inode: unsupported fields")
             if wanted_blocks:
-                if (extent_start <= layout["root_dir_block"] or
+                if (extent_start < layout["file_data_start"] or
                         extent_start + extent_blocks > layout["backup_superblock"]):
                     raise AFSError("file inode: extent is outside the data area")
                 for block_number in range(extent_start, extent_start + extent_blocks):
@@ -350,6 +426,8 @@ def inspect_image(path: Path) -> dict[str, int | str]:
             "used_blocks": used_blocks,
             "free_blocks": layout["total_blocks"] - used_blocks,
             "file_count": len(entries) - 2,
+            "journal_state": journal_state,
+            "journal_sequence": journal_sequence,
         }
 
 
@@ -412,7 +490,7 @@ def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
         blocks_needed = (source_size + BLOCK_SIZE - 1) // BLOCK_SIZE
         extent_start = 0
         if blocks_needed:
-            run_start = layout["root_dir_block"] + 1
+            run_start = layout["file_data_start"]
             run_length = 0
             for block_number in range(run_start, layout["backup_superblock"]):
                 allocated = bitmap[block_number >> 3] & (1 << (block_number & 7))
