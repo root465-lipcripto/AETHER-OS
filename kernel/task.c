@@ -38,6 +38,8 @@ struct task_control {
     uint32_t stack_page_count;
     uint64_t handle;
     uint64_t peer_handle;
+    uint64_t parent_handle;
+    uint64_t child_handle;
     uint64_t entry;
     uint64_t user_stack;
     uint64_t exit_value;
@@ -55,6 +57,10 @@ static bool prepared;
 static bool passed;
 static bool cleanup_succeeded;
 static uint32_t aex_loaded_count;
+static uint32_t aex_spawn_count;
+static uint32_t aex_completed_count;
+static bool aex_exits_valid;
+static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
 
 extern uint8_t aether_task_sender[];
 extern uint8_t aether_task_receiver[];
@@ -82,6 +88,8 @@ static bool user_range(struct task_control *task, uint64_t address,
     }
     return true;
 }
+
+static int32_t find_handle(uint64_t handle);
 
 static bool cleanup_task(struct task_control *task) {
     if (task->space.root_physical && !aether_vm_space_destroy(&task->space))
@@ -161,6 +169,9 @@ bool aether_task_prepare(void) {
     passed = false;
     cleanup_succeeded = true;
     aex_loaded_count = 0;
+    aex_spawn_count = 0;
+    aex_completed_count = 0;
+    aex_exits_valid = true;
     size_t receiver_offset = (size_t)(aether_task_receiver - aether_task_sender);
     if (!create_task(&tasks[0], TASK_HANDLE_SENDER, TASK_HANDLE_RECEIVER, 0) ||
         !create_task(&tasks[1], TASK_HANDLE_RECEIVER, TASK_HANDLE_SENDER,
@@ -178,18 +189,20 @@ bool aether_task_prepare(void) {
     return true;
 }
 
-bool aether_task_load_aex(const char *name) {
-    if (prepared || !name || !aether_afs_is_mounted())
-        return false;
+static int64_t load_aex_task(const char *name, uint64_t parent_handle,
+                             uint64_t *handle_out) {
+    if (!name || !handle_out) return -(int64_t)AETHER_SYSERR_EINVAL;
+    if (!aether_afs_is_mounted()) return -(int64_t)AETHER_SYSERR_EIO;
     uint32_t slot = 2;
     while (slot < TASK_COUNT && tasks[slot].state != TASK_UNUSED &&
            tasks[slot].state != TASK_DEAD) ++slot;
-    if (slot == TASK_COUNT) return false;
+    if (slot == TASK_COUNT) return -(int64_t)AETHER_SYSERR_EAGAIN;
     struct aether_afs_file file;
-    if (!aether_afs_file_lookup(name, &file) || file.size > AETHER_AEX_MAX_IMAGE ||
-        file.size < AETHER_AEX_HEADER_SIZE) return false;
+    if (!aether_afs_file_lookup(name, &file)) return -(int64_t)AETHER_SYSERR_ENOENT;
+    if (file.size > AETHER_AEX_MAX_IMAGE || file.size < AETHER_AEX_HEADER_SIZE)
+        return -(int64_t)AETHER_SYSERR_ENOEXEC;
     uint8_t *bytes = aether_heap_alloc(file.size);
-    if (!bytes) return false;
+    if (!bytes) return -(int64_t)AETHER_SYSERR_ENOMEM;
     uint32_t bytes_read = 0;
     struct aether_aex_image image;
     bool valid = aether_afs_file_read(&file, 0, bytes, (uint32_t)file.size,
@@ -197,16 +210,20 @@ bool aether_task_load_aex(const char *name) {
         bytes_read == file.size && aether_aex_validate(bytes, file.size, &image);
     if (!valid) {
         (void)aether_heap_free(bytes);
-        return false;
+        return -(int64_t)AETHER_SYSERR_ENOEXEC;
     }
     struct task_control *task = &tasks[slot];
     if (task->state == TASK_DEAD && !cleanup_task(task)) {
         (void)aether_heap_free(bytes);
-        return false;
+        return -(int64_t)AETHER_SYSERR_EIO;
     }
     clear_bytes(task, sizeof(*task));
-    static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
+    if (next_aex_handle == UINT64_MAX) {
+        (void)aether_heap_free(bytes);
+        return -(int64_t)AETHER_SYSERR_EAGAIN;
+    }
     task->handle = ++next_aex_handle;
+    task->parent_handle = parent_handle;
     task->executable = true;
     if (!aether_vm_space_create(&task->space)) goto fail;
 
@@ -266,6 +283,7 @@ bool aether_task_load_aex(const char *name) {
     task->saved_frame = (struct aether_exception_frame *)(top - sizeof(*task->saved_frame));
     clear_bytes(task->saved_frame, sizeof(*task->saved_frame));
     task->saved_frame->rip = task->entry;
+    task->saved_frame->r12 = parent_handle;
     task->saved_frame->cs = 0x2bu;
     task->saved_frame->rflags = 0x2u;
     task->saved_frame->user_rsp = task->user_stack;
@@ -273,14 +291,20 @@ bool aether_task_load_aex(const char *name) {
     task->state = TASK_READY;
     if (!aether_heap_free(bytes)) goto fail;
     ++aex_loaded_count;
-    return true;
+    if (parent_handle != 0) ++aex_spawn_count;
+    *handle_out = task->handle;
+    return 0;
 
 fail:
-    aether_vm_activate_kernel();
     cleanup_succeeded = cleanup_task(task);
     clear_bytes(task, sizeof(*task));
     (void)aether_heap_free(bytes);
-    return false;
+    return -(int64_t)AETHER_SYSERR_ENOMEM;
+}
+
+bool aether_task_load_aex(const char *name) {
+    uint64_t ignored_handle = 0;
+    return load_aex_task(name, 0, &ignored_handle) == 0;
 }
 
 bool aether_task_start_loaded(void) {
@@ -298,6 +322,9 @@ bool aether_task_start_loaded(void) {
     task_switches = 0;
     cleanup_succeeded = true;
     passed = false;
+    aex_spawn_count = 0;
+    aex_completed_count = 0;
+    aex_exits_valid = true;
     prepared = true;
     return true;
 }
@@ -357,7 +384,8 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_IPC_SEND: {
         int32_t receiver = find_handle(frame->rdi);
         uint64_t length = frame->rdx;
-        if (receiver < 0 || frame->rdi != current->peer_handle) {
+        if (receiver < 0 || (frame->rdi != current->peer_handle &&
+            frame->rdi != current->parent_handle && frame->rdi != current->child_handle)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
         } else if (length > AETHER_SYSCALL_MAX_MESSAGE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
@@ -398,8 +426,66 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_EXIT:
         current->mailbox.full = false;
         current->exit_value = frame->rdi;
+        if (current->executable) {
+            ++aex_completed_count;
+            if (frame->rdi != TASK_AEX_EXIT_MARKER) aex_exits_valid = false;
+        }
         current->state = TASK_DEAD;
+        if (current->parent_handle != 0) {
+            int32_t parent = find_handle(current->parent_handle);
+            if (parent >= 0 && tasks[parent].child_handle == current->handle)
+                tasks[parent].child_handle = 0;
+            current->parent_handle = 0;
+        }
+        if (current->child_handle != 0) {
+            int32_t child = find_handle(current->child_handle);
+            if (child >= 0) tasks[child].parent_handle = 0;
+            current->child_handle = 0;
+        }
         return switch_to(select_next());
+    case AETHER_SYSCALL_TASK_CREATE: {
+        uint64_t length = frame->rsi;
+        if (length == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (length > AETHER_SYSCALL_MAX_TASK_NAME) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        if (!user_range(current, frame->rdi, length, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        if (current->child_handle != 0 && find_handle(current->child_handle) >= 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            return frame;
+        }
+        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
+        const volatile char *source = (const volatile char *)(uintptr_t)frame->rdi;
+        for (uint64_t i = 0; i < length; ++i) {
+            if (source[i] == '\0' || source[i] == '/') {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                return frame;
+            }
+            name[i] = source[i];
+        }
+        name[length] = '\0';
+        if ((length == 1 && name[0] == '.') ||
+            (length == 2 && name[0] == '.' && name[1] == '.')) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        uint64_t handle = 0;
+        int64_t result = load_aex_task(name, current->handle, &handle);
+        if (result == 0) {
+            current->child_handle = handle;
+            frame->rax = handle;
+        } else {
+            frame->rax = (uint64_t)result;
+        }
+        return frame;
+    }
     default:
         frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOSYS;
         return frame;
@@ -409,15 +495,14 @@ struct aether_exception_frame *aether_task_dispatch(
 bool aether_task_active(void) { return prepared; }
 bool aether_task_test_passed(void) { return passed; }
 bool aether_task_executable_passed(void) {
-    if (aex_loaded_count == 0 || !cleanup_succeeded) return false;
-    uint32_t seen = 0;
-    for (uint32_t i = 2; i < TASK_COUNT; ++i) {
-        if (!tasks[i].executable) continue;
-        ++seen;
-        if (tasks[i].state != TASK_DEAD ||
-            tasks[i].exit_value != TASK_AEX_EXIT_MARKER) return false;
-    }
-    return seen == aex_loaded_count;
+    return aex_loaded_count != 0 && cleanup_succeeded && aex_spawn_count == 1u &&
+        aex_completed_count == aex_loaded_count && aex_exits_valid;
+}
+uint64_t aether_task_executable_diagnostic(void) {
+    return (uint64_t)aex_loaded_count | ((uint64_t)aex_spawn_count << 8) |
+        ((uint64_t)(cleanup_succeeded ? 1u : 0u) << 16) |
+        ((uint64_t)aex_completed_count << 24) |
+        ((uint64_t)(aex_exits_valid ? 1u : 0u) << 40);
 }
 const struct aether_vm_space *aether_task_address_space(void) {
     return current_task < 0 ? 0 : &tasks[current_task].space;

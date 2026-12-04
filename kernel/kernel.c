@@ -392,7 +392,8 @@ static bool task_selftest(void) {
 #if AETHER_TEST_AFS_MOUNT == 1
 static bool aex_task_selftest(void) {
     if (!aether_task_load_aex("smoke.aex") ||
-        !aether_task_load_aex("smoke.aex") || !aether_task_start_loaded())
+        !aether_task_load_aex("smoke.aex") ||
+        !aether_task_load_aex("spawn.aex") || !aether_task_start_loaded())
         return false;
     ring3_active_space = aether_task_address_space();
     /* This is a scheduler task, not the legacy CPL3 fault-recovery test. */
@@ -411,7 +412,13 @@ static bool aex_task_selftest(void) {
     ring3_test_active = 0;
     ring3_active_space = 0;
     tss.rsp0 = (uintptr_t)kernel_stack_top;
-    return aether_task_executable_passed();
+    bool passed = aether_task_executable_passed();
+    if (!passed) {
+        serial_puts("AEX task-create diagnostic=");
+        serial_put_u64(aether_task_executable_diagnostic());
+        serial_puts("\n");
+    }
+    return passed;
 }
 #endif
 
@@ -747,6 +754,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("AEX AFS ring-3 load/exit self-test: PASS\n");
+            serial_puts("AEX task-create syscall, quota, and child cleanup: PASS\n");
             if (aether_task_load_aex("broken.aex")) {
                 serial_puts("AETHER AEX ACCEPTED A DAMAGED IMAGE\n");
                 kernel_halt();

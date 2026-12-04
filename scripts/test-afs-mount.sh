@@ -14,6 +14,8 @@ corrupt="$ROOT/build/afs-mount-$suffix-corrupt.raw"
 payload="$ROOT/build/afs-payload-$suffix.bin"
 executable="$ROOT/build/aex-smoke-$suffix.aex"
 broken_executable="$ROOT/build/aex-broken-$suffix.aex"
+spawner_executable="$ROOT/build/aex-spawner-$suffix.aex"
+child_executable="$ROOT/build/aex-child-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 python3 - "$payload" <<'PY'
 from pathlib import Path
@@ -26,7 +28,19 @@ objcopy -O binary --only-section=.text "$ROOT/build/aex-smoke.o" "$ROOT/build/ae
 objcopy -O binary --only-section=.data "$ROOT/build/aex-smoke.o" "$ROOT/build/aex-smoke.data"
 python3 "$ROOT/tools/aex.py" pack "$executable" --code "$ROOT/build/aex-smoke.bin" \
     --data "$ROOT/build/aex-smoke.data" --bss-size 8 --stack-pages 2
+as --64 -o "$ROOT/build/aex-spawn.o" "$ROOT/tests/aex_spawn.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-spawn.o" "$ROOT/build/aex-spawn.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-spawn.o" "$ROOT/build/aex-spawn.data"
+python3 "$ROOT/tools/aex.py" pack "$spawner_executable" --code "$ROOT/build/aex-spawn.bin" \
+    --data "$ROOT/build/aex-spawn.data" --bss-size 0 --stack-pages 2
+as --64 -o "$ROOT/build/aex-child.o" "$ROOT/tests/aex_child.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-child.o" "$ROOT/build/aex-child.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-child.o" "$ROOT/build/aex-child.data"
+python3 "$ROOT/tools/aex.py" pack "$child_executable" --code "$ROOT/build/aex-child.bin" \
+    --data "$ROOT/build/aex-child.data" --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" smoke.aex "$executable"
+python3 "$ROOT/tools/afs.py" put "$image" spawn.aex "$spawner_executable"
+python3 "$ROOT/tools/afs.py" put "$image" child.aex "$child_executable"
 python3 - "$executable" "$broken_executable" <<'PY'
 from pathlib import Path
 import sys
@@ -63,6 +77,7 @@ AETHER_TEST_AFS_MOUNT=1 "$ROOT/scripts/build.sh"
 run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-mount.log" "$image"
 rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX AFS ring-3 load/exit self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AEX task-create syscall, quota, and child cleanup: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX damaged-image rejection: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AFS journal file write/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-remount.log" "$image"
