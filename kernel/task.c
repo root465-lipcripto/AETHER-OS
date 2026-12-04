@@ -435,6 +435,40 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return frame;
     }
+    case AETHER_SYSCALL_CONSOLE_READ: {
+        uint64_t capacity = frame->rsi;
+        if (capacity > AETHER_SYSCALL_MAX_READ) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        } else if (capacity == 0) {
+            frame->rax = 0;
+        } else if (!user_range(current, frame->rdi, capacity, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else {
+            volatile char *buffer = (volatile char *)(uintptr_t)frame->rdi;
+            uint64_t length = 0;
+            while (length < capacity) {
+                while ((task_inb(TASK_UART_COM1 + 5u) & 1u) == 0) { }
+                uint8_t value = task_inb(TASK_UART_COM1);
+                if (value == '\r' || value == '\n') {
+                    task_console_putc('\n');
+                    break;
+                }
+                if (value == 8u || value == 127u) {
+                    if (length != 0) {
+                        --length;
+                        task_console_putc('\b');
+                        task_console_putc(' ');
+                        task_console_putc('\b');
+                    }
+                    continue;
+                }
+                buffer[length++] = (char)value;
+                task_console_putc((char)value);
+            }
+            frame->rax = length;
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_YIELD: {
         frame->rax = 0;
         int32_t next = select_next();
@@ -539,6 +573,25 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         frame->rax = bytes_read;
+        return frame;
+    }
+    case AETHER_SYSCALL_AFS_LIST: {
+        uint64_t capacity = frame->rsi;
+        if (capacity > AETHER_SYSCALL_MAX_AFS_LIST) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        if (!user_range(current, frame->rdi, capacity, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        uint32_t bytes = 0;
+        if (!aether_afs_list((char *)(uintptr_t)frame->rdi,
+                             (uint32_t)capacity, &bytes)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        frame->rax = bytes;
         return frame;
     }
     case AETHER_SYSCALL_AFS_WRITE: {

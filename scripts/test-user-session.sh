@@ -23,7 +23,7 @@ python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex
 "$ROOT/scripts/build.sh"
 log="$ROOT/build/user-session-qemu.log"
 set +e
-timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nhelp\nls\nexit\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -38,6 +38,8 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
+    "help version ls exit" \
+    "init.aex" \
     "AETHER AFS user session ended"; do
     if ! rg -q "^$marker\\r?$" "$log"; then
         cat "$log" >&2

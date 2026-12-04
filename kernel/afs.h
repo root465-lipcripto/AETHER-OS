@@ -16,6 +16,7 @@ bool aether_afs_file_lookup(const char *name, struct aether_afs_file *file_out);
 bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
                           void *buffer, uint32_t capacity, uint32_t *bytes_read_out);
 bool aether_afs_file_write(const char *name, const void *data, uint64_t size);
+bool aether_afs_list(char *buffer, uint32_t capacity, uint32_t *bytes_out);
 bool aether_afs_file_selftest(void);
 
 #endif

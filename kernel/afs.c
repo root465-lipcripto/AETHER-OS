@@ -594,6 +594,55 @@ bool aether_afs_file_lookup(const char *name, struct aether_afs_file *file_out) 
     return false;
 }
 
+bool aether_afs_list(char *buffer, uint32_t capacity, uint32_t *bytes_out) {
+    if (bytes_out) *bytes_out = 0;
+    if (!mounted || !bytes_out || (!buffer && capacity != 0) ||
+        !read_fs_block(mounted_root_dir, scratch) ||
+        !bytes_equal(scratch, directory_magic, sizeof(directory_magic)) ||
+        get16(scratch + 4) != 1 || get16(scratch + 6) != 64 ||
+        crc32(scratch, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET,
+              AFS_CRC_DIR_OFFSET + 4u) != get32(scratch + AFS_CRC_DIR_OFFSET))
+        return false;
+    uint32_t count = get32(scratch + 8);
+    if (count < 2 || count > 63) return false;
+    for (uint32_t index = 0; index < AFS_BLOCK_SIZE; ++index)
+        directory_copy[index] = scratch[index];
+    uint32_t needed = 0;
+    for (uint32_t index = 2; index < count; ++index) {
+        uint32_t entry_offset = 64u + index * 64u;
+        uint8_t length = directory_copy[entry_offset + 5u];
+        if (directory_copy[entry_offset + 4u] != 1 || length == 0 || length > 56u)
+            return false;
+        if (length == 1 && directory_copy[entry_offset + 8u] == '.') return false;
+        if (length == 2 && directory_copy[entry_offset + 8u] == '.' &&
+            directory_copy[entry_offset + 9u] == '.') return false;
+        for (uint32_t byte = 0; byte < length; ++byte) {
+            uint8_t value = directory_copy[entry_offset + 8u + byte];
+            if (value == 0 || value == '/') return false;
+        }
+        if (needed > UINT32_MAX - (uint32_t)length - 1u) return false;
+        needed += (uint32_t)length + 1u;
+    }
+    if (needed > capacity) return false;
+    uint32_t written = 0;
+    for (uint32_t index = 2; index < count; ++index) {
+        uint32_t entry_offset = 64u + index * 64u;
+        uint32_t inode_id = get32(directory_copy + entry_offset);
+        uint8_t length = directory_copy[entry_offset + 5u];
+        uint64_t file_size, extent_start, extent_blocks;
+        if (!load_file_inode(inode_id, &file_size, &extent_start, &extent_blocks))
+            return false;
+        (void)file_size;
+        (void)extent_start;
+        (void)extent_blocks;
+        for (uint32_t byte = 0; byte < length; ++byte)
+            buffer[written++] = (char)directory_copy[entry_offset + 8u + byte];
+        buffer[written++] = '\n';
+    }
+    *bytes_out = written;
+    return true;
+}
+
 bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
                           void *buffer, uint32_t capacity, uint32_t *bytes_read_out) {
     if (bytes_read_out) *bytes_read_out = 0;
