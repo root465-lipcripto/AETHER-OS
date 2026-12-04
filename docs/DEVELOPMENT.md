@@ -25,7 +25,7 @@ make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU i
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malformed-image rejection
-make user-session-test # default kernel launches AEX init from AFS, checks missing-init fallback
+make user-session-test # shell input, AFS listing/cat, and missing-init fallback
 make clean
 ```
 
@@ -65,7 +65,7 @@ python3 tools/afs.py put build/dev-afs.raw init.aex build/init.aex
 AETHER_AFS_IMAGE=build/dev-afs.raw ./scripts/run-qemu.sh
 ```
 
-The sample checks ABI v1 and prints one line through the COM1 console syscall before exiting. It demonstrates startup and console output; it does not provide keyboard input or a shell. `make user-session-test` automates this launch and verifies fallback when an AFS volume has no `init.aex`.
+The default sample shell checks ABI v1 and supports `help`, `version`, `ls`, `cat <root-file>`, and `exit` through serial COM1. Input is polled synchronously, so waiting for a line blocks the kernel and there is no keyboard device, interrupt-driven input, or concurrent task execution during reads. `make user-session-test` feeds commands through QEMU serial input, checks AFS listing and file output, and verifies fallback when a volume has no `init.aex`.
 
 The kernel emits a basic COM1 marker so automated checks can detect entry without inspecting the VGA screen. `docs/KERNEL_IMAGE_FORMAT.md` defines the image header checked by both boot paths. The UEFI loader passes firmware type and memory-map location/size/descriptor details in `struct aether_boot_info`; the kernel uses these descriptors for its initial page allocator. Tests across additional emulated CPU profiles and physical AMD hardware remain open.
 

@@ -101,9 +101,11 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
 
+The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat <file>`, and `exit`. QEMU automation sends commands through COM1 and checks a multi-block-boundary AFS file read. This is a single-task polling console; keyboard input, interrupt-driven UART, task status/wait, and preemption remain open.
+
 ## Milestone 7 — User interaction
 
-- Build a shell with a small documented grammar and a useful serial/console mode.
+- Extend the initial serial shell with task status/wait and more general command parsing.
 - Add input, a framebuffer console, and then a 2D compositor and window protocol.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 

@@ -19,6 +19,13 @@ python3 "$ROOT/tools/aex.py" pack "$ROOT/build/init-$suffix.aex" \
     --code "$ROOT/build/aex-init.bin" --data "$ROOT/build/aex-init.data" \
     --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex"
+python3 - "$ROOT/build/cat-fixture-$suffix.txt" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(
+    b"AETHER CAT HEADER\n" + b"X" * 700 + b"\nAETHER CAT CONTENT FROM AFS\n")
+PY
+python3 "$ROOT/tools/afs.py" put "$image" note "$ROOT/build/cat-fixture-$suffix.txt"
 
 "$ROOT/scripts/build.sh"
 log="$ROOT/build/user-session-qemu.log"
@@ -38,7 +45,7 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls exit" \
+    "help version ls cat FILE exit" \
     "init.aex" \
     "AETHER AFS user session ended"; do
     if ! rg -q "^$marker\\r?$" "$log"; then
@@ -68,3 +75,21 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
     exit 1
 fi
 printf 'AFS volume without init.aex fell back to the kernel console path\n'
+
+cat_log="$ROOT/build/user-session-cat-qemu.log"
+set +e
+printf '\ncat note\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$cat_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   ! rg -q '^AETHER CAT HEADER\r?$' "$cat_log" ||
+   ! rg -q '^AETHER CAT CONTENT FROM AFS\r?$' "$cat_log"; then
+    cat "$cat_log" >&2
+    echo "the user shell did not print the AFS fixture through cat" >&2
+    exit 1
+fi
+printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_log"
