@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+QEMU="${AETHER_QEMU:-qemu-system-x86_64}"
+if [[ "$QEMU" == */* ]]; then
+    [[ -x "$QEMU" ]] || { echo "QEMU executable not found: $QEMU" >&2; exit 127; }
+elif ! command -v "$QEMU" >/dev/null 2>&1; then
+    echo "qemu-system-x86_64 is not installed; set AETHER_QEMU to an executable path." >&2
+    exit 127
+fi
+
+suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+image="$ROOT/build/user-session-$suffix.raw"
+python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
+as --64 -o "$ROOT/build/aex-init.o" "$ROOT/examples/init.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-init.o" "$ROOT/build/aex-init.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-init.o" "$ROOT/build/aex-init.data"
+python3 "$ROOT/tools/aex.py" pack "$ROOT/build/init-$suffix.aex" \
+    --code "$ROOT/build/aex-init.bin" --data "$ROOT/build/aex-init.data" \
+    --bss-size 0 --stack-pages 2
+python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex"
+
+"$ROOT/scripts/build.sh"
+log="$ROOT/build/user-session-qemu.log"
+set +e
+timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]]; then
+    cat "$log" >&2
+    echo "QEMU exited unexpectedly with status $status" >&2
+    exit "$status"
+fi
+for marker in \
+    "AETHER AFS user session started" \
+    "AETHER INIT AEX USER MODE OK" \
+    "AETHER AFS user session ended"; do
+    if ! rg -q "^$marker\\r?$" "$log"; then
+        cat "$log" >&2
+        echo "Expected user-session marker was not observed: $marker" >&2
+        exit 1
+    fi
+done
+printf 'Normal BIOS AFS user-session startup passed; serial log: %s\n' "$log"
+
+empty_image="$ROOT/build/user-session-no-init-$suffix.raw"
+python3 "$ROOT/tools/afs.py" format "$empty_image" --size-mib 1
+empty_log="$ROOT/build/user-session-no-init-qemu.log"
+set +e
+timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$empty_image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$empty_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   ! rg -q '^AETHER AFS user session skipped: init.aex unavailable\r?$' "$empty_log" ||
+   ! rg -q '^Virtual memory: kernel-owned 0\.\.4 GiB identity map\r?$' "$empty_log"; then
+    cat "$empty_log" >&2
+    echo "boot did not fall back cleanly when AFS had no init.aex" >&2
+    exit 1
+fi
+printf 'AFS volume without init.aex fell back to the kernel console path\n'

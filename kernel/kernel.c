@@ -389,15 +389,9 @@ static bool task_selftest(void) {
     return aether_task_test_passed();
 }
 
-#if AETHER_TEST_AFS_MOUNT == 1
-static bool aex_task_selftest(void) {
-    if (!aether_task_load_aex("smoke.aex") ||
-        !aether_task_load_aex("smoke.aex") ||
-        !aether_task_load_aex("spawn.aex") ||
-        !aether_task_load_aex("fs.aex") || !aether_task_start_loaded())
-        return false;
+#if AETHER_TEST_AFS_MOUNT != 2
+static bool run_loaded_aex_tasks(bool verify_selftest) {
     ring3_active_space = aether_task_address_space();
-    /* This is a scheduler task, not the legacy CPL3 fault-recovery test. */
     ring3_test_active = 0;
     tss.rsp0 = aether_task_kernel_stack_top();
     uint64_t entry = aether_task_first_entry();
@@ -413,6 +407,7 @@ static bool aex_task_selftest(void) {
     ring3_test_active = 0;
     ring3_active_space = 0;
     tss.rsp0 = (uintptr_t)kernel_stack_top;
+    if (!verify_selftest) return aether_task_session_finished();
     bool passed = aether_task_executable_passed();
     if (!passed) {
         serial_puts("AEX task-create diagnostic=");
@@ -423,6 +418,18 @@ static bool aex_task_selftest(void) {
     }
     return passed;
 }
+
+#if AETHER_TEST_AFS_MOUNT == 1
+static bool aex_task_selftest(void) {
+    if (!aether_task_load_aex("smoke.aex") ||
+        !aether_task_load_aex("smoke.aex") ||
+        !aether_task_load_aex("spawn.aex") ||
+        !aether_task_load_aex("fs.aex") || !aether_task_start_loaded())
+        return false;
+    /* This is a scheduler task, not the legacy CPL3 fault-recovery test. */
+    return run_loaded_aex_tasks(true);
+}
+#endif
 #endif
 
 static bool ring3_selftest(void) {
@@ -804,6 +811,25 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("VirtIO block sector read/write self-test: PASS\n");
+#endif
+#if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
+            if (!aether_virtio_blk_init()) {
+                serial_puts("AETHER AFS user session skipped: no VirtIO block device\n");
+            } else if (!aether_afs_mount()) {
+                serial_puts("AETHER AFS user session skipped: volume did not mount\n");
+            } else if (!aether_task_load_aex("init.aex")) {
+                serial_puts("AETHER AFS user session skipped: init.aex unavailable\n");
+            } else if (!aether_task_start_loaded()) {
+                serial_puts("AETHER AFS user session could not start\n");
+                kernel_halt();
+            } else {
+                serial_puts("AETHER AFS user session started\n");
+                if (!run_loaded_aex_tasks(false)) {
+                    serial_puts("AETHER AFS user session cleanup failed\n");
+                    kernel_halt();
+                }
+                serial_puts("AETHER AFS user session ended\n");
+            }
 #endif
             serial_puts("Virtual memory: kernel-owned 0..4 GiB identity map\n");
         }

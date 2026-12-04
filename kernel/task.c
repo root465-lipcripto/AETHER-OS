@@ -19,6 +19,7 @@
 #define TASK_AEX_DATA_VA (AETHER_VM_USER_BASE + UINT64_C(0x50000))
 #define TASK_AEX_STACK_VA (AETHER_VM_USER_BASE + UINT64_C(0x70000))
 #define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
+#define TASK_UART_COM1 0x3f8u
 
 enum task_state { TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_DEAD };
 
@@ -70,6 +71,25 @@ extern uint8_t aether_task_code_end[];
 static void clear_bytes(void *target, size_t length) {
     uint8_t *bytes = target;
     for (size_t i = 0; i < length; ++i) bytes[i] = 0;
+}
+
+static inline void task_outb(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint8_t task_inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static void task_console_putc(char value) {
+    if (value == '\n') {
+        while ((task_inb(TASK_UART_COM1 + 5u) & 0x20u) == 0) { }
+        task_outb(TASK_UART_COM1, '\r');
+    }
+    while ((task_inb(TASK_UART_COM1 + 5u) & 0x20u) == 0) { }
+    task_outb(TASK_UART_COM1, (uint8_t)value);
 }
 
 static bool user_range(struct task_control *task, uint64_t address,
@@ -399,6 +419,22 @@ struct aether_exception_frame *aether_task_dispatch(
     struct task_control *current = &tasks[current_task];
     current->saved_frame = frame;
     switch (frame->rax) {
+    case AETHER_SYSCALL_ABI_VERSION_GET:
+        frame->rax = AETHER_SYSCALL_ABI_VERSION;
+        return frame;
+    case AETHER_SYSCALL_CONSOLE_WRITE: {
+        uint64_t length = frame->rsi;
+        if (length > AETHER_SYSCALL_MAX_WRITE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        } else if (!user_range(current, frame->rdi, length, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else {
+            const volatile char *buffer = (const volatile char *)(uintptr_t)frame->rdi;
+            for (uint64_t i = 0; i < length; ++i) task_console_putc(buffer[i]);
+            frame->rax = length;
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_YIELD: {
         frame->rax = 0;
         int32_t next = select_next();
@@ -562,9 +598,12 @@ struct aether_exception_frame *aether_task_dispatch(
 
 bool aether_task_active(void) { return prepared; }
 bool aether_task_test_passed(void) { return passed; }
+bool aether_task_session_finished(void) {
+    return !prepared && aex_loaded_count != 0 && cleanup_succeeded &&
+        aex_completed_count == aex_loaded_count;
+}
 bool aether_task_executable_passed(void) {
-    return aex_loaded_count != 0 && cleanup_succeeded && aex_spawn_count == 1u &&
-        aex_completed_count == aex_loaded_count && aex_exits_valid;
+    return aether_task_session_finished() && aex_spawn_count == 1u && aex_exits_valid;
 }
 uint64_t aether_task_executable_diagnostic(void) {
     return (uint64_t)aex_loaded_count | ((uint64_t)aex_spawn_count << 8) |

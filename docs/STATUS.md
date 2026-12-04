@@ -49,25 +49,27 @@ Using the local QEMU 11.1.3 bundle, SeaBIOS and OVMF, `qemu64`, and 256 MiB gues
 - `make aex-test` passed four host-side format tests and a C host test of the same AEX validator linked into the kernel.
 - `make afs-test` passed 15 host-side tests covering formatting, insertion, empty files, separate extents, journal-header fallback/rejection, refusal of existing paths/symlinks/duplicate or unsafe names, size validation, truncation, and metadata corruption.
 - `make afs-mount-test` passed BIOS QEMU runs: ring-3 code created and read back a 5,000-byte file spanning two AFS blocks, read a non-zero range across a block boundary, checked EOF, missing-file and invalid-range/name/size errors, and the host verified file contents after a second boot. The same run exercised AEX child creation and bidirectional IPC, kernel file replacement, prepared-journal recovery, and corrupt-image rejection.
+- `make user-session-test` passed with the default kernel image: BIOS QEMU mounted an AFS VirtIO disk, ran `examples/init.S` as `init.aex` in ring 3, queried ABI v1, wrote through `CONSOLE_WRITE`, and returned after task cleanup. A second boot with a valid AFS volume but no `init.aex` returned to the kernel console. `make qemu-test` confirmed the no-block-device fallback.
+- `make uefi-test` also confirmed the no-block-device fallback on OVMF; the AFS-backed init launch itself has BIOS QEMU coverage so far.
 
 Useful serial logs and images are under the ignored `build/` directory. The fixed 128-sector payload is read as two 64-sector BIOS transfers. It reserves 4 KiB for stage 2 and 60 KiB for the embedded kernel; the current kernel binary is 41,028 bytes and its UEFI-reported memory span is 925,696 bytes.
 
 ## Files touched in this continuation
 
-- `kernel/task.c`, `kernel/task.h`, `kernel/syscall.h`: validated ring-3 AFS reads and journaled create/replace writes capped at 64 KiB, shared filename checks, and diagnostic exit reporting.
-- `kernel/kernel.c`, `tests/aex_fs.S`, `scripts/test-afs-mount.sh`: AEX integration checks for two-block writes, range reads, error cases, reboot persistence, and host-side data validation.
-- `README.md`, `docs/AFS_V1.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/STATUS.md`, `docs/SYSCALL_ABI.md`: syscall contract, evidence, and shared-filesystem-authority limitation.
+- `kernel/kernel.c`, `kernel/task.c`, `kernel/task.h`: optional AFS init startup, fallback paths, shared AEX session runner, ABI query and COM1 output for scheduled ring-3 tasks.
+- `examples/init.S`, `scripts/test-user-session.sh`, `scripts/run-qemu.sh`, `scripts/test-qemu.sh`, `scripts/test-uefi.sh`, `Makefile`: sample AEX init program, BIOS user-session and fallback checks, and optional AFS image attachment for interactive QEMU launches.
+- `README.md`, `docs/AFS_V1.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/STATUS.md`, `docs/SYSCALL_ABI.md`: boot flow, tests, syscall contract, and shared-filesystem-authority limitation.
 
 ## Known limits and next work
 
 - Only `#UD`, `#DE`, `#PF`, and `#DF` paths were exercised; other exception vectors remain untested.
 - OVMF `#PF`/`#DF` now report through the kernel handlers and the double-fault IST after the kernel switches to its own page tables. Other exception vectors and recovery behavior remain untested.
 - No IDT gates above vector 31, PIC/APIC setup, timer, ACPI parsing, or external IRQ delivery yet.
-- No physical AMD hardware test, normal-boot AFS user session, blocking IPC, wait/status call, network stack, graphics stack, shell, or desktop exists yet. AFS reads/writes are synchronous and single-CPU, user tasks share filesystem authority, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
+- No physical AMD hardware test, interactive shell/input path, blocking IPC, wait/status call, network stack, graphics stack, or desktop exists yet. Normal startup can launch one `init.aex` from a mounted AFS volume, but the sample program only queries the ABI and writes to COM1. AFS reads/writes are synchronous and single-CPU, user tasks share filesystem authority, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
 - NX is a boot requirement: CPUs without the CPUID NX bit are rejected. The allocator and VM manager are single-CPU and unsynchronized. Physical memory management stops at 4 GiB, while the kernel identity map covers 0–4 GiB. User regions and the kernel high arena are each bounded to 16 entries; the kernel arena covers 64 MiB and also backs the heap. Kernel regions support read-only or read/write and remain NX; there is no general kernel executable allocator. `int 0x80` implements ABI v1 for built-in and AEX tasks. The scheduler is cooperative, single-CPU, and invoked by yield/exit; IPC is a copied, one-slot mailbox capped at 64 bytes. Each task can launch one child from AFS, and active handles are not reused during a boot. There is no blocking IPC, task wait/status syscall, or timer preemption. BIOS collection caps at 64 entries and disables the allocator if truncated.
 - The BIOS image reserves 60 KiB for the embedded kernel; the current kernel binary is 41,028 bytes.
 - VirtIO coverage is limited to the QEMU transitional/legacy PCI interface, one queue, synchronous sector I/O, flush ordering, and the tested QEMU backend. Modern transport, interrupts, multi-queue operation, device-reset recovery, and physical storage remain untested.
-- Next: add normal-boot AFS-backed session startup and task status/wait semantics. Define per-task filesystem permissions before adding isolated services. Add timer-driven preemption only after a complete IRQ/controller path exists. Keep external interrupts masked until then.
+- Next: add serial input and a small user shell, then task status/wait semantics. Define per-task filesystem permissions before adding isolated services. Add timer-driven preemption only after a complete IRQ/controller path exists. Keep external interrupts masked until then.
 
 ## Repository
 

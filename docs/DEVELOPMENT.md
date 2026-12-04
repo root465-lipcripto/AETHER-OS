@@ -25,6 +25,7 @@ make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU i
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malformed-image rejection
+make user-session-test # default kernel launches AEX init from AFS, checks missing-init fallback
 make clean
 ```
 
@@ -36,7 +37,7 @@ make clean
 
 `make afs-test` runs host-side format/populate/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image; `python3 tools/afs.py put build/example.afs notes.txt ./notes.txt` adds a regular file to a validated image; `inspect` and `check` validate its metadata and file extents. `put` mutates the image in place and is not crash-atomic, so use disposable images. The formatter refuses to overwrite existing paths and neither command accepts a block device. See [AFS_V1.md](AFS_V1.md) for the layout and limits.
 
-`make afs-mount-test` inserts a deterministic 9,000-byte payload into a disposable 1 MiB AFS image and attaches it to QEMU as a legacy VirtIO block device. The kernel checks reads and EOF, loads and executes AEX files, creates and replaces a file across QEMU boots, and recovers a prepared redo record. Host tools verify the resulting metadata and bytes; a corrupted superblock is rejected. Writes require VirtIO `FLUSH`, remain kernel-internal, and have not been tested on physical storage. Nested directories are not implemented.
+`make afs-mount-test` inserts a deterministic 9,000-byte payload into a disposable 1 MiB AFS image and attaches it to QEMU as a legacy VirtIO block device. The kernel checks reads and EOF, loads and executes AEX files, creates and replaces a file across QEMU boots, and recovers a prepared redo record. Host tools verify the resulting metadata and bytes; a corrupted superblock is rejected. Ring-3 AFS write calls require VirtIO `FLUSH`; physical storage and real power interruption have not been tested. Nested directories and per-task file permissions are not implemented.
 
 `make aex-test` checks AEX packaging and malformed headers in Python and runs the same kernel AEX validator in a host C test. `make afs-mount-test` also packages ring-3 images, loads two copies, and tests a spawned child: filename and quota errors, parent/child IPC in both directions, `TASK_EXIT`, and resource reclamation. A modified checksum must be rejected. See [AEX_V1.md](AEX_V1.md) for the image contract.
 
@@ -50,9 +51,25 @@ If you already have a QEMU x86 system emulator, run:
 
 The BIOS launcher expects `qemu-system-x86_64` on `PATH` and boots `build/AETHER.img` as a legacy BIOS disk. `make uefi-build` separately creates `build/AETHER-UEFI.img`, a FAT32 EFI System Partition with `EFI/BOOT/BOOTX64.EFI` and `AETHER/KERNEL.BIN`.
 
+To launch an AEX init program during BIOS startup, format a disposable AFS volume, package the example, add it as `init.aex`, and attach it with `AETHER_AFS_IMAGE`:
+
+```sh
+./scripts/build.sh
+python3 tools/afs.py format build/dev-afs.raw --size-mib 16
+as --64 -o build/init.o examples/init.S
+objcopy -O binary --only-section=.text build/init.o build/init.bin
+objcopy -O binary --only-section=.data build/init.o build/init.data
+python3 tools/aex.py pack build/init.aex --code build/init.bin --data build/init.data \
+    --bss-size 0 --stack-pages 2
+python3 tools/afs.py put build/dev-afs.raw init.aex build/init.aex
+AETHER_AFS_IMAGE=build/dev-afs.raw ./scripts/run-qemu.sh
+```
+
+The sample checks ABI v1 and prints one line through the COM1 console syscall before exiting. It demonstrates startup and console output; it does not provide keyboard input or a shell. `make user-session-test` automates this launch and verifies fallback when an AFS volume has no `init.aex`.
+
 The kernel emits a basic COM1 marker so automated checks can detect entry without inspecting the VGA screen. `docs/KERNEL_IMAGE_FORMAT.md` defines the image header checked by both boot paths. The UEFI loader passes firmware type and memory-map location/size/descriptor details in `struct aether_boot_info`; the kernel uses these descriptors for its initial page allocator. Tests across additional emulated CPU profiles and physical AMD hardware remain open.
 
-BIOS startup gathers up to 64 E820 records; if firmware indicates more remain, the kernel disables the allocator rather than using an incomplete map. UEFI startup consumes conventional-memory descriptors. Separate firmware readers convert both formats into a versioned AETHER region list, which feeds the bitmap allocator through 4 GiB and reserves low memory plus kernel and boot metadata. After installing the kernel-owned map, every newly allocated page is cleared; startup checks dirty and recycled pages below and above 1 GiB. The allocator and page-table manager are single-CPU and unsynchronized. NX is a CPU requirement and is enabled through CPUID/EFER. Static kernel text is read-only executable, rodata read-only NX, and data+BSS read/write NX. User regions default to NX and allow explicit read-only executable mappings; writable+executable permissions are rejected. Address-space roots share the supervisor kernel map and support user mappings, CR3 activation, unmap, and private-table teardown. A shared supervisor-only 64 MiB kernel arena supports up to 16 owned, guarded read-only or read/write NX regions; read-only regions also protect their physical identity aliases. The kernel heap builds on guarded NX kernel regions, uses 16-byte-aligned first-fit blocks, splits and coalesces them, grows on demand, and releases empty secondary regions. It is single-CPU and unsynchronized. BIOS and UEFI QEMU tests exercise these permissions, heap growth/release, CPL3 protection faults, and syscall ABI v1. The kernel runs two built-in isolated tasks and can load AEX v1 programs from a mounted AFS volume into a fixed eight-slot pool. Ring-3 AEX tasks can create one child using a validated AFS filename; parent and child handles authorize bounded IPC. The scheduler is cooperative, and normal boot does not yet start an AFS-backed user session. Timer preemption is not implemented. See [SYSCALL_ABI.md](SYSCALL_ABI.md) and [AEX_V1.md](AEX_V1.md). Physical memory above 4 GiB remains unmanaged.
+BIOS startup gathers up to 64 E820 records; if firmware indicates more remain, the kernel disables the allocator rather than using an incomplete map. UEFI startup consumes conventional-memory descriptors. Separate firmware readers convert both formats into a versioned AETHER region list, which feeds the bitmap allocator through 4 GiB and reserves low memory plus kernel and boot metadata. After installing the kernel-owned map, every newly allocated page is cleared; startup checks dirty and recycled pages below and above 1 GiB. The allocator and page-table manager are single-CPU and unsynchronized. NX is a CPU requirement and is enabled through CPUID/EFER. Static kernel text is read-only executable, rodata read-only NX, and data+BSS read/write NX. User regions default to NX and allow explicit read-only executable mappings; writable+executable permissions are rejected. Address-space roots share the supervisor kernel map and support user mappings, CR3 activation, unmap, and private-table teardown. A shared supervisor-only 64 MiB kernel arena supports up to 16 owned, guarded read-only or read/write NX regions; read-only regions also protect their physical identity aliases. The kernel heap builds on guarded NX kernel regions, uses 16-byte-aligned first-fit blocks, splits and coalesces them, grows on demand, and releases empty secondary regions. It is single-CPU and unsynchronized. BIOS and UEFI QEMU tests exercise these permissions, heap growth/release, CPL3 protection faults, and syscall ABI v1. The kernel runs two built-in isolated tasks and can load AEX v1 programs from a mounted AFS volume into a fixed eight-slot pool. Ring-3 AEX tasks can create one child using a validated AFS filename; parent and child handles authorize bounded IPC. The scheduler is cooperative; normal startup attempts to load `init.aex` from AFS and falls back to the kernel console if no usable init program is present. Timer preemption is not implemented. See [SYSCALL_ABI.md](SYSCALL_ABI.md) and [AEX_V1.md](AEX_V1.md). Physical memory above 4 GiB remains unmanaged.
 
 ## Physical hardware policy
 

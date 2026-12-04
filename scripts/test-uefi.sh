@@ -49,6 +49,11 @@ if ! rg -q '^Firmware: UEFI\r?$' "$log"; then
     echo "kernel did not validate the UEFI boot-info structure; log: $log" >&2
     exit 1
 fi
+if ! rg -q '^AETHER AFS user session skipped: no VirtIO block device\r?$' "$log"; then
+    cat "$log" >&2
+    echo "UEFI boot did not report the missing optional AFS device; log: $log" >&2
+    exit 1
+fi
 if ! rg -q '^Physical pages managed: [1-9][0-9]*\r?$' "$log" ||
    ! rg -q '^Physical pages free: [1-9][0-9]* \(MiB\): [1-9][0-9]*\r?$' "$log" ||
    ! rg -q '^AETHER memory-map format version: 1 regions: [1-9][0-9]*\r?$' "$log" ||

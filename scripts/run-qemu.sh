@@ -14,4 +14,14 @@ qemu_args=()
 if [[ -n "${AETHER_BIOS:-}" ]]; then
     qemu_args+=( -bios "$AETHER_BIOS" )
 fi
-exec "$QEMU" "${qemu_args[@]}" -machine pc -cpu qemu64 -m 256M -drive "format=raw,file=$IMAGE,if=ide" -no-reboot -no-shutdown
+storage_args=()
+if [[ -n "${AETHER_AFS_IMAGE:-}" ]]; then
+    [[ -f "$AETHER_AFS_IMAGE" ]] || {
+        echo "AFS image not found: $AETHER_AFS_IMAGE" >&2
+        exit 1
+    }
+    storage_args+=( -drive "if=none,id=afs0,format=raw,file=$AETHER_AFS_IMAGE"
+        -device virtio-blk-pci,drive=afs0,disable-modern=on )
+fi
+exec "$QEMU" "${qemu_args[@]}" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$IMAGE,if=ide" "${storage_args[@]}" -no-reboot -no-shutdown

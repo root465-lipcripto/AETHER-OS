@@ -76,7 +76,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add a task-creation syscall with copied filename validation, non-reused handles, per-parent child quota, AEX memory bounds, and exit cleanup.
 - Move drivers and services out of the kernel when the isolation model supports it.
 
-**Acceptance evidence:** BIOS and UEFI QEMU task tests switch between separate roots, reject invalid IPC handles/ranges/sizes, exchange messages, exit, and verify resource cleanup. The BIOS AFS test launches packaged AEX images, checks initialized data and BSS, then creates a child from ring 3, checks invalid pointers, oversized/missing/corrupt names and the one-child quota, exchanges messages between parent and child, and verifies both tasks exit with cleanup. Handles are unique during a boot and dead slots are reusable. Blocking IPC, wait/status calls, normal-boot AFS session startup, and timer preemption remain open.
+**Acceptance evidence:** BIOS and UEFI QEMU task tests switch between separate roots, reject invalid IPC handles/ranges/sizes, exchange messages, exit, and verify resource cleanup. The BIOS AFS test launches packaged AEX images, checks initialized data and BSS, then creates a child from ring 3, checks invalid pointers, oversized/missing/corrupt names and the one-child quota, exchanges messages between parent and child, and verifies both tasks exit with cleanup. `make user-session-test` boots the default kernel with an AFS VirtIO disk, launches its root `init.aex` in ring 3, checks ABI query and serial output, then verifies a formatted volume without `init.aex` returns safely to the kernel console. Handles are unique during a boot and dead slots are reusable. Blocking IPC, wait/status calls, and timer preemption remain open.
 
 ## Milestone 5 — Device path for development hardware
 
@@ -96,9 +96,10 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add root-directory file lookup and bounded byte-range reads; validate cross-block reads and EOF from a QEMU VirtIO image.
 - [x] Add journaled kernel file writes, allocation updates, copy-on-write replacement, and prepared-record recovery checks.
 - [x] Expose bounded root-file reads and journaled create/replace writes to ring-3 programs, with mapped-buffer validation and QEMU persistence checks.
+- [x] Attempt AFS mount and `init.aex` launch during normal startup when a legacy VirtIO disk is attached; continue to the kernel console if the device, volume, or init program is unavailable.
 - Define service startup, configuration, logs, and recovery modes.
 
-**Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
+**Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
 
 ## Milestone 7 — User interaction
 
