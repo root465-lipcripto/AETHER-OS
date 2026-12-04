@@ -21,7 +21,7 @@
 #define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
 #define TASK_UART_COM1 0x3f8u
 
-enum task_state { TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_DEAD };
+enum task_state { TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_DEAD };
 
 struct task_mailbox {
     uint8_t bytes[AETHER_SYSCALL_MAX_MESSAGE];
@@ -529,8 +529,14 @@ struct aether_exception_frame *aether_task_dispatch(
         current->state = TASK_DEAD;
         if (current->parent_handle != 0) {
             int32_t parent = find_handle(current->parent_handle);
-            if (parent >= 0 && tasks[parent].child_handle == current->handle)
+            if (parent >= 0 && tasks[parent].child_handle == current->handle) {
+                if (tasks[parent].state == TASK_BLOCKED &&
+                    tasks[parent].saved_frame) {
+                    tasks[parent].saved_frame->rax = current->exit_value;
+                    tasks[parent].state = TASK_READY;
+                }
                 tasks[parent].child_handle = 0;
+            }
             current->parent_handle = 0;
         }
         if (current->child_handle != 0) {
@@ -642,6 +648,27 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)result;
         }
         return frame;
+    }
+    case AETHER_SYSCALL_TASK_WAIT: {
+        uint64_t handle = frame->rdi;
+        if (current->child_handle == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ECHILD;
+            return frame;
+        }
+        int32_t child = find_handle(handle);
+        if (handle != current->child_handle || child < 0 ||
+            tasks[child].parent_handle != current->handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        current->state = TASK_BLOCKED;
+        int32_t next = select_next();
+        if (next < 0) {
+            current->state = TASK_RUNNING;
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            return frame;
+        }
+        return switch_to(next);
     }
     default:
         frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOSYS;

@@ -47,6 +47,10 @@ _start:
     call .Lstarts_with_cat
     testq %rax, %rax
     jnz .Lcat
+    movabsq $0x0000000100050000 + (cmd_run_prefix - data_start), %rsi
+    call .Lstarts_with_run
+    testq %rax, %rax
+    jnz .Lrun
     cmpq $0, %r14
     je .Lprompt
 .Lunknown:
@@ -118,6 +122,31 @@ _start:
     movq $(cat_error_end - cat_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lrun:
+    movq $6, %rax
+    movabsq $0x0000000100050104, %rdi
+    movq %r14, %rsi
+    subq $4, %rsi
+    int $0x80
+    testq %rax, %rax
+    js .Lrun_failed
+    movq %rax, %r15
+    movq $11, %rax
+    movq %r15, %rdi
+    int $0x80
+    testq %rax, %rax
+    js .Lrun_failed
+    testq %rax, %rax
+    jne .Lrun_failed
+    movabsq $0x0000000100050000 + (run_ok - data_start), %rdi
+    movq $(run_ok_end - run_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lrun_failed:
+    movabsq $0x0000000100050000 + (run_error - data_start), %rdi
+    movq $(run_error_end - run_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lexit:
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -155,6 +184,15 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+.Lstarts_with_run:
+    cmpq $4, %r14
+    jb .Lno_match
+    movabsq $0x0000000100050100, %rdi
+    movq $4, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movq $1, %rax
+    ret
 
 .section .data,"aw",@progbits
 data_start:
@@ -165,7 +203,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE exit\n"
+.ascii "help version ls cat FILE run FILE exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -190,6 +228,14 @@ cmd_cat_prefix:
 cat_error:
 .ascii "cat failed\n"
 cat_error_end:
+cmd_run_prefix:
+.ascii "run "
+run_ok:
+.ascii "program exited successfully\n"
+run_ok_end:
+run_error:
+.ascii "program failed\n"
+run_error_end:
 .space (0x100 - (. - data_start))
 line_buffer:
 .space 128

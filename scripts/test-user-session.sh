@@ -11,6 +11,7 @@ fi
 
 suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 image="$ROOT/build/user-session-$suffix.raw"
+child="$ROOT/build/aex-session-child-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 as --64 -o "$ROOT/build/aex-init.o" "$ROOT/examples/init.S"
 objcopy -O binary --only-section=.text "$ROOT/build/aex-init.o" "$ROOT/build/aex-init.bin"
@@ -18,7 +19,15 @@ objcopy -O binary --only-section=.data "$ROOT/build/aex-init.o" "$ROOT/build/aex
 python3 "$ROOT/tools/aex.py" pack "$ROOT/build/init-$suffix.aex" \
     --code "$ROOT/build/aex-init.bin" --data "$ROOT/build/aex-init.data" \
     --bss-size 0 --stack-pages 2
+as --64 -o "$ROOT/build/aex-session-child.o" "$ROOT/tests/aex-session-child.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-session-child.o" \
+    "$ROOT/build/aex-session-child.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-session-child.o" \
+    "$ROOT/build/aex-session-child.data"
+python3 "$ROOT/tools/aex.py" pack "$child" --code "$ROOT/build/aex-session-child.bin" \
+    --data "$ROOT/build/aex-session-child.data" --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex"
+python3 "$ROOT/tools/afs.py" put "$image" demo "$child"
 python3 - "$ROOT/build/cat-fixture-$suffix.txt" <<'PY'
 from pathlib import Path
 import sys
@@ -45,7 +54,7 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls cat FILE exit" \
+    "help version ls cat FILE run FILE exit" \
     "init.aex" \
     "AETHER AFS user session ended"; do
     if ! rg -q "^$marker\\r?$" "$log"; then
@@ -93,3 +102,21 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
     exit 1
 fi
 printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_log"
+
+run_log="$ROOT/build/user-session-run-qemu.log"
+set +e
+printf '\nrun demo\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$run_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   ! rg -q '^AETHER RUN PROGRAM OK\r?$' "$run_log" ||
+   ! rg -q '^program exited successfully\r?$' "$run_log"; then
+    cat "$run_log" >&2
+    echo "the shell did not launch and wait for the AEX child" >&2
+    exit 1
+fi
+printf 'Ring-3 shell run launched an AEX child and resumed after exit; serial log: %s\n' "$run_log"
