@@ -60,6 +60,7 @@ static uint32_t aex_loaded_count;
 static uint32_t aex_spawn_count;
 static uint32_t aex_completed_count;
 static bool aex_exits_valid;
+static uint64_t aex_first_bad_exit;
 static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
 
 extern uint8_t aether_task_sender[];
@@ -87,6 +88,26 @@ static bool user_range(struct task_control *task, uint64_t address,
         cursor = next < end ? next : end;
     }
     return true;
+}
+
+static int64_t copy_user_filename(struct task_control *task, uint64_t address,
+                                  uint64_t length, char *output) {
+    if (length == 0) return -(int64_t)AETHER_SYSERR_EINVAL;
+    if (length > AETHER_SYSCALL_MAX_TASK_NAME)
+        return -(int64_t)AETHER_SYSERR_E2BIG;
+    if (!user_range(task, address, length, false))
+        return -(int64_t)AETHER_SYSERR_EFAULT;
+    const volatile char *source = (const volatile char *)(uintptr_t)address;
+    for (uint64_t i = 0; i < length; ++i) {
+        if (source[i] == '\0' || source[i] == '/')
+            return -(int64_t)AETHER_SYSERR_EINVAL;
+        output[i] = source[i];
+    }
+    output[length] = '\0';
+    if ((length == 1 && output[0] == '.') ||
+        (length == 2 && output[0] == '.' && output[1] == '.'))
+        return -(int64_t)AETHER_SYSERR_EINVAL;
+    return 0;
 }
 
 static int32_t find_handle(uint64_t handle);
@@ -172,6 +193,7 @@ bool aether_task_prepare(void) {
     aex_spawn_count = 0;
     aex_completed_count = 0;
     aex_exits_valid = true;
+    aex_first_bad_exit = 0;
     size_t receiver_offset = (size_t)(aether_task_receiver - aether_task_sender);
     if (!create_task(&tasks[0], TASK_HANDLE_SENDER, TASK_HANDLE_RECEIVER, 0) ||
         !create_task(&tasks[1], TASK_HANDLE_RECEIVER, TASK_HANDLE_SENDER,
@@ -325,6 +347,7 @@ bool aether_task_start_loaded(void) {
     aex_spawn_count = 0;
     aex_completed_count = 0;
     aex_exits_valid = true;
+    aex_first_bad_exit = 0;
     prepared = true;
     return true;
 }
@@ -428,7 +451,10 @@ struct aether_exception_frame *aether_task_dispatch(
         current->exit_value = frame->rdi;
         if (current->executable) {
             ++aex_completed_count;
-            if (frame->rdi != TASK_AEX_EXIT_MARKER) aex_exits_valid = false;
+            if (frame->rdi != TASK_AEX_EXIT_MARKER) {
+                aex_exits_valid = false;
+                if (aex_first_bad_exit == 0) aex_first_bad_exit = frame->rdi;
+            }
         }
         current->state = TASK_DEAD;
         if (current->parent_handle != 0) {
@@ -443,37 +469,79 @@ struct aether_exception_frame *aether_task_dispatch(
             current->child_handle = 0;
         }
         return switch_to(select_next());
-    case AETHER_SYSCALL_TASK_CREATE: {
-        uint64_t length = frame->rsi;
-        if (length == 0) {
-            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
-            return frame;
-        }
-        if (length > AETHER_SYSCALL_MAX_TASK_NAME) {
+    case AETHER_SYSCALL_AFS_READ: {
+        uint64_t name_length = frame->rsi;
+        uint64_t capacity = frame->r8;
+        if (capacity > AETHER_SYSCALL_MAX_AFS_IO) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
             return frame;
         }
-        if (!user_range(current, frame->rdi, length, false)) {
+        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
+        int64_t name_result = copy_user_filename(current, frame->rdi,
+                                                  name_length, name);
+        if (name_result != 0) {
+            frame->rax = (uint64_t)name_result;
+            return frame;
+        }
+        if (!user_range(current, frame->r10, capacity, true)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        struct aether_afs_file file;
+        if (!aether_afs_is_mounted()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        if (!aether_afs_file_lookup(name, &file)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOENT;
+            return frame;
+        }
+        uint32_t bytes_read = 0;
+        if (!aether_afs_file_read(&file, frame->rdx,
+                (void *)(uintptr_t)frame->r10, (uint32_t)capacity, &bytes_read)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        frame->rax = bytes_read;
+        return frame;
+    }
+    case AETHER_SYSCALL_AFS_WRITE: {
+        uint64_t name_length = frame->rsi;
+        uint64_t size = frame->r10;
+        if (size > AETHER_SYSCALL_MAX_AFS_IO) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
+        int64_t name_result = copy_user_filename(current, frame->rdi,
+                                                  name_length, name);
+        if (name_result != 0) {
+            frame->rax = (uint64_t)name_result;
+            return frame;
+        }
+        if (!user_range(current, frame->rdx, size, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        if (!aether_afs_is_mounted() || !aether_afs_file_write(name,
+                (const void *)(uintptr_t)frame->rdx, size)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        frame->rax = size;
+        return frame;
+    }
+    case AETHER_SYSCALL_TASK_CREATE: {
+        uint64_t length = frame->rsi;
+        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
+        int64_t name_result = copy_user_filename(current, frame->rdi,
+                                                  length, name);
+        if (name_result != 0) {
+            frame->rax = (uint64_t)name_result;
             return frame;
         }
         if (current->child_handle != 0 && find_handle(current->child_handle) >= 0) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
-            return frame;
-        }
-        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
-        const volatile char *source = (const volatile char *)(uintptr_t)frame->rdi;
-        for (uint64_t i = 0; i < length; ++i) {
-            if (source[i] == '\0' || source[i] == '/') {
-                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
-                return frame;
-            }
-            name[i] = source[i];
-        }
-        name[length] = '\0';
-        if ((length == 1 && name[0] == '.') ||
-            (length == 2 && name[0] == '.' && name[1] == '.')) {
-            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
             return frame;
         }
         uint64_t handle = 0;
@@ -504,6 +572,7 @@ uint64_t aether_task_executable_diagnostic(void) {
         ((uint64_t)aex_completed_count << 24) |
         ((uint64_t)(aex_exits_valid ? 1u : 0u) << 40);
 }
+uint64_t aether_task_first_bad_exit(void) { return aex_first_bad_exit; }
 const struct aether_vm_space *aether_task_address_space(void) {
     return current_task < 0 ? 0 : &tasks[current_task].space;
 }

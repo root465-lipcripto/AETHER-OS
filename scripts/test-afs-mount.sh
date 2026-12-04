@@ -16,6 +16,7 @@ executable="$ROOT/build/aex-smoke-$suffix.aex"
 broken_executable="$ROOT/build/aex-broken-$suffix.aex"
 spawner_executable="$ROOT/build/aex-spawner-$suffix.aex"
 child_executable="$ROOT/build/aex-child-$suffix.aex"
+fs_executable="$ROOT/build/aex-fs-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 python3 - "$payload" <<'PY'
 from pathlib import Path
@@ -38,9 +39,15 @@ objcopy -O binary --only-section=.text "$ROOT/build/aex-child.o" "$ROOT/build/ae
 objcopy -O binary --only-section=.data "$ROOT/build/aex-child.o" "$ROOT/build/aex-child.data"
 python3 "$ROOT/tools/aex.py" pack "$child_executable" --code "$ROOT/build/aex-child.bin" \
     --data "$ROOT/build/aex-child.data" --bss-size 0 --stack-pages 2
+as --64 -o "$ROOT/build/aex-fs.o" "$ROOT/tests/aex_fs.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-fs.o" "$ROOT/build/aex-fs.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-fs.o" "$ROOT/build/aex-fs.data"
+python3 "$ROOT/tools/aex.py" pack "$fs_executable" --code "$ROOT/build/aex-fs.bin" \
+    --data "$ROOT/build/aex-fs.data" --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" smoke.aex "$executable"
 python3 "$ROOT/tools/afs.py" put "$image" spawn.aex "$spawner_executable"
 python3 "$ROOT/tools/afs.py" put "$image" child.aex "$child_executable"
+python3 "$ROOT/tools/afs.py" put "$image" fs.aex "$fs_executable"
 python3 - "$executable" "$broken_executable" <<'PY'
 from pathlib import Path
 import sys
@@ -78,6 +85,7 @@ run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-mount.log" "
 rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX AFS ring-3 load/exit self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX task-create syscall, quota, and child cleanup: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AEX ring-3 AFS read/write syscalls: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX damaged-image rejection: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AFS journal file write/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-remount.log" "$image"
@@ -95,22 +103,24 @@ inode_count = struct.unpack_from("<Q", image, 72)[0]
 root = struct.unpack_from("<Q", image, 88)[0]
 directory = image[root * 4096:(root + 1) * 4096]
 count = struct.unpack_from("<I", directory, 8)[0]
-target_id = None
-for index in range(2, count):
-    off = 64 + index * 64
-    length = directory[off + 5]
-    if directory[off + 8:off + 8 + length] == b"written.txt":
-        target_id = struct.unpack_from("<I", directory, off)[0]
-        break
-assert target_id is not None
-inode_off = inode_start * 4096 + (target_id - 1) * 128
-size = struct.unpack_from("<Q", image, inode_off + 32)[0]
-extent = struct.unpack_from("<Q", image, inode_off + 48)[0]
-payload = b"AFS journal write survived reboot\0"
-assert size == len(payload)
-assert image[extent * 4096:extent * 4096 + size] == payload
+def read_root_file(name):
+    target_id = None
+    for index in range(2, count):
+        off = 64 + index * 64
+        length = directory[off + 5]
+        if directory[off + 8:off + 8 + length] == name:
+            target_id = struct.unpack_from("<I", directory, off)[0]
+            break
+    assert target_id is not None, name
+    inode_off = inode_start * 4096 + (target_id - 1) * 128
+    size = struct.unpack_from("<Q", image, inode_off + 32)[0]
+    extent = struct.unpack_from("<Q", image, inode_off + 48)[0]
+    return image[extent * 4096:extent * 4096 + size]
+
+assert read_root_file(b"written.txt") == b"AFS journal write survived reboot\0"
+assert read_root_file(b"ring3.txt") == b"A" * 5000
 assert struct.unpack_from("<Q", image, 16)[0] == total
-assert bitmap_blocks >= 1 and inode_count >= target_id
+assert bitmap_blocks >= 1 and inode_count >= count
 print("AFS kernel-created file persisted and passed host validation")
 PY
 

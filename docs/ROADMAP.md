@@ -95,9 +95,10 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Mount and validate root metadata read-only from a VirtIO disk; verify malformed-image rejection in QEMU.
 - [x] Add root-directory file lookup and bounded byte-range reads; validate cross-block reads and EOF from a QEMU VirtIO image.
 - [x] Add journaled kernel file writes, allocation updates, copy-on-write replacement, and prepared-record recovery checks.
+- [x] Expose bounded root-file reads and journaled create/replace writes to ring-3 programs, with mapped-buffer validation and QEMU persistence checks.
 - Define service startup, configuration, logs, and recovery modes.
 
-**Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, kernel create/replace writes across separate boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and a user-facing write interface remain open.
+**Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
 
 ## Milestone 7 — User interaction
 

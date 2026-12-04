@@ -1,6 +1,6 @@
 # AETHER OS — session status
 
-Date: 2026-12-03
+Date: 2026-12-04
 
 ## Goal
 
@@ -25,9 +25,9 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 - CPL3 executes from an explicitly executable page, writes to NX data, recovers from an unmapped stack guard, attempts instruction fetch from the NX data page, then verifies the supervisor-read fault. The handler checks the instruction-fetch page-fault bits and CR2 before resuming at a controlled user label.
 - The kernel heap uses 16-byte-aligned first-fit blocks backed by supervisor-only NX regions with guard pages. It splits blocks, coalesces adjacent frees, grows on demand, zeroes `calloc` results, rejects overflow/invalid/double frees, and releases empty secondary regions while keeping one warm region. It remains single-CPU and unsynchronized.
 - A minimal transitional/legacy VirtIO block driver matches PCI ID `1af4:1001`, enables I/O and bus mastering for that matched function, allocates its split queue from contiguous pages, and performs synchronous 512-byte sector requests. It negotiates read-only and flush features; the QEMU test verifies sector persistence and flush. No host partition is accessed.
-- AFS v1 now has host format/populate/inspect/check tools and a kernel mount, root-file lookup/read, and internal journaled file create/replace API. The kernel validates superblocks, geometry, alternating redo headers, bitmap, inode and directory checksums, extents, and allocation. Updates use copy-on-write and require VirtIO `FLUSH`; unsupported devices remain read-only. Kernel images are capped at 4 GiB, while host tools support up to 1 TiB.
+- AFS v1 has host format/populate/inspect/check tools, a kernel mount, root-file lookup/read, and journaled file create/replace. Ring-3 ABI calls can read by offset or create/replace files with up to 64 KiB per call. The kernel validates superblocks, geometry, alternating redo headers, bitmap, inode and directory checksums, extents, and allocation. Updates use copy-on-write and require VirtIO `FLUSH`; unsupported devices remain read-only. Kernel images are capped at 4 GiB, while host tools support up to 1 TiB.
 - AEX v1 defines a bounded flat x86-64 executable image with CRC-32 validation, separate read-only/executable code and read/write/NX data, zero-initialized BSS, and a guarded user stack. The kernel loads AEX files from mounted AFS into a fixed eight-slot task pool. A BIOS QEMU integration test launches two copies in separate address spaces, checks initialized data and zeroed BSS, verifies exit cleanup, and rejects a checksum-damaged executable.
-- Syscall ABI v1 defines version query, bounded COM1 output, cooperative yield, bounded copied IPC, task exit, and AEX task creation from a validated AFS filename. The kernel checks user ranges page by page, limits each parent to one live child, returns opaque handles, and reclaims task mappings and frames on exit. The BIOS AFS test checks invalid pointers, oversized/missing/corrupt names, quota rejection, parent/child messaging, and cleanup.
+- Syscall ABI v1 defines version query, bounded COM1 output, cooperative yield, bounded copied IPC, task exit, AEX task creation, and bounded AFS reads/writes. The kernel checks user ranges page by page, limits each parent to one live child, returns opaque handles, and reclaims task mappings and frames on exit. BIOS QEMU verifies invalid pointers, oversized requests, missing files, parent/child messaging, file read-back, and host-visible persistence. All user tasks currently share AFS write authority.
 - QEMU's `qemu64` profile reports `AuthenticAMD`, which is emulator-provided. No physical AMD machine has been tested.
 
 ## Verification run
@@ -48,33 +48,26 @@ Using the local QEMU 11.1.3 bundle, SeaBIOS and OVMF, `qemu64`, and 256 MiB gues
 - `make virtio-blk-test` passed with the bundled QEMU 11.1.3 and `disable-modern=on`: guest read/write/read-back and negotiated flush succeeded on a disposable raw image, and host-side verification confirmed persistence.
 - `make aex-test` passed four host-side format tests and a C host test of the same AEX validator linked into the kernel.
 - `make afs-test` passed 15 host-side tests covering formatting, insertion, empty files, separate extents, journal-header fallback/rejection, refusal of existing paths/symlinks/duplicate or unsafe names, size validation, truncation, and metadata corruption.
-- `make afs-mount-test` passed BIOS QEMU runs: the kernel read a 9,000-byte file across 4 KiB boundaries, checked EOF, loaded isolated AEX tasks, rejected a damaged AEX, created a child from ring 3, verified filename and quota errors plus bidirectional parent/child IPC, replaced an AFS file across separate boots, passed host-side data/metadata validation, recovered a prepared redo record, and rejected a corrupted primary superblock.
+- `make afs-mount-test` passed BIOS QEMU runs: ring-3 code created and read back a 5,000-byte file spanning two AFS blocks, read a non-zero range across a block boundary, checked EOF, missing-file and invalid-range/name/size errors, and the host verified file contents after a second boot. The same run exercised AEX child creation and bidirectional IPC, kernel file replacement, prepared-journal recovery, and corrupt-image rejection.
 
 Useful serial logs and images are under the ignored `build/` directory. The fixed 128-sector payload is read as two 64-sector BIOS transfers. It reserves 4 KiB for stage 2 and 60 KiB for the embedded kernel; the current kernel binary is 41,028 bytes and its UEFI-reported memory span is 925,696 bytes.
 
 ## Files touched in this continuation
 
-- `kernel/entry.S`, `kernel/linker.ld`: own GDT, linker-delimited BSS clear and full kernel memory span, TSS descriptor storage, kernel and double-fault stacks.
-- `kernel/vm.c`, `kernel/vm.h`, `kernel/linker.ld`: NX enablement, RX/R-NX/RW-NX kernel sections, user execute policy, shared high kernel mappings, guarded owned regions, and VM self-tests.
-- `kernel/heap.c`, `kernel/heap.h`: aligned kernel heap, region-backed growth/release, checked `calloc` and `free`, and runtime self-test.
-- `kernel/interrupts.S`, `kernel/interrupts.h`, `kernel/user_test.S`, `kernel/task_test.S`, `kernel/syscall.h`, `kernel/task.c`, `kernel/task.h`: exception and syscall frames, CPL3 entry/return, ABI v1, cooperative task switching, bounded copied IPC, task teardown, and user-mode tests.
-- `boot/boot.S`, `boot/stage2.S`, `kernel/kernel.c`, `kernel/memory.c`, `kernel/memory.h`, `kernel/pci.c`, `kernel/pci.h`: two-chunk BIOS payload read, bounded E820 collection, boot-info creation, shared allocator, and read-only PCI inventory.
-- `scripts/build.sh`, `scripts/finalize-kernel-image.py` (BSS plus aligned data-span validation), `scripts/test-exceptions.sh`, `scripts/test-qemu.sh`, `scripts/test-uefi.sh`, `scripts/test-e820-truncation.sh`, `scripts/test-high-memory.sh`, `Makefile`, `tests/test_memory.c`: kernel build and full-BSS span assertion, revised BIOS payload layout, and host/firmware tests.
-- `kernel/afs.c`, `kernel/afs.h`, `kernel/virtio_blk.c`, `kernel/virtio_blk.h`, `kernel/kernel.c`: AFS v1 journaled writes/recovery and VirtIO flush support.
-- `kernel/aex.c`, `kernel/aex.h`, `kernel/task.c`, `tools/aex.py`, `tests/test_aex.py`, `tests/test_aex_kernel.c`, `tests/aex_smoke.S`: AEX v1 format validation and bounded loading into isolated ring-3 tasks.
-- `tools/afs.py`, `tests/test_afs.py`, `scripts/test-afs-mount.sh`, `Makefile`, `.gitignore`: host image tools, corruption tests, and QEMU mount acceptance.
-- `README.md`, `docs/AFS_V1.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/ROADMAP.md`, `docs/STATUS.md`: current format, guarantees, acceptance evidence, and limits.
+- `kernel/task.c`, `kernel/task.h`, `kernel/syscall.h`: validated ring-3 AFS reads and journaled create/replace writes capped at 64 KiB, shared filename checks, and diagnostic exit reporting.
+- `kernel/kernel.c`, `tests/aex_fs.S`, `scripts/test-afs-mount.sh`: AEX integration checks for two-block writes, range reads, error cases, reboot persistence, and host-side data validation.
+- `README.md`, `docs/AFS_V1.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/STATUS.md`, `docs/SYSCALL_ABI.md`: syscall contract, evidence, and shared-filesystem-authority limitation.
 
 ## Known limits and next work
 
 - Only `#UD`, `#DE`, `#PF`, and `#DF` paths were exercised; other exception vectors remain untested.
 - OVMF `#PF`/`#DF` now report through the kernel handlers and the double-fault IST after the kernel switches to its own page tables. Other exception vectors and recovery behavior remain untested.
 - No IDT gates above vector 31, PIC/APIC setup, timer, ACPI parsing, or external IRQ delivery yet.
-- No physical AMD hardware test, normal-boot AFS user session, blocking IPC, wait/status call, network stack, graphics stack, shell, or desktop exists yet. AFS writes are kernel-internal, synchronous, and single-CPU; they have QEMU recovery evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
+- No physical AMD hardware test, normal-boot AFS user session, blocking IPC, wait/status call, network stack, graphics stack, shell, or desktop exists yet. AFS reads/writes are synchronous and single-CPU, user tasks share filesystem authority, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
 - NX is a boot requirement: CPUs without the CPUID NX bit are rejected. The allocator and VM manager are single-CPU and unsynchronized. Physical memory management stops at 4 GiB, while the kernel identity map covers 0–4 GiB. User regions and the kernel high arena are each bounded to 16 entries; the kernel arena covers 64 MiB and also backs the heap. Kernel regions support read-only or read/write and remain NX; there is no general kernel executable allocator. `int 0x80` implements ABI v1 for built-in and AEX tasks. The scheduler is cooperative, single-CPU, and invoked by yield/exit; IPC is a copied, one-slot mailbox capped at 64 bytes. Each task can launch one child from AFS, and active handles are not reused during a boot. There is no blocking IPC, task wait/status syscall, or timer preemption. BIOS collection caps at 64 entries and disables the allocator if truncated.
 - The BIOS image reserves 60 KiB for the embedded kernel; the current kernel binary is 41,028 bytes.
 - VirtIO coverage is limited to the QEMU transitional/legacy PCI interface, one queue, synchronous sector I/O, flush ordering, and the tested QEMU backend. Modern transport, interrupts, multi-queue operation, device-reset recovery, and physical storage remain untested.
-- Next: add normal-boot AFS-backed session startup and task status/wait semantics. Add timer-driven preemption only after a complete IRQ/controller path exists. Keep external interrupts masked until then.
+- Next: add normal-boot AFS-backed session startup and task status/wait semantics. Define per-task filesystem permissions before adding isolated services. Add timer-driven preemption only after a complete IRQ/controller path exists. Keep external interrupts masked until then.
 
 ## Repository
 
