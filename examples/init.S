@@ -10,6 +10,7 @@ _start:
     movabsq $0x0000000100050000 + (welcome - data_start), %rdi
     movq $(welcome_end - welcome), %rsi
     call .Lwrite
+    call .Lload_services
 
 .Lprompt:
     movabsq $0x0000000100050000 + (prompt - data_start), %rdi
@@ -272,6 +273,88 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+/* Read the bounded startup list and retain handles for successfully loaded AEX files. */
+.Lload_services:
+    movq $7, %rax
+    movabsq $0x0000000100050000 + (services_name - data_start), %rdi
+    movq $(services_name_end - services_name), %rsi
+    xorq %rdx, %rdx
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %r10
+    movq $257, %r8
+    int $0x80
+    cmpq $-2, %rax
+    je .Lservices_done /* Missing config means an empty service set. */
+    testq %rax, %rax
+    js .Lservices_read_error
+    jz .Lservices_done
+    cmpq $257, %rax
+    jae .Lservices_large_error
+    movq %rax, %r13
+    xorq %r12, %r12
+.Lservices_line:
+    cmpq %r13, %r12
+    jae .Lservices_done
+    movq %r12, %r14
+.Lservices_scan:
+    cmpq %r13, %r12
+    jae .Lservices_entry
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    movzbq (%rdi,%r12), %rax
+    cmpq $10, %rax
+    je .Lservices_entry
+    cmpq $13, %rax
+    je .Lservices_entry
+    incq %r12
+    jmp .Lservices_scan
+.Lservices_entry:
+    movq %r12, %rsi
+    subq %r14, %rsi
+    testq %rsi, %rsi
+    jz .Lservices_next
+    cmpq $56, %rsi
+    ja .Lservices_item_error
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    cmpl $4, %ecx
+    jae .Lservices_item_error
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    addq %r14, %rdi
+    movq $6, %rax
+    int $0x80
+    testq %rax, %rax
+    jle .Lservices_item_error
+    movq %rax, %r15
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq %r15, (%rdi,%rcx,8)
+    incl %ecx
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl %ecx, (%rdi)
+    movabsq $0x0000000100050000 + (service_started - data_start), %rdi
+    movq $(service_started_end - service_started), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_item_error:
+    movabsq $0x0000000100050000 + (service_error - data_start), %rdi
+    movq $(service_error_end - service_error), %rsi
+    call .Lwrite
+.Lservices_next:
+    cmpq %r13, %r12
+    jae .Lservices_done
+    incq %r12
+    jmp .Lservices_line
+.Lservices_read_error:
+    movabsq $0x0000000100050000 + (service_read_error - data_start), %rdi
+    movq $(service_read_error_end - service_read_error), %rsi
+    call .Lwrite
+    ret
+.Lservices_large_error:
+    movabsq $0x0000000100050000 + (service_config_error - data_start), %rdi
+    movq $(service_config_error_end - service_config_error), %rsi
+    call .Lwrite
+.Lservices_done:
+    ret
 
 .section .data,"aw",@progbits
 data_start:
@@ -344,3 +427,20 @@ child_count:
 .balign 8
 child_handles:
 .quad 0, 0, 0, 0
+services_name:
+.ascii "services.cfg"
+services_name_end:
+service_started:
+.ascii "service started\n"
+service_started_end:
+service_error:
+.ascii "service entry skipped\n"
+service_error_end:
+service_config_error:
+.ascii "service config exceeds 256 bytes\n"
+service_config_error_end:
+service_read_error:
+.ascii "service config read failed\n"
+service_read_error_end:
+service_buffer:
+.space 257

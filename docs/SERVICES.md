@@ -1,0 +1,20 @@
+# AETHER services
+
+## Startup list
+
+When the kernel launches `init.aex`, init looks for the optional root-level AFS file `services.cfg`. Each non-empty line names one root-level AEX program to start. For example:
+
+```text
+logger.aex
+monitor.aex
+```
+
+The file is limited to 256 bytes and init can retain at most four unreaped child handles. A name must be 1–56 bytes and satisfy the AFS root-name rules. Blank lines are ignored; arguments, comments, and nested paths are not supported. LF and CRLF line endings are accepted. An absent file is treated as an empty service list. A file larger than 256 bytes is rejected before any service is launched.
+
+Init starts entries in order before displaying its prompt. Repeated names start separate instances. Each process is created with legacy `TASK_CREATE`, so it receives no AFS read, write, list, or execute rights. A failed entry prints `service entry skipped` and init continues with later entries. A valid entry prints `service started`. `wait` waits for and reaps every child handle retained by init, including services loaded from this file; interactive `start <aex>` uses the same four-handle limit.
+
+## Current limits
+
+This is a startup list, not a complete service manager. It does not pass arguments or environment variables, restart failed services, track per-service state after reaping, or retain logs. Diagnostics go to the serial console. If init exits while a child is still running, the kernel detaches that child; there is no shutdown policy yet.
+
+`make user-session-test` checks the empty-list path, two configured entries, continuation after a missing executable, rejection of a 257-byte configuration, and child reaping in BIOS QEMU. These are emulator checks; physical AMD hardware has not been tested.

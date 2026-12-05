@@ -128,3 +128,88 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
     exit 1
 fi
 printf 'Ring-3 shell synchronous run and four-child start/wait limit passed; serial log: %s\n' "$run_log"
+
+services_file="$ROOT/build/services-fixture-$suffix.cfg"
+python3 - "$services_file" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(b"demo\ndemo\n")
+PY
+python3 "$ROOT/tools/afs.py" put "$image" services.cfg "$services_file"
+services_log="$ROOT/build/user-session-services-qemu.log"
+set +e
+printf '\nwait\nexit\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$services_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   [[ "$(rg -c '^service started\r?$' "$services_log" || true)" -ne 2 ]] ||
+   [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$services_log" || true)" -ne 2 ]] ||
+   ! rg -q '^all children exited successfully\r?$' "$services_log" ||
+   ! rg -q '^AETHER AFS user session ended\r?$' "$services_log"; then
+    cat "$services_log" >&2
+    echo "init.aex did not launch and reap the configured services" >&2
+    exit 1
+fi
+printf 'Ring-3 init loaded two services.cfg entries, launched both, and reaped them; serial log: %s\n' "$services_log"
+
+services_error_image="$ROOT/build/user-session-services-error-$suffix.raw"
+python3 "$ROOT/tools/afs.py" format "$services_error_image" --size-mib 1
+python3 "$ROOT/tools/afs.py" put "$services_error_image" init.aex "$ROOT/build/init-$suffix.aex"
+python3 "$ROOT/tools/afs.py" put "$services_error_image" demo "$child"
+python3 - "$services_file" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(b"missing.aex\ndemo\n")
+PY
+python3 "$ROOT/tools/afs.py" put "$services_error_image" services.cfg "$services_file"
+services_error_log="$ROOT/build/user-session-services-error-qemu.log"
+set +e
+printf '\nwait\nexit\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$services_error_image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$services_error_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   [[ "$(rg -c '^service entry skipped\r?$' "$services_error_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^service started\r?$' "$services_error_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$services_error_log" || true)" -ne 1 ]] ||
+   ! rg -q '^all children exited successfully\r?$' "$services_error_log"; then
+    cat "$services_error_log" >&2
+    echo "init.aex did not skip a missing service and continue startup" >&2
+    exit 1
+fi
+printf 'Ring-3 init skipped one missing service and continued with the next entry\n'
+
+services_large_image="$ROOT/build/user-session-services-large-$suffix.raw"
+python3 "$ROOT/tools/afs.py" format "$services_large_image" --size-mib 1
+python3 "$ROOT/tools/afs.py" put "$services_large_image" init.aex "$ROOT/build/init-$suffix.aex"
+python3 - "$services_file" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(b"x" * 257)
+PY
+python3 "$ROOT/tools/afs.py" put "$services_large_image" services.cfg "$services_file"
+services_large_log="$ROOT/build/user-session-services-large-qemu.log"
+set +e
+printf '\nexit\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$services_large_image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$services_large_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   ! rg -q '^service config exceeds 256 bytes\r?$' "$services_large_log" ||
+   rg -q '^service started\r?$' "$services_large_log" ||
+   ! rg -q '^AETHER AFS user session ended\r?$' "$services_large_log"; then
+    cat "$services_large_log" >&2
+    echo "init.aex did not reject an oversized services.cfg cleanly" >&2
+    exit 1
+fi
+printf 'Ring-3 init rejected an oversized services.cfg and continued to the shell\n'
