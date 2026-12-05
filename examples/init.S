@@ -61,6 +61,9 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lwait
+    call .Lstarts_with_wait
+    testq %rax, %rax
+    jnz .Lwait_selected_setup
     movq $6, %rdx
     movabsq $0x0000000100050000 + (cmd_status - data_start), %rsi
     call .Lmatches
@@ -198,7 +201,7 @@ _start:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %r13d
     testl %r13d, %r13d
-    jz .Lwait_failed
+    jz .Lwait_empty
     xorl %r12d, %r12d
     xorl %r15d, %r15d
 .Lwait_loop:
@@ -223,9 +226,64 @@ _start:
     movq $(wait_ok_end - wait_ok), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lwait_empty:
+    movabsq $0x0000000100050000 + (status_empty - data_start), %rdi
+    movq $(status_empty_end - status_empty), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lwait_failed:
     movabsq $0x0000000100050000 + (wait_error - data_start), %rdi
     movq $(wait_error_end - wait_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lwait_selected_setup:
+    movl %eax, %r15d
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    cmpl %ecx, %r15d
+    ja .Lwait_failed
+    testl %r15d, %r15d
+    jz .Lwait_failed
+    decl %r15d
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r15,8), %rdi
+    movq $12, %rax
+    int $0x80
+    cmpq $1, %rax
+    jb .Lwait_failed
+    cmpq $4, %rax
+    ja .Lwait_failed
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r15,8), %rdi
+    movq $11, %rax
+    int $0x80
+    testq %rax, %rax
+    jnz .Lwait_selected_error_result
+    xorl %r14d, %r14d
+    jmp .Lwait_selected_remove
+.Lwait_selected_error_result:
+    movl $1, %r14d
+.Lwait_selected_remove:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    movl %r15d, %edx
+.Lwait_selected_shift:
+    leal 1(%edx), %eax
+    cmpl %ecx, %eax
+    jae .Lwait_selected_shrink
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%rax,8), %rax
+    movq %rax, (%rdi,%rdx,8)
+    incl %edx
+    jmp .Lwait_selected_shift
+.Lwait_selected_shrink:
+    decl %ecx
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl %ecx, (%rdi)
+    testl %r14d, %r14d
+    jnz .Lwait_failed
+    movabsq $0x0000000100050000 + (wait_selected_ok - data_start), %rdi
+    movq $(wait_selected_ok_end - wait_selected_ok), %rsi
     call .Lwrite
     jmp .Lprompt
 .Lstatus:
@@ -411,6 +469,20 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+.Lstarts_with_wait:
+    cmpq $6, %r14
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movabsq $0x0000000100050000 + (cmd_wait_prefix - data_start), %rsi
+    movq $5, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movzbl 5(%rdi), %eax
+    subl $48, %eax
+    cmpl $9, %eax
+    ja .Lno_match
+    ret
 /* Read the bounded startup list and retain handles for successfully loaded AEX files. */
 .Lload_services:
     movq $7, %rax
@@ -503,7 +575,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE status reap wait exit\n"
+.ascii "help version ls cat FILE run FILE start FILE status reap wait N exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -547,6 +619,8 @@ cmd_start_prefix:
 .ascii "start "
 cmd_wait:
 .ascii "wait"
+cmd_wait_prefix:
+.ascii "wait "
 start_ok:
 .ascii "child started\n"
 start_ok_end:
@@ -559,6 +633,10 @@ wait_ok_end:
 wait_error:
 .ascii "wait failed\n"
 wait_error_end:
+.balign 8
+wait_selected_ok:
+.ascii "selected child exited successfully\n"
+wait_selected_ok_end:
 .balign 8
 child_count:
 .long 0

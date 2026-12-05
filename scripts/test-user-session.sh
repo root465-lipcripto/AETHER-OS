@@ -64,7 +64,7 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls cat FILE run FILE start FILE status reap wait exit" \
+    "help version ls cat FILE run FILE start FILE status reap wait N exit" \
     "no children" \
     "init.aex" \
     "AETHER AFS user session ended"; do
@@ -121,7 +121,7 @@ printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_l
 
 run_log="$ROOT/build/user-session-run-qemu.log"
 set +e
-printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nreap\nstatus\nstart slow\nreap\nstatus\nwait\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait 5\nreap\nwait\nstatus\nwait\nstart slow\nstart demo\nwait 2\nstatus\nreap\nstatus\nwait\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -129,21 +129,23 @@ printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\n
 status=$?
 set -e
 if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
-   [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$run_log" || true)" -ne 5 ]] ||
+   [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$run_log" || true)" -ne 6 ]] ||
    ! rg -q '^program exited successfully\r?$' "$run_log" ||
-   [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 5 ]] ||
+   [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 6 ]] ||
    [[ "$(rg -c '^start failed\r?$' "$run_log" || true)" -ne 1 ]] ||
-   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 5 ]] ||
+   [[ "$(rg -c '^wait failed\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 6 ]] ||
+   [[ "$(rg -c '^selected child exited successfully\r?$' "$run_log" || true)" -ne 1 ]] ||
    [[ "$(rg -c '^reaped exited children\r?$' "$run_log" || true)" -ne 1 ]] ||
    [[ "$(rg -c '^no exited children\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^all children exited successfully\r?$' "$run_log" || true)" -ne 2 ]] ||
    [[ "$(rg -c '^AETHER SLOW CHILD DONE\r?$' "$run_log" || true)" -ne 1 ]] ||
-   [[ "$(rg -c '^no children\r?$' "$run_log" || true)" -ne 1 ]] ||
-   ! rg -q '^all children exited successfully\r?$' "$run_log"; then
+   [[ "$(rg -c '^no children\r?$' "$run_log" || true)" -ne 2 ]]; then
     cat "$run_log" >&2
     echo "the shell did not launch and reap the AEX children" >&2
     exit 1
 fi
-printf 'Ring-3 shell run/start limit, status, nonblocking reap, and wait passed; serial log: %s\n' "$run_log"
+printf 'Ring-3 shell child limit, status, nonblocking reap, selected wait, and wait-all passed; serial log: %s\n' "$run_log"
 
 services_file="$ROOT/build/services-fixture-$suffix.cfg"
 python3 - "$services_file" <<'PY'
