@@ -51,6 +51,15 @@ _start:
     call .Lstarts_with_run
     testq %rax, %rax
     jnz .Lrun
+    movabsq $0x0000000100050000 + (cmd_start_prefix - data_start), %rsi
+    call .Lstarts_with_start
+    testq %rax, %rax
+    jnz .Lstart
+    movq $4, %rdx
+    movabsq $0x0000000100050000 + (cmd_wait - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lwait
     cmpq $0, %r14
     je .Lprompt
 .Lunknown:
@@ -147,6 +156,67 @@ _start:
     movq $(run_error_end - run_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lstart:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    cmpl $4, %ecx
+    jae .Lstart_failed
+    movq $6, %rax
+    movabsq $0x0000000100050106, %rdi
+    movq %r14, %rsi
+    subq $6, %rsi
+    int $0x80
+    testq %rax, %rax
+    jle .Lstart_failed
+    movq %rax, %r15
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq %r15, (%rdi,%rcx,8)
+    incl %ecx
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl %ecx, (%rdi)
+    movabsq $0x0000000100050000 + (start_ok - data_start), %rdi
+    movq $(start_ok_end - start_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lstart_failed:
+    movabsq $0x0000000100050000 + (start_error - data_start), %rdi
+    movq $(start_error_end - start_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lwait:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %r13d
+    testl %r13d, %r13d
+    jz .Lwait_failed
+    xorl %r12d, %r12d
+    xorl %r15d, %r15d
+.Lwait_loop:
+    cmpl %r13d, %r12d
+    jae .Lwait_done
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r12,8), %rdi
+    movq $11, %rax
+    int $0x80
+    testq %rax, %rax
+    jz .Lwait_next
+    movl $1, %r15d
+.Lwait_next:
+    incl %r12d
+    jmp .Lwait_loop
+.Lwait_done:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl $0, (%rdi)
+    testl %r15d, %r15d
+    jnz .Lwait_failed
+    movabsq $0x0000000100050000 + (wait_ok - data_start), %rdi
+    movq $(wait_ok_end - wait_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lwait_failed:
+    movabsq $0x0000000100050000 + (wait_error - data_start), %rdi
+    movq $(wait_error_end - wait_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lexit:
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -193,6 +263,15 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+.Lstarts_with_start:
+    cmpq $6, %r14
+    jb .Lno_match
+    movabsq $0x0000000100050100, %rdi
+    movq $6, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movq $1, %rax
+    ret
 
 .section .data,"aw",@progbits
 data_start:
@@ -203,7 +282,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE exit\n"
+.ascii "help version ls cat FILE run FILE start FILE wait exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -243,3 +322,25 @@ list_buffer:
 .space 4096
 cat_buffer:
 .space 256
+cmd_start_prefix:
+.ascii "start "
+cmd_wait:
+.ascii "wait"
+start_ok:
+.ascii "child started\n"
+start_ok_end:
+start_error:
+.ascii "start failed\n"
+start_error_end:
+wait_ok:
+.ascii "all children exited successfully\n"
+wait_ok_end:
+wait_error:
+.ascii "wait failed\n"
+wait_error_end:
+.balign 8
+child_count:
+.long 0
+.balign 8
+child_handles:
+.quad 0, 0, 0, 0

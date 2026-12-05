@@ -21,7 +21,7 @@ The project is being built as a long-running system, with small milestones that 
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap, exact-name grants, sibling denial, and escalation rejection |
-| User shell | IRQ-driven COM1 line input, `help`, `version`, root `ls`, `cat <file>`, `run <aex>`, and `exit` in the AFS `init.aex` | BIOS QEMU checks IRQ4 delivery, task-blocking input, child status/wait, and clean session exit |
+| User shell | IRQ-driven COM1 line input, `help`, `version`, root `ls`, `cat <file>`, synchronous `run <aex>`, concurrent `start <aex>`/`wait`, and `exit` in the AFS `init.aex` | BIOS QEMU checks IRQ4 delivery, task-blocking input, child status/wait, concurrent child reaping, and clean session exit |
 | PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
 | Networking, graphics, desktop applications | Not implemented | Planned |
 
