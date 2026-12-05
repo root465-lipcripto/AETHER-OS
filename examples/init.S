@@ -66,6 +66,11 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lstatus
+    movq $4, %rdx
+    movabsq $0x0000000100050000 + (cmd_reap - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lreap
     cmpq $0, %r14
     je .Lprompt
 .Lunknown:
@@ -280,6 +285,77 @@ _start:
     movq $(status_error_end - status_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lreap:
+    xorl %r12d, %r12d
+    xorl %r14d, %r14d
+    xorl %r15d, %r15d
+.Lreap_loop:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %r13d
+    cmpl %r13d, %r12d
+    jae .Lreap_done
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r12,8), %rdi
+    movq $12, %rax
+    int $0x80
+    cmpq $4, %rax
+    jne .Lreap_next
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r12,8), %rdi
+    movq $11, %rax
+    int $0x80
+    testq %rax, %rax
+    jz .Lreap_shift_setup
+    movl $1, %r14d
+.Lreap_shift_setup:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    movl %r12d, %edx
+.Lreap_shift:
+    leal 1(%edx), %eax
+    cmpl %ecx, %eax
+    jae .Lreap_shrink
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%rax,8), %rax
+    movq %rax, (%rdi,%rdx,8)
+    incl %edx
+    jmp .Lreap_shift
+.Lreap_shrink:
+    decl %ecx
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl %ecx, (%rdi)
+    incl %r15d
+    jmp .Lreap_loop
+.Lreap_next:
+    cmpq $1, %rax
+    jb .Lreap_status_error
+    cmpq $4, %rax
+    ja .Lreap_status_error
+    incl %r12d
+    jmp .Lreap_loop
+.Lreap_status_error:
+    movl $1, %r14d
+    incl %r12d
+    jmp .Lreap_loop
+.Lreap_done:
+    testl %r14d, %r14d
+    jnz .Lreap_failed
+    testl %r15d, %r15d
+    jz .Lreap_empty
+    movabsq $0x0000000100050000 + (reap_done - data_start), %rdi
+    movq $(reap_done_end - reap_done), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lreap_empty:
+    movabsq $0x0000000100050000 + (reap_empty - data_start), %rdi
+    movq $(reap_empty_end - reap_empty), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lreap_failed:
+    movabsq $0x0000000100050000 + (reap_error - data_start), %rdi
+    movq $(reap_error_end - reap_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lexit:
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -427,7 +503,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE wait status exit\n"
+.ascii "help version ls cat FILE run FILE start FILE status reap wait exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -507,6 +583,17 @@ status_exited:
 .ascii "EXITED "
 status_line:
 .ascii "child ?: ???????\n"
+cmd_reap:
+.ascii "reap"
+reap_done:
+.ascii "reaped exited children\n"
+reap_done_end:
+reap_empty:
+.ascii "no exited children\n"
+reap_empty_end:
+reap_error:
+.ascii "reap completed with errors\n"
+reap_error_end:
 services_name:
 .ascii "services.cfg"
 services_name_end:

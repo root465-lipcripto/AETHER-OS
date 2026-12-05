@@ -12,6 +12,7 @@ fi
 suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 image="$ROOT/build/user-session-$suffix.raw"
 child="$ROOT/build/aex-session-child-$suffix.aex"
+slow_child="$ROOT/build/aex-session-slow-child-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 as --64 -o "$ROOT/build/aex-init.o" "$ROOT/examples/init.S"
 objcopy -O binary --only-section=.text "$ROOT/build/aex-init.o" "$ROOT/build/aex-init.bin"
@@ -26,8 +27,17 @@ objcopy -O binary --only-section=.data "$ROOT/build/aex-session-child.o" \
     "$ROOT/build/aex-session-child.data"
 python3 "$ROOT/tools/aex.py" pack "$child" --code "$ROOT/build/aex-session-child.bin" \
     --data "$ROOT/build/aex-session-child.data" --bss-size 0 --stack-pages 2
+as --64 -o "$ROOT/build/aex-session-slow-child.o" "$ROOT/tests/aex-session-slow-child.S"
+objcopy -O binary --only-section=.text "$ROOT/build/aex-session-slow-child.o" \
+    "$ROOT/build/aex-session-slow-child.bin"
+objcopy -O binary --only-section=.data "$ROOT/build/aex-session-slow-child.o" \
+    "$ROOT/build/aex-session-slow-child.data"
+python3 "$ROOT/tools/aex.py" pack "$slow_child" \
+    --code "$ROOT/build/aex-session-slow-child.bin" \
+    --data "$ROOT/build/aex-session-slow-child.data" --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex"
 python3 "$ROOT/tools/afs.py" put "$image" demo "$child"
+python3 "$ROOT/tools/afs.py" put "$image" slow "$slow_child"
 python3 - "$ROOT/build/cat-fixture-$suffix.txt" <<'PY'
 from pathlib import Path
 import sys
@@ -54,7 +64,7 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls cat FILE run FILE start FILE wait status exit" \
+    "help version ls cat FILE run FILE start FILE status reap wait exit" \
     "no children" \
     "init.aex" \
     "AETHER AFS user session ended"; do
@@ -111,7 +121,7 @@ printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_l
 
 run_log="$ROOT/build/user-session-run-qemu.log"
 set +e
-printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nreap\nstatus\nstart slow\nreap\nstatus\nwait\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -121,15 +131,19 @@ set -e
 if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
    [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$run_log" || true)" -ne 5 ]] ||
    ! rg -q '^program exited successfully\r?$' "$run_log" ||
-   [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 4 ]] ||
+   [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 5 ]] ||
    [[ "$(rg -c '^start failed\r?$' "$run_log" || true)" -ne 1 ]] ||
-   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 4 ]] ||
+   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 5 ]] ||
+   [[ "$(rg -c '^reaped exited children\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^no exited children\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^AETHER SLOW CHILD DONE\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^no children\r?$' "$run_log" || true)" -ne 1 ]] ||
    ! rg -q '^all children exited successfully\r?$' "$run_log"; then
     cat "$run_log" >&2
     echo "the shell did not launch and reap the AEX children" >&2
     exit 1
 fi
-printf 'Ring-3 shell synchronous run and four-child start/wait limit passed; serial log: %s\n' "$run_log"
+printf 'Ring-3 shell run/start limit, status, nonblocking reap, and wait passed; serial log: %s\n' "$run_log"
 
 services_file="$ROOT/build/services-fixture-$suffix.cfg"
 python3 - "$services_file" <<'PY'
