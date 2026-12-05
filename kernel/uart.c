@@ -29,10 +29,11 @@ void aether_uart_rx_enable(void) {
     outb(UART_COM1 + 1u, 0x01u); /* Receive-data-available interrupt. */
 }
 
-void aether_uart_handle_irq(void) {
+bool aether_uart_handle_irq(void) {
+    bool received = false;
     for (uint32_t service = 0; service < 64u; ++service) {
         uint8_t identification = inb(UART_COM1 + 2u);
-        if ((identification & 0x01u) != 0u) return;
+        if ((identification & 0x01u) != 0u) return received;
 
         switch (identification & 0x0eu) {
         case 0x04u: /* Received data available. */
@@ -46,6 +47,7 @@ void aether_uart_handle_irq(void) {
                     rx_bytes[head] = value;
                     rx_head = next;
                     ++rx_byte_count;
+                    received = true;
                 }
             }
             break;
@@ -61,16 +63,15 @@ void aether_uart_handle_irq(void) {
             break;
         }
     }
+    return received;
 }
 
-uint8_t aether_uart_read_byte_blocking(void) {
-    while (rx_tail == rx_head)
-        __asm__ volatile("sti; hlt; cli" ::: "memory");
-
+bool aether_uart_try_read_byte(uint8_t *value) {
+    if (!value || rx_tail == rx_head) return false;
     uint16_t tail = rx_tail;
-    uint8_t value = rx_bytes[tail];
+    *value = rx_bytes[tail];
     rx_tail = (uint16_t)((tail + 1u) & UART_RX_MASK);
-    return value;
+    return true;
 }
 
 uint64_t aether_uart_rx_byte_count(void) {

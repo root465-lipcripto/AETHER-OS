@@ -26,6 +26,9 @@
 #ifndef AETHER_TEST_AFS_MOUNT
 #define AETHER_TEST_AFS_MOUNT 0
 #endif
+#ifndef AETHER_TEST_INPUT_BLOCK
+#define AETHER_TEST_INPUT_BLOCK 0
+#endif
 
 static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
 
@@ -364,15 +367,22 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
     if (frame->vector == 36u) {
-        aether_uart_handle_irq();
+        bool received = aether_uart_handle_irq();
+        if (received) aether_task_uart_rx_ready();
         outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ4. */
-        return (uint64_t)(uintptr_t)frame;
+        struct aether_exception_frame *next = aether_task_idle_wake(frame);
+        if (!next) return 0;
+        if (next != frame && (next->cs & 3u) == 3u) {
+            ring3_active_space = aether_task_address_space();
+            tss.rsp0 = aether_task_kernel_stack_top();
+        }
+        return (uint64_t)(uintptr_t)next;
     }
     if (frame->vector != 32u) return 0;
     outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ0. */
     struct aether_exception_frame *next = aether_task_timer_tick(frame);
     if (!next) return 0;
-    if (next != frame) {
+    if (next != frame && (next->cs & 3u) == 3u) {
         ring3_active_space = aether_task_address_space();
         tss.rsp0 = aether_task_kernel_stack_top();
     }
@@ -388,8 +398,17 @@ uint64_t aether_syscall_dispatch(struct aether_exception_frame *frame) {
     if (aether_task_active()) {
         struct aether_exception_frame *next = aether_task_dispatch(frame);
         if (next) {
-            ring3_active_space = aether_task_address_space();
-            tss.rsp0 = aether_task_kernel_stack_top();
+#if AETHER_TEST_INPUT_BLOCK == 1
+            if (frame->rax == AETHER_SYSCALL_CONSOLE_READ && next != frame)
+                serial_puts("AETHER TEST INPUT TASK BLOCKED\n");
+#endif
+            if ((next->cs & 3u) == 3u) {
+                ring3_active_space = aether_task_address_space();
+                tss.rsp0 = aether_task_kernel_stack_top();
+            } else {
+                ring3_active_space = 0;
+                tss.rsp0 = (uintptr_t)kernel_stack_top;
+            }
             return (uint64_t)(uintptr_t)next;
         }
         ring3_active_space = 0;
@@ -898,7 +917,12 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             } else {
                 timer_init();
+                aether_task_set_user_interrupts(true);
+#if AETHER_TEST_INPUT_BLOCK == 1
+                aether_task_set_preemption(false);
+#else
                 aether_task_set_preemption(true);
+#endif
                 serial_puts("AETHER AFS user session started\n");
                 if (!run_loaded_aex_tasks(false)) {
                     serial_puts("AETHER AFS user session cleanup failed\n");

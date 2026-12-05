@@ -78,9 +78,10 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add validated AEX v1 loading plus bounded kernel task creation and exit-time resource reaping.
 - [x] Add a task-creation syscall with copied filename validation, non-reused handles, per-parent child quota, AEX memory bounds, and exit cleanup.
 - [x] Add blocking wait for the immediate child; wake the parent on child exit and return the exit value.
+- [x] Add immediate-child status queries, including zombie exit values, and block only the caller during serial input waits.
 - Move drivers and services out of the kernel when the isolation model supports it.
 
-**Acceptance evidence:** BIOS and UEFI QEMU task tests switch between separate roots, reject invalid IPC handles/ranges/sizes, exchange messages, exit, and verify resource cleanup. The BIOS AFS test launches packaged AEX images, checks initialized data and BSS, then creates a child from ring 3, checks invalid pointers, oversized/missing/corrupt names and the one-child quota, exchanges messages between parent and child, waits for both tasks to exit, and verifies cleanup. `make user-session-test` also launches a child AEX from the interactive shell, blocks the parent until child exit, verifies the child output and the parent's resumed output, and checks the no-init fallback. `make preemption-test` runs a CPU-bound parent and child and requires the child to print completion before the parent finishes, proving timer-driven preemption rather than exit-time switching. Handles are unique during a boot and dead slots are reusable. Blocking IPC and task status remain open.
+**Acceptance evidence:** BIOS and UEFI QEMU task tests switch between separate roots, reject invalid IPC handles/ranges/sizes, exchange messages, exit, and verify resource cleanup. The BIOS AFS test launches packaged AEX images, checks initialized data and BSS, then creates a child from ring 3, checks invalid pointers, oversized/missing/corrupt names and the one-child quota, exchanges messages between parent and child, waits for both tasks to exit, and verifies cleanup. `make user-session-test` launches a child AEX from the interactive shell, blocks the parent until child exit, verifies child and resumed-parent output, and checks the no-init fallback. `make preemption-test` verifies PIT scheduling of CPU-bound parent and child tasks. `make blocking-input-test` requires the parent to block on input, lets its child print and exit, observes the kernel idle loop, injects UART input, and checks `TASK_STATUS` plus `TASK_WAIT` before clean session exit. Handles are unique during a boot and dead slots are reusable. Blocking IPC remains open.
 
 ## Milestone 5 — Device path for development hardware
 
@@ -105,11 +106,11 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
 
-The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat <file>`, `run <aex>`, and `exit`. QEMU automation sends commands through COM1 IRQ4, checks a multi-block-boundary AFS file read, and launches a child AEX that exits with status zero while the shell waits and resumes. A 100 Hz PIT now preempts runnable user tasks; keyboard input, nonblocking input wait/scheduling, and task status remain open. Serial reads sleep with `HLT` but still hold the kernel until a line arrives.
+The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat <file>`, `run <aex>`, and `exit`. QEMU automation sends commands through COM1 IRQ4, checks a multi-block-boundary AFS file read, and launches child AEX tasks. A 100 Hz PIT preempts runnable user tasks. A blocked serial reader no longer holds the kernel: another task can run, the kernel idles if all tasks are blocked, and IRQ4 wakes the reader. `TASK_STATUS` reports the caller's immediate-child state and exit value. Keyboard input remains open.
 
 ## Milestone 7 — User interaction
 
-- Add task status queries and more general command parsing to the initial serial shell.
+- Add more general command parsing to the initial serial shell.
 - Add input, a framebuffer console, and then a 2D compositor and window protocol.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 

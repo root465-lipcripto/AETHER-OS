@@ -7,6 +7,7 @@ TEST_EXCEPTION="${AETHER_TEST_EXCEPTION:-0}"
 TEST_E820_TRUNCATED="${AETHER_TEST_E820_TRUNCATED:-0}"
 TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
+TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
 PAYLOAD_SECTORS=128
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
@@ -37,11 +38,15 @@ fi
 if [[ "$TEST_AFS_MOUNT" != 0 && "$TEST_AFS_MOUNT" != 1 && "$TEST_AFS_MOUNT" != 2 ]]; then
     echo "AETHER_TEST_AFS_MOUNT must be 0, 1, or 2" >&2; exit 1
 fi
+if [[ "$TEST_INPUT_BLOCK" != 0 && "$TEST_INPUT_BLOCK" != 1 ]]; then
+    echo "AETHER_TEST_INPUT_BLOCK must be 0 or 1" >&2; exit 1
+fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
     -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
     -DAETHER_TEST_AFS_MOUNT="$TEST_AFS_MOUNT" \
+    -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
     -nostdlib -c "$ROOT/kernel/kernel.c" \
     -o "$BUILD/kernel.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -58,7 +63,8 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-heap.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/task.c" \
+    -mno-red-zone -mcmodel=small -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
+    -nostdlib -c "$ROOT/kernel/task.c" \
     -o "$BUILD/kernel-task.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \

@@ -40,6 +40,21 @@ _start:
     testq %rax, %rax
     jle .Lspawn_fail_5
     movq %rax, %r13
+
+    /* Status is scoped to the caller's immediate child and reports READY. */
+    movq $12, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $1, %rax
+    jne .Lspawn_fail_9
+    testq %rdx, %rdx
+    jne .Lspawn_fail_9
+    movq $12, %rax
+    movabsq $0x00000000deadbeef, %rdi
+    int $0x80
+    cmpq $-9, %rax
+    jne .Lspawn_fail_9
+
     movq $6, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
@@ -97,6 +112,9 @@ _start:
     jmp .Lexit_fail
 .Lspawn_fail_8:
     movq $264, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_9:
+    movq $266, %rdi
 .Lexit_fail:
     movq $5, %rax
     int $0x80

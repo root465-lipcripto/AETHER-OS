@@ -27,6 +27,7 @@ make aex-test # host and kernel AEX v1 format validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malformed-image rejection
 make user-session-test # shell input, AFS listing/cat, AEX child wait, and missing-init fallback
 make preemption-test # BIOS QEMU CPU-bound parent/child PIT scheduling and zombie reaping
+make blocking-input-test # BIOS QEMU blocked input, idle wake by UART IRQ4, and TASK_STATUS
 make clean
 ```
 
@@ -39,6 +40,8 @@ make clean
 `make afs-test` runs host-side format/populate/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image; `python3 tools/afs.py put build/example.afs notes.txt ./notes.txt` adds a regular file to a validated image; `inspect` and `check` validate its metadata and file extents. `put` mutates the image in place and is not crash-atomic, so use disposable images. The formatter refuses to overwrite existing paths and neither command accepts a block device. See [AFS_V1.md](AFS_V1.md) for the layout and limits.
 
 `make afs-mount-test` inserts a deterministic 9,000-byte payload into a disposable 1 MiB AFS image and attaches it to QEMU as a legacy VirtIO block device. The kernel checks reads and EOF, loads and executes AEX files, creates and replaces a file across QEMU boots, and recovers a prepared redo record. Host tools verify the resulting metadata and bytes; a corrupted superblock is rejected. Ring-3 AFS write calls require VirtIO `FLUSH`; physical storage and real power interruption have not been tested. Nested directories and per-task file permissions are not implemented.
+
+`make blocking-input-test` packages parent and worker AEX programs, then boots them under BIOS QEMU with PIT time-slicing disabled but UART IRQ4 enabled. The parent blocks in `CONSOLE_READ`; the worker prints and exits; a test-only serial marker confirms the kernel reached its idle loop; then the harness injects input and checks that the parent resumes, observes the child's `EXITED` status and exit value through `TASK_STATUS`, reaps it with `TASK_WAIT`, and exits cleanly. This is scheduler and UART evidence under QEMU, not keyboard or physical-hardware validation.
 
 `make aex-test` checks AEX packaging and malformed headers in Python and runs the same kernel AEX validator in a host C test. `make afs-mount-test` also packages ring-3 images, loads two copies, and tests a spawned child: filename and quota errors, parent/child IPC in both directions, `TASK_EXIT`, and resource reclamation. A modified checksum must be rejected. See [AEX_V1.md](AEX_V1.md) for the image contract.
 
@@ -66,7 +69,7 @@ python3 tools/afs.py put build/dev-afs.raw init.aex build/init.aex
 AETHER_AFS_IMAGE=build/dev-afs.raw ./scripts/run-qemu.sh
 ```
 
-The default sample shell checks ABI v1 and supports `help`, `version`, `ls`, `cat <root-file>`, `run <root-aex>`, and `exit` through serial COM1. `run` creates an AEX child and waits for its exit result. The single-CPU scheduler uses a 100 Hz PIT on the remapped 8259 PIC to preempt runnable ring-3 tasks; COM1 receive uses IRQ4 and a kernel byte ring buffer, while other IRQs remain masked. `CONSOLE_READ` waits with interrupts enabled and `HLT`, but retains the kernel until it has a line; there is no keyboard device. `make user-session-test` verifies shell input and IRQ4 byte delivery alongside file operations; `make preemption-test` verifies CPU-bound parent/child ordering and waiting for a child that exited before the parent requested its status.
+The default sample shell checks ABI v1 and supports `help`, `version`, `ls`, `cat <root-file>`, `run <root-aex>`, and `exit` through serial COM1. `run` creates an AEX child and waits for its exit result. The single-CPU scheduler uses a 100 Hz PIT on the remapped 8259 PIC to preempt runnable ring-3 tasks; COM1 receive uses IRQ4 and a kernel byte ring buffer, while other IRQs remain masked. `CONSOLE_READ` blocks its caller while waiting for input, so other runnable tasks continue; the kernel idles with interrupts enabled if none are ready, and UART IRQ4 wakes a waiting reader. There is no keyboard device. `make user-session-test` verifies shell input and IRQ4 byte delivery alongside file operations; `make preemption-test` verifies CPU-bound parent/child ordering; `make blocking-input-test` verifies blocked input, child status/reaping, and the idle-to-task wake path.
 
 The kernel emits a basic COM1 marker so automated checks can detect entry without inspecting the VGA screen. `docs/KERNEL_IMAGE_FORMAT.md` defines the image header checked by both boot paths. The UEFI loader passes firmware type and memory-map location/size/descriptor details in `struct aether_boot_info`; the kernel uses these descriptors for its initial page allocator. Tests across additional emulated CPU profiles and physical AMD hardware remain open.
 

@@ -22,9 +22,14 @@
 #define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
 #define TASK_UART_COM1 0x3f8u
 
+#ifndef AETHER_TEST_INPUT_BLOCK
+#define AETHER_TEST_INPUT_BLOCK 0
+#endif
+
 enum task_state {
     TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_ZOMBIE, TASK_DEAD
 };
+enum task_block_reason { TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE };
 
 struct task_mailbox {
     uint8_t bytes[AETHER_SYSCALL_MAX_MESSAGE];
@@ -48,6 +53,9 @@ struct task_control {
     uint64_t user_stack;
     uint64_t exit_value;
     bool executable;
+    uint8_t block_reason;
+    bool console_read_active;
+    uint16_t console_read_length;
     uint8_t kernel_stack[TASK_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
     struct aether_exception_frame *saved_frame;
     struct task_mailbox mailbox;
@@ -55,10 +63,13 @@ struct task_control {
 };
 
 static struct task_control tasks[TASK_COUNT];
+static uint8_t idle_kernel_stack[4096] __attribute__((aligned(16)));
+static struct aether_exception_frame *idle_saved_frame;
 static int32_t current_task = -1;
 static uint32_t task_switches;
 static bool prepared;
 static bool preemption_enabled;
+static bool user_interrupts_enabled;
 static bool passed;
 static bool cleanup_succeeded;
 static uint32_t aex_loaded_count;
@@ -70,6 +81,7 @@ static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
 
 static int32_t select_next(void);
 static struct aether_exception_frame *switch_to(int32_t next);
+static void prepare_idle_frame(void);
 
 extern uint8_t aether_task_sender[];
 extern uint8_t aether_task_receiver[];
@@ -78,6 +90,29 @@ extern uint8_t aether_task_code_end[];
 static void clear_bytes(void *target, size_t length) {
     uint8_t *bytes = target;
     for (size_t i = 0; i < length; ++i) bytes[i] = 0;
+}
+
+static __attribute__((noreturn)) void task_idle_entry(void) {
+    for (;;) __asm__ volatile("sti; hlt" ::: "memory");
+}
+
+static void prepare_idle_frame(void) {
+    uintptr_t stack_end = (uintptr_t)(idle_kernel_stack + sizeof(idle_kernel_stack));
+    uintptr_t stack_top = stack_end - 8u;
+    idle_saved_frame = (struct aether_exception_frame *)
+        (stack_top - sizeof(*idle_saved_frame));
+    clear_bytes(idle_saved_frame, sizeof(*idle_saved_frame));
+    idle_saved_frame->rip = (uintptr_t)task_idle_entry;
+    idle_saved_frame->cs = 0x08u;
+    idle_saved_frame->rflags = 0x202u;
+    idle_saved_frame->user_rsp = stack_top;
+    idle_saved_frame->user_ss = 0x10u;
+}
+
+static bool task_blocks_remain(void) {
+    for (uint32_t i = 0; i < TASK_COUNT; ++i)
+        if (tasks[i].state == TASK_BLOCKED) return true;
+    return false;
 }
 
 static inline void task_outb(uint16_t port, uint8_t value) {
@@ -212,6 +247,7 @@ static bool create_task(struct task_control *task, uint64_t handle,
 bool aether_task_prepare(void) {
     if (prepared) return false;
     clear_bytes(tasks, sizeof(tasks));
+    prepare_idle_frame();
     current_task = -1;
     task_switches = 0;
     passed = false;
@@ -334,7 +370,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     task->saved_frame->rip = task->entry;
     task->saved_frame->r12 = parent_handle;
     task->saved_frame->cs = 0x2bu;
-    task->saved_frame->rflags = preemption_enabled ? 0x202u : 0x2u;
+    task->saved_frame->rflags = user_interrupts_enabled ? 0x202u : 0x2u;
     task->saved_frame->user_rsp = task->user_stack;
     task->saved_frame->user_ss = 0x33u;
     task->state = TASK_READY;
@@ -358,6 +394,7 @@ bool aether_task_load_aex(const char *name) {
 
 bool aether_task_start_loaded(void) {
     if (prepared) return false;
+    prepare_idle_frame();
     int32_t first = -1;
     for (uint32_t i = 2; i < TASK_COUNT; ++i) {
         if (tasks[i].state == TASK_READY) {
@@ -383,11 +420,37 @@ void aether_task_set_preemption(bool enabled) {
     preemption_enabled = enabled;
 }
 
+void aether_task_set_user_interrupts(bool enabled) {
+    user_interrupts_enabled = enabled;
+}
+
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame) {
-    if (!preemption_enabled || !prepared || current_task < 0 || !frame ||
-        frame->vector != 32u || (frame->cs & 3u) != 3u) return frame;
+    if (!preemption_enabled || !prepared || !frame || frame->vector != 32u)
+        return frame;
+    if (current_task < 0) return aether_task_idle_wake(frame);
+    if ((frame->cs & 3u) != 3u) return frame;
     tasks[current_task].saved_frame = frame;
+    int32_t next = select_next();
+    return next < 0 ? frame : switch_to(next);
+}
+
+void aether_task_uart_rx_ready(void) {
+    if (!prepared) return;
+    for (uint32_t i = 0; i < TASK_COUNT; ++i) {
+        if (tasks[i].state == TASK_BLOCKED &&
+            tasks[i].block_reason == TASK_BLOCK_CONSOLE) {
+            tasks[i].block_reason = TASK_BLOCK_NONE;
+            tasks[i].state = TASK_READY;
+            return;
+        }
+    }
+}
+
+struct aether_exception_frame *aether_task_idle_wake(
+    struct aether_exception_frame *frame) {
+    if (!prepared || current_task >= 0 || !frame ||
+        (frame->cs & 3u) != 0u) return frame;
     int32_t next = select_next();
     return next < 0 ? frame : switch_to(next);
 }
@@ -411,6 +474,19 @@ static struct aether_exception_frame *switch_to(int32_t next) {
     if (current_task >= 0 && tasks[current_task].state == TASK_RUNNING)
         tasks[current_task].state = TASK_READY;
     if (next < 0) {
+        if (task_blocks_remain()) {
+#if AETHER_TEST_INPUT_BLOCK == 1
+            static const char marker[] = "AETHER TEST KERNEL IDLE\n";
+            for (size_t i = 0; i < sizeof(marker) - 1u; ++i)
+                task_console_putc(marker[i]);
+#endif
+            if (current_task >= 0 && tasks[current_task].state == TASK_DEAD)
+                cleanup_succeeded = cleanup_task(&tasks[current_task]) &&
+                                     cleanup_succeeded;
+            current_task = -1;
+            aether_vm_activate_kernel();
+            return idle_saved_frame;
+        }
         aether_vm_activate_kernel();
         for (uint32_t i = 0; i < TASK_COUNT; ++i)
             cleanup_succeeded = cleanup_task(&tasks[i]) && cleanup_succeeded;
@@ -466,9 +542,33 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
         } else {
             volatile char *buffer = (volatile char *)(uintptr_t)frame->rdi;
-            uint64_t length = 0;
+            uint64_t length = current->console_read_active ?
+                current->console_read_length : 0u;
+            current->console_read_active = true;
             while (length < capacity) {
-                uint8_t value = aether_uart_read_byte_blocking();
+                uint8_t value;
+                if (!aether_uart_try_read_byte(&value)) {
+                    if (frame->rip < 2u ||
+                        !user_range(current, frame->rip - 2u, 2u, false)) {
+                        current->console_read_active = false;
+                        current->console_read_length = 0;
+                        frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                        return frame;
+                    }
+                    const volatile uint8_t *instruction =
+                        (const volatile uint8_t *)(uintptr_t)(frame->rip - 2u);
+                    if (instruction[0] != 0xcdu || instruction[1] != 0x80u) {
+                        current->console_read_active = false;
+                        current->console_read_length = 0;
+                        frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                        return frame;
+                    }
+                    current->console_read_length = (uint16_t)length;
+                    current->block_reason = TASK_BLOCK_CONSOLE;
+                    current->state = TASK_BLOCKED;
+                    frame->rip -= 2u;
+                    return switch_to(select_next());
+                }
                 if (value == '\r' || value == '\n') {
                     task_console_putc('\n');
                     break;
@@ -476,6 +576,7 @@ struct aether_exception_frame *aether_task_dispatch(
                 if (value == 8u || value == 127u) {
                     if (length != 0) {
                         --length;
+                        current->console_read_length = (uint16_t)length;
                         task_console_putc('\b');
                         task_console_putc(' ');
                         task_console_putc('\b');
@@ -483,8 +584,11 @@ struct aether_exception_frame *aether_task_dispatch(
                     continue;
                 }
                 buffer[length++] = (char)value;
+                current->console_read_length = (uint16_t)length;
                 task_console_putc((char)value);
             }
+            current->console_read_active = false;
+            current->console_read_length = 0;
             frame->rax = length;
         }
         return frame;
@@ -552,9 +656,11 @@ struct aether_exception_frame *aether_task_dispatch(
             int32_t parent = find_handle(current->parent_handle);
             if (parent >= 0 && tasks[parent].child_handle == current->handle) {
                 if (tasks[parent].state == TASK_BLOCKED &&
+                    tasks[parent].block_reason == TASK_BLOCK_CHILD &&
                     tasks[parent].saved_frame) {
                     tasks[parent].saved_frame->rax = current->exit_value;
                     tasks[parent].state = TASK_READY;
+                    tasks[parent].block_reason = TASK_BLOCK_NONE;
                     tasks[parent].child_handle = 0;
                 } else {
                     current->state = TASK_ZOMBIE;
@@ -706,13 +812,45 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         current->state = TASK_BLOCKED;
+        current->block_reason = TASK_BLOCK_CHILD;
         int32_t next = select_next();
         if (next < 0) {
+            if (task_blocks_remain()) return switch_to(-1);
             current->state = TASK_RUNNING;
+            current->block_reason = TASK_BLOCK_NONE;
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
             return frame;
         }
         return switch_to(next);
+    }
+    case AETHER_SYSCALL_TASK_STATUS: {
+        int32_t child = find_handle(frame->rdi);
+        if (frame->rdi != current->child_handle || child < 0 ||
+            tasks[child].parent_handle != current->handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            frame->rdx = 0;
+            return frame;
+        }
+        frame->rdx = 0;
+        switch (tasks[child].state) {
+        case TASK_READY:
+            frame->rax = AETHER_TASK_STATUS_READY;
+            break;
+        case TASK_RUNNING:
+            frame->rax = AETHER_TASK_STATUS_RUNNING;
+            break;
+        case TASK_BLOCKED:
+            frame->rax = AETHER_TASK_STATUS_BLOCKED;
+            break;
+        case TASK_ZOMBIE:
+            frame->rax = AETHER_TASK_STATUS_EXITED;
+            frame->rdx = tasks[child].exit_value;
+            break;
+        default:
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            break;
+        }
+        return frame;
     }
     default:
         frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOSYS;
