@@ -85,7 +85,7 @@ run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-mount.log" "
 rg -q '^AFS file lookup/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX AFS ring-3 load/exit self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX task-create syscall, quota, and child cleanup: PASS\r?$' "$ROOT/build/afs-mount.log"
-rg -q '^AEX ring-3 AFS read/write syscalls: PASS\r?$' "$ROOT/build/afs-mount.log"
+rg -q '^AEX ring-3 AFS scoped-capability syscalls: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AEX damaged-image rejection: PASS\r?$' "$ROOT/build/afs-mount.log"
 rg -q '^AFS journal file write/read self-test: PASS\r?$' "$ROOT/build/afs-mount.log"
 run_qemu "AFS v1 mount and journal recovery: PASS" "$ROOT/build/afs-remount.log" "$image"
@@ -119,6 +119,7 @@ def read_root_file(name):
 
 assert read_root_file(b"written.txt") == b"AFS journal write survived reboot\0"
 assert read_root_file(b"ring3.txt") == b"A" * 5000
+assert read_root_file(b"childout") == b"scoped"
 assert struct.unpack_from("<Q", image, 16)[0] == total
 assert bitmap_blocks >= 1 and inode_count >= count
 print("AFS kernel-created file persisted and passed host validation")

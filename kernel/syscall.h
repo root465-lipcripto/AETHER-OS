@@ -21,6 +21,7 @@
 #define AETHER_SYSCALL_TASK_WAIT 11u
 #define AETHER_SYSCALL_TASK_STATUS 12u
 #define AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS 13u
+#define AETHER_SYSCALL_TASK_CREATE_WITH_CAPS 14u
 #define AETHER_TASK_STATUS_READY 1u
 #define AETHER_TASK_STATUS_RUNNING 2u
 #define AETHER_TASK_STATUS_BLOCKED 3u
@@ -31,6 +32,15 @@
 #define AETHER_TASK_RIGHT_AFS_ALL \
     (AETHER_TASK_RIGHT_AFS_READ | AETHER_TASK_RIGHT_AFS_WRITE | \
      AETHER_TASK_RIGHT_AFS_EXECUTE)
+#define AETHER_TASK_FILE_CAPS_MAX 8u
+#define AETHER_TASK_FILE_CAP_NAME_MAX 56u
+
+/* ABI v1 descriptor: fixed-size root-level name, byte length, operation mask. */
+struct aether_task_file_cap {
+    char name[AETHER_TASK_FILE_CAP_NAME_MAX];
+    uint32_t name_length;
+    uint32_t rights;
+};
 #define AETHER_SYSCALL_MAX_WRITE 256u
 #define AETHER_SYSCALL_MAX_READ 128u
 #define AETHER_SYSCALL_MAX_AFS_LIST 4096u

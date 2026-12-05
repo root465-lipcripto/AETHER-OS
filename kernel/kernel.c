@@ -514,7 +514,6 @@ static bool run_loaded_aex_tasks(bool verify_selftest) {
 #if AETHER_TEST_AFS_MOUNT == 1
 static bool aex_task_selftest(void) {
     if (!aether_task_load_aex("smoke.aex") ||
-        !aether_task_load_aex("smoke.aex") ||
         !aether_task_load_aex("spawn.aex") ||
         !aether_task_load_aex("fs.aex") || !aether_task_start_loaded())
         return false;
@@ -858,7 +857,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
             }
             serial_puts("AEX AFS ring-3 load/exit self-test: PASS\n");
             serial_puts("AEX task-create syscall, quota, and child cleanup: PASS\n");
-            serial_puts("AEX ring-3 AFS read/write syscalls: PASS\n");
+            serial_puts("AEX ring-3 AFS scoped-capability syscalls: PASS\n");
             if (aether_task_load_aex("broken.aex")) {
                 serial_puts("AETHER AEX ACCEPTED A DAMAGED IMAGE\n");
                 kernel_halt();

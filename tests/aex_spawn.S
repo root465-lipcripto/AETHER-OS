@@ -32,12 +32,45 @@ _start:
     cmpq $-8, %rax
     jne .Lspawn_fail_4
 
+    /* Scoped capability tables reject unmapped, oversized, and invalid entries. */
+    movq $14, %rax
+    movabsq $0x0000000100050000, %rdi
+    movq $9, %rsi
+    xorq %rdx, %rdx
+    movabsq $0x0000008000000000, %r10
+    movq $1, %r8
+    int $0x80
+    cmpq $-14, %rax
+    jne .Lspawn_fail_10
+
+    movq $14, %rax
+    movabsq $0x0000000100050000, %rdi
+    movq $9, %rsi
+    xorq %rdx, %rdx
+    movabsq $0x00000001000500f0, %r10
+    movq $1, %r8
+    int $0x80
+    cmpq $-22, %rax
+    jne .Lspawn_fail_10
+
+    movq $14, %rax
+    movabsq $0x0000000100050000, %rdi
+    movq $9, %rsi
+    xorq %rdx, %rdx
+    xorq %r10, %r10
+    movq $9, %r8
+    int $0x80
+    cmpq $-7, %rax
+    jne .Lspawn_fail_10
+
     /* One live child is allowed per parent; creating another is quota-limited. */
     movq $6, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
-    movq $5, %rdx /* Delegate read/list and executable-launch authority. */
-    movq $13, %rax
+    xorq %rdx, %rdx /* Give the child no root-wide AFS rights. */
+    movabsq $0x0000000100050030, %r10
+    movq $3, %r8
+    movq $14, %rax
     int $0x80
     testq %rax, %rax
     jle .Lspawn_fail_5
@@ -83,17 +116,31 @@ _start:
     movq $2, %rax
     int $0x80
 
-    /* The child sends its reply to the parent handle in R12. */
+.Lspawn_receive:
+    /* Wait until the nested authorized executable has also returned. */
     movq $4, %rax
     movabsq $0x0000000100071000, %rdi
     movq $8, %rsi
     int $0x80
+    cmpq $-11, %rax
+    je .Lspawn_receive_yield
     cmpq $8, %rax
     jne .Lspawn_fail_8
     movabsq $0x6b6f2d646c696863, %rax /* "child-ok" */
     movabsq $0x0000000100071000, %r14
     cmpq %rax, (%r14)
     jne .Lspawn_fail_8
+    jmp .Lspawn_receive_done
+.Lspawn_receive_yield:
+    movq $12, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $4, %rax
+    je .Lspawn_fail_11
+    movq $2, %rax
+    int $0x80
+    jmp .Lspawn_receive
+.Lspawn_receive_done:
 
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -125,6 +172,12 @@ _start:
     jmp .Lexit_fail
 .Lspawn_fail_9:
     movq $266, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_10:
+    movq $267, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_11:
+    movq $268, %rdi
 .Lexit_fail:
     movq $5, %rax
     int $0x80
@@ -135,3 +188,21 @@ _start:
 .asciz "missing.aex"
 .asciz "broken.aex"
 .ascii "spawn-ok"
+.balign 8
+file_caps:
+.ascii "payload.bin"
+.zero 45
+.long 11
+.long 1
+.ascii "childout"
+.zero 48
+.long 8
+.long 2
+.ascii "smoke.aex"
+.zero 47
+.long 9
+.long 4
+.ascii "payload.bin"
+.zero 45
+.long 11
+.long 8
