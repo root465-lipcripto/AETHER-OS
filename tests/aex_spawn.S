@@ -63,7 +63,7 @@ _start:
     cmpq $-7, %rax
     jne .Lspawn_fail_10
 
-    /* One live child is allowed per parent; creating another is quota-limited. */
+    /* Create the first child with only its explicitly scoped file rights. */
     movq $6, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
@@ -98,11 +98,27 @@ _start:
     cmpq $-9, %rax
     jne .Lspawn_fail_9
 
+    /* A parent can own several children and wait for either handle. */
     movq $6, %rax
-    movabsq $0x0000000100050000, %rdi
+    movabsq $0x00000001000500b0, %rdi
     movq $9, %rsi
     int $0x80
-    cmpq $-11, %rax
+    testq %rax, %rax
+    jle .Lspawn_fail_6
+    movq %rax, %r14
+
+    movq $12, %rax
+    movq %r14, %rdi
+    int $0x80
+    cmpq $1, %rax
+    jne .Lspawn_fail_9
+
+    /* Reap the second child while the first remains live. */
+    movq $11, %rax
+    movq %r14, %rdi
+    int $0x80
+    movabsq $0x4145582d52554e31, %r14
+    cmpq %r14, %rax
     jne .Lspawn_fail_6
 
     /* Use the returned handle for parent-to-child IPC, then resume after yield. */
@@ -141,6 +157,14 @@ _start:
     int $0x80
     jmp .Lspawn_receive
 .Lspawn_receive_done:
+
+    /* Reap the first child after it has replied. */
+    movq $11, %rax
+    movq %r13, %rdi
+    int $0x80
+    movabsq $0x4145582d52554e31, %r14
+    cmpq %r14, %rax
+    jne .Lspawn_fail_8
 
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax

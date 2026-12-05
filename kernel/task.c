@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #define TASK_COUNT 8u
+#define TASK_CHILD_COUNT_MAX 4u
 #define TASK_KERNEL_STACK_SIZE 8192u
 #define TASK_CODE_PAGES_MAX (AETHER_AEX_MAX_CODE / AETHER_VM_PAGE_SIZE)
 #define TASK_DATA_PAGES_MAX (AETHER_AEX_MAX_DATA_BSS / AETHER_VM_PAGE_SIZE)
@@ -52,7 +53,8 @@ struct task_control {
     uint64_t handle;
     uint64_t peer_handle;
     uint64_t parent_handle;
-    uint64_t child_handle;
+    uint64_t child_handles[TASK_CHILD_COUNT_MAX];
+    uint64_t waiting_child_handle;
     uint64_t entry;
     uint64_t user_stack;
     uint64_t exit_value;
@@ -563,6 +565,19 @@ static int32_t find_handle(uint64_t handle) {
     return -1;
 }
 
+static int32_t find_child_slot(const struct task_control *parent,
+                               uint64_t child_handle) {
+    for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i)
+        if (parent->child_handles[i] == child_handle) return (int32_t)i;
+    return -1;
+}
+
+static int32_t find_free_child_slot(const struct task_control *parent) {
+    for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i)
+        if (parent->child_handles[i] == 0) return (int32_t)i;
+    return -1;
+}
+
 static int32_t select_next(void) {
     for (uint32_t step = 1; step <= TASK_COUNT; ++step) {
         uint32_t candidate = ((uint32_t)current_task + step) % TASK_COUNT;
@@ -704,7 +719,8 @@ struct aether_exception_frame *aether_task_dispatch(
         int32_t receiver = find_handle(frame->rdi);
         uint64_t length = frame->rdx;
         if (receiver < 0 || (frame->rdi != current->peer_handle &&
-            frame->rdi != current->parent_handle && frame->rdi != current->child_handle)) {
+            frame->rdi != current->parent_handle &&
+            find_child_slot(current, frame->rdi) < 0)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
         } else if (length > AETHER_SYSCALL_MAX_MESSAGE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
@@ -756,14 +772,18 @@ struct aether_exception_frame *aether_task_dispatch(
         bool keep_zombie = false;
         if (current->parent_handle != 0) {
             int32_t parent = find_handle(current->parent_handle);
-            if (parent >= 0 && tasks[parent].child_handle == current->handle) {
+            int32_t child_slot = parent >= 0 ?
+                find_child_slot(&tasks[parent], current->handle) : -1;
+            if (parent >= 0 && child_slot >= 0) {
                 if (tasks[parent].state == TASK_BLOCKED &&
                     tasks[parent].block_reason == TASK_BLOCK_CHILD &&
+                    tasks[parent].waiting_child_handle == current->handle &&
                     tasks[parent].saved_frame) {
                     tasks[parent].saved_frame->rax = current->exit_value;
                     tasks[parent].state = TASK_READY;
                     tasks[parent].block_reason = TASK_BLOCK_NONE;
-                    tasks[parent].child_handle = 0;
+                    tasks[parent].waiting_child_handle = 0;
+                    tasks[parent].child_handles[child_slot] = 0;
                 } else {
                     current->state = TASK_ZOMBIE;
                     keep_zombie = true;
@@ -771,8 +791,10 @@ struct aether_exception_frame *aether_task_dispatch(
             }
             if (!keep_zombie) current->parent_handle = 0;
         }
-        if (current->child_handle != 0) {
-            int32_t child = find_handle(current->child_handle);
+        for (uint32_t slot = 0; slot < TASK_CHILD_COUNT_MAX; ++slot) {
+            uint64_t child_handle = current->child_handles[slot];
+            if (child_handle == 0) continue;
+            int32_t child = find_handle(child_handle);
             if (child >= 0) {
                 tasks[child].parent_handle = 0;
                 if (tasks[child].state == TASK_ZOMBIE) {
@@ -781,7 +803,7 @@ struct aether_exception_frame *aether_task_dispatch(
                                          cleanup_succeeded;
                 }
             }
-            current->child_handle = 0;
+            current->child_handles[slot] = 0;
         }
         return switch_to(select_next());
     case AETHER_SYSCALL_AFS_READ: {
@@ -939,7 +961,8 @@ struct aether_exception_frame *aether_task_dispatch(
                 return frame;
             }
         }
-        if (current->child_handle != 0 && find_handle(current->child_handle) >= 0) {
+        int32_t child_slot = find_free_child_slot(current);
+        if (child_slot < 0) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
             return frame;
         }
@@ -948,7 +971,7 @@ struct aether_exception_frame *aether_task_dispatch(
                                        child_afs_rights, child_file_caps,
                                        child_file_cap_count, &handle);
         if (result == 0) {
-            current->child_handle = handle;
+            current->child_handles[child_slot] = handle;
             frame->rax = handle;
         } else {
             frame->rax = (uint64_t)result;
@@ -957,19 +980,23 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     case AETHER_SYSCALL_TASK_WAIT: {
         uint64_t handle = frame->rdi;
-        if (current->child_handle == 0) {
+        bool has_children = false;
+        for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i)
+            has_children = has_children || current->child_handles[i] != 0;
+        if (!has_children) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ECHILD;
             return frame;
         }
+        int32_t child_slot = find_child_slot(current, handle);
         int32_t child = find_handle(handle);
-        if (handle != current->child_handle || child < 0 ||
+        if (child_slot < 0 || child < 0 ||
             tasks[child].parent_handle != current->handle) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
             return frame;
         }
         if (tasks[child].state == TASK_ZOMBIE) {
             uint64_t exit_value = tasks[child].exit_value;
-            current->child_handle = 0;
+            current->child_handles[child_slot] = 0;
             tasks[child].parent_handle = 0;
             tasks[child].state = TASK_DEAD;
             if (!cleanup_task(&tasks[child])) {
@@ -982,11 +1009,13 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         current->state = TASK_BLOCKED;
         current->block_reason = TASK_BLOCK_CHILD;
+        current->waiting_child_handle = handle;
         int32_t next = select_next();
         if (next < 0) {
             if (task_blocks_remain()) return switch_to(-1);
             current->state = TASK_RUNNING;
             current->block_reason = TASK_BLOCK_NONE;
+            current->waiting_child_handle = 0;
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
             return frame;
         }
@@ -994,7 +1023,7 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     case AETHER_SYSCALL_TASK_STATUS: {
         int32_t child = find_handle(frame->rdi);
-        if (frame->rdi != current->child_handle || child < 0 ||
+        if (find_child_slot(current, frame->rdi) < 0 || child < 0 ||
             tasks[child].parent_handle != current->handle) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
             frame->rdx = 0;
@@ -1034,7 +1063,7 @@ bool aether_task_session_finished(void) {
         aex_completed_count == aex_loaded_count;
 }
 bool aether_task_executable_passed(void) {
-    return aether_task_session_finished() && aex_spawn_count == 2u && aex_exits_valid;
+    return aether_task_session_finished() && aex_spawn_count == 3u && aex_exits_valid;
 }
 uint64_t aether_task_executable_diagnostic(void) {
     return (uint64_t)aex_loaded_count | ((uint64_t)aex_spawn_count << 8) |
