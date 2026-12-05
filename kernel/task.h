@@ -9,6 +9,9 @@
 bool aether_task_prepare(void);
 bool aether_task_load_aex(const char *name);
 bool aether_task_start_loaded(void);
+void aether_task_set_preemption(bool enabled);
+struct aether_exception_frame *aether_task_timer_tick(
+    struct aether_exception_frame *frame);
 struct aether_exception_frame *aether_task_dispatch(
     struct aether_exception_frame *frame);
 bool aether_task_active(void);

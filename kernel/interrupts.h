@@ -33,8 +33,9 @@ struct aether_exception_frame {
 void aether_install_exceptions(void);
 uint64_t aether_exception_dispatch(struct aether_exception_frame *frame);
 uint64_t aether_syscall_dispatch(struct aether_exception_frame *frame);
+uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame);
 uint64_t aether_enter_ring3(uint64_t entry, uint64_t user_stack,
-                           uint64_t user_r12);
+                           uint64_t user_r12, uint64_t user_rflags);
 void aether_ring3_abort(void);
 
 #endif

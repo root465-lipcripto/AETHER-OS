@@ -48,6 +48,35 @@ static void serial_init(void) {
     outb(UART_COM1 + 4u, 0x0bu);
 }
 
+#if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
+static void timer_init(void) {
+    /* Remap the legacy PIC, mask every IRQ except PIT channel 0, then set 100 Hz. */
+    __asm__ volatile("cli" ::: "memory");
+    outb(0x20u, 0x11u);
+    outb(0x80u, 0u);
+    outb(0xa0u, 0x11u);
+    outb(0x80u, 0u);
+    outb(0x21u, 0x20u);
+    outb(0x80u, 0u);
+    outb(0xa1u, 0x28u);
+    outb(0x80u, 0u);
+    outb(0x21u, 0x04u);
+    outb(0x80u, 0u);
+    outb(0xa1u, 0x02u);
+    outb(0x80u, 0u);
+    outb(0x21u, 0x01u);
+    outb(0x80u, 0u);
+    outb(0xa1u, 0x01u);
+    outb(0x80u, 0u);
+    outb(0x21u, 0xfeu);
+    outb(0xa1u, 0xffu);
+    outb(0x43u, 0x36u);
+    uint16_t divisor = 11932u;
+    outb(0x40u, (uint8_t)divisor);
+    outb(0x40u, (uint8_t)(divisor >> 8));
+}
+#endif
+
 static void serial_putc(char c) {
     for (uint32_t spin = 0; spin < 5000000u; ++spin) {
         if ((inb(UART_COM1 + 5u) & 0x20u) != 0u) {
@@ -208,6 +237,16 @@ void aether_install_exceptions(void) {
         idt[vector].reserved = 0;
     }
 
+    uintptr_t timer_address = image_base +
+        (aether_exception_link_addresses[32] - AETHER_KERNEL_LINK_BASE);
+    idt[32].offset_low = (uint16_t)timer_address;
+    idt[32].selector = 0x08u;
+    idt[32].ist = 0;
+    idt[32].attributes = 0x8eu;
+    idt[32].offset_middle = (uint16_t)(timer_address >> 16);
+    idt[32].offset_high = (uint32_t)(timer_address >> 32);
+    idt[32].reserved = 0;
+
     uintptr_t syscall_address = image_base +
         (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
     idt[128].offset_low = (uint16_t)syscall_address;
@@ -307,6 +346,18 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
+    if (!frame || frame->vector != 32u) return 0;
+    outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ0. */
+    struct aether_exception_frame *next = aether_task_timer_tick(frame);
+    if (!next) return 0;
+    if (next != frame) {
+        ring3_active_space = aether_task_address_space();
+        tss.rsp0 = aether_task_kernel_stack_top();
+    }
+    return (uint64_t)(uintptr_t)next;
+}
+
 static __attribute__((noreturn)) void kernel_halt(void) {
     for (;;) __asm__ volatile("cli; hlt");
 }
@@ -381,7 +432,7 @@ static bool task_selftest(void) {
     }
     (void)aether_enter_ring3(aether_task_first_entry(),
                              aether_task_first_user_stack(),
-                             UINT64_C(0xa37e00010002));
+                             UINT64_C(0xa37e00010002), 0x2u);
     aether_vm_activate_kernel();
     ring3_test_active = 0;
     ring3_active_space = 0;
@@ -389,7 +440,7 @@ static bool task_selftest(void) {
     return aether_task_test_passed();
 }
 
-#if AETHER_TEST_AFS_MOUNT != 2
+#if AETHER_TEST_AFS_MOUNT != 2 && AETHER_TEST_VIRTIO_BLK == 0
 static bool run_loaded_aex_tasks(bool verify_selftest) {
     ring3_active_space = aether_task_address_space();
     ring3_test_active = 0;
@@ -402,7 +453,8 @@ static bool run_loaded_aex_tasks(bool verify_selftest) {
         return false;
     }
     (void)aether_enter_ring3(entry,
-                             aether_task_first_user_stack(), 0);
+                             aether_task_first_user_stack(), 0,
+                             verify_selftest ? 0x2u : 0x202u);
     aether_vm_activate_kernel();
     ring3_test_active = 0;
     ring3_active_space = 0;
@@ -503,7 +555,8 @@ static bool ring3_selftest(void) {
         tss.rsp0 = (uintptr_t)kernel_stack_top;
         goto cleanup;
     }
-    (void)aether_enter_ring3(code_va, stack_va + AETHER_VM_PAGE_SIZE - 16u, 0);
+    (void)aether_enter_ring3(code_va, stack_va + AETHER_VM_PAGE_SIZE - 16u,
+                             0, 0x2u);
     aether_vm_activate_kernel();
     tss.rsp0 = (uintptr_t)kernel_stack_top;
     ring3_test_active = 0;
@@ -823,6 +876,8 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_puts("AETHER AFS user session could not start\n");
                 kernel_halt();
             } else {
+                timer_init();
+                aether_task_set_preemption(true);
                 serial_puts("AETHER AFS user session started\n");
                 if (!run_loaded_aex_tasks(false)) {
                     serial_puts("AETHER AFS user session cleanup failed\n");

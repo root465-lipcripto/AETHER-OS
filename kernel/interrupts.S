@@ -3,6 +3,7 @@
 
 .extern aether_exception_dispatch
 .extern aether_syscall_dispatch
+.extern aether_interrupt_dispatch
 .extern aether_ring3_saved_rsp
 
 .macro AETHER_ISR_NO_ERROR vector
@@ -57,6 +58,14 @@ AETHER_ISR_ERROR 29
 AETHER_ISR_ERROR 30
 AETHER_ISR_NO_ERROR 31
 
+.global aether_timer_irq
+.type aether_timer_irq,@function
+aether_timer_irq:
+    pushq $0
+    pushq $32
+    jmp aether_irq_common
+.size aether_timer_irq, .-aether_timer_irq
+
 .global aether_exception_common
 .type aether_exception_common,@function
 aether_exception_common:
@@ -105,6 +114,64 @@ aether_exception_common:
     hlt
     jmp 1b
 .size aether_exception_common, .-aether_exception_common
+
+/* IRQ0 enters through the same normalized frame and may return another task. */
+.global aether_irq_common
+.type aether_irq_common,@function
+aether_irq_common:
+    cld
+    pushq %rax
+    pushq %rbx
+    pushq %rcx
+    pushq %rdx
+    pushq %rsi
+    pushq %rdi
+    pushq %rbp
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, %rbx
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movq %rbx, %rdi
+    andq $-16, %rsp
+    call aether_interrupt_dispatch
+    testq %rax, %rax
+    jz aether_ring3_abort
+    movq %rax, %rsp
+    testb $3, 144(%rsp)
+    jz 1f
+    movw $0x33, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+1:
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rbp
+    popq %rdi
+    popq %rsi
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+    addq $16, %rsp
+    iretq
+.size aether_irq_common, .-aether_irq_common
 
 /* int 0x80 saves the same frame layout as exceptions and returns with IRETQ. */
 .global aether_syscall_gate
@@ -177,6 +244,7 @@ aether_enter_ring3:
     movq %rdi, %r8
     movq %rsi, %r9
     movq %rdx, %r12
+    movq %rcx, %r10
     movw $0x33, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -185,7 +253,7 @@ aether_enter_ring3:
     movw %ax, %gs
     pushq $0x33
     pushq %r9
-    pushq $0x2
+    pushq %r10
     pushq $0x2b
     pushq %r8
     iretq
@@ -256,6 +324,7 @@ AETHER_ISR_ADDRESS 28
 AETHER_ISR_ADDRESS 29
 AETHER_ISR_ADDRESS 30
 AETHER_ISR_ADDRESS 31
+.quad aether_timer_irq
 
 .section .rodata.exceptions,"a",@progbits
 .balign 8

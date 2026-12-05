@@ -21,7 +21,9 @@
 #define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
 #define TASK_UART_COM1 0x3f8u
 
-enum task_state { TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_DEAD };
+enum task_state {
+    TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_ZOMBIE, TASK_DEAD
+};
 
 struct task_mailbox {
     uint8_t bytes[AETHER_SYSCALL_MAX_MESSAGE];
@@ -55,6 +57,7 @@ static struct task_control tasks[TASK_COUNT];
 static int32_t current_task = -1;
 static uint32_t task_switches;
 static bool prepared;
+static bool preemption_enabled;
 static bool passed;
 static bool cleanup_succeeded;
 static uint32_t aex_loaded_count;
@@ -63,6 +66,9 @@ static uint32_t aex_completed_count;
 static bool aex_exits_valid;
 static uint64_t aex_first_bad_exit;
 static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
+
+static int32_t select_next(void);
+static struct aether_exception_frame *switch_to(int32_t next);
 
 extern uint8_t aether_task_sender[];
 extern uint8_t aether_task_receiver[];
@@ -327,7 +333,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     task->saved_frame->rip = task->entry;
     task->saved_frame->r12 = parent_handle;
     task->saved_frame->cs = 0x2bu;
-    task->saved_frame->rflags = 0x2u;
+    task->saved_frame->rflags = preemption_enabled ? 0x202u : 0x2u;
     task->saved_frame->user_rsp = task->user_stack;
     task->saved_frame->user_ss = 0x33u;
     task->state = TASK_READY;
@@ -372,6 +378,19 @@ bool aether_task_start_loaded(void) {
     return true;
 }
 
+void aether_task_set_preemption(bool enabled) {
+    preemption_enabled = enabled;
+}
+
+struct aether_exception_frame *aether_task_timer_tick(
+    struct aether_exception_frame *frame) {
+    if (!preemption_enabled || !prepared || current_task < 0 || !frame ||
+        frame->vector != 32u || (frame->cs & 3u) != 3u) return frame;
+    tasks[current_task].saved_frame = frame;
+    int32_t next = select_next();
+    return next < 0 ? frame : switch_to(next);
+}
+
 static int32_t find_handle(uint64_t handle) {
     for (uint32_t i = 0; i < TASK_COUNT; ++i)
         if (tasks[i].state != TASK_UNUSED && tasks[i].state != TASK_DEAD &&
@@ -397,6 +416,7 @@ static struct aether_exception_frame *switch_to(int32_t next) {
         passed = tasks[0].state == TASK_DEAD && tasks[1].state == TASK_DEAD &&
                  task_switches >= 4u && cleanup_succeeded;
         prepared = false;
+        preemption_enabled = false;
         current_task = -1;
         return 0;
     }
@@ -527,6 +547,7 @@ struct aether_exception_frame *aether_task_dispatch(
             }
         }
         current->state = TASK_DEAD;
+        bool keep_zombie = false;
         if (current->parent_handle != 0) {
             int32_t parent = find_handle(current->parent_handle);
             if (parent >= 0 && tasks[parent].child_handle == current->handle) {
@@ -534,14 +555,24 @@ struct aether_exception_frame *aether_task_dispatch(
                     tasks[parent].saved_frame) {
                     tasks[parent].saved_frame->rax = current->exit_value;
                     tasks[parent].state = TASK_READY;
+                    tasks[parent].child_handle = 0;
+                } else {
+                    current->state = TASK_ZOMBIE;
+                    keep_zombie = true;
                 }
-                tasks[parent].child_handle = 0;
             }
-            current->parent_handle = 0;
+            if (!keep_zombie) current->parent_handle = 0;
         }
         if (current->child_handle != 0) {
             int32_t child = find_handle(current->child_handle);
-            if (child >= 0) tasks[child].parent_handle = 0;
+            if (child >= 0) {
+                tasks[child].parent_handle = 0;
+                if (tasks[child].state == TASK_ZOMBIE) {
+                    tasks[child].state = TASK_DEAD;
+                    cleanup_succeeded = cleanup_task(&tasks[child]) &&
+                                         cleanup_succeeded;
+                }
+            }
             current->child_handle = 0;
         }
         return switch_to(select_next());
@@ -659,6 +690,19 @@ struct aether_exception_frame *aether_task_dispatch(
         if (handle != current->child_handle || child < 0 ||
             tasks[child].parent_handle != current->handle) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        if (tasks[child].state == TASK_ZOMBIE) {
+            uint64_t exit_value = tasks[child].exit_value;
+            current->child_handle = 0;
+            tasks[child].parent_handle = 0;
+            tasks[child].state = TASK_DEAD;
+            if (!cleanup_task(&tasks[child])) {
+                cleanup_succeeded = false;
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            } else {
+                frame->rax = exit_value;
+            }
             return frame;
         }
         current->state = TASK_BLOCKED;

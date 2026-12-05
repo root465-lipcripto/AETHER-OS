@@ -1,4 +1,4 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test clean
 
 build:
 	./scripts/build.sh
@@ -44,6 +44,9 @@ afs-mount-test:
 
 user-session-test:
 	./scripts/test-user-session.sh
+
+preemption-test: build
+	./scripts/test-preemption.sh
 
 clean:
 	rm -f build/*

@@ -17,11 +17,11 @@ The first stage loads the 128-sector payload with two 64-sector BIOS EDD request
 
 ## CPU descriptor and exception foundation
 
-At kernel entry, AETHER installs its own flat GDT (null, 64-bit code, data, and 64-bit TSS descriptor) and reloads CS before loading the data selectors. The TSS supplies `RSP0` and a 16 KiB dedicated interrupt-stack-table (IST) stack for vector 8 (double fault). A 256-entry IDT is allocated, with gates installed for CPU exception vectors 0–31; the remaining entries are not yet populated. Maskable interrupts remain disabled, so no PIC/APIC timer or device IRQ is enabled.
+At kernel entry, AETHER installs its own flat GDT (null, 64-bit code, data, and 64-bit TSS descriptor) and reloads CS before loading the data selectors. The TSS supplies `RSP0` and a 16 KiB dedicated interrupt-stack-table (IST) stack for vector 8 (double fault). A 256-entry IDT is allocated with gates installed for CPU exceptions 0–31 and vector 32 for PIT IRQ0. During the normal AFS user session, the 8259 PIC is remapped and the PIT is programmed at 100 Hz; every other PIC IRQ remains masked. The timer rotates runnable ring-3 tasks. Timer behavior has BIOS QEMU coverage, while physical AMD timer stability remains unverified.
 
 The kernel entry clears the complete linker-defined BSS range before selecting its own stack or calling C code. This makes BIOS and UEFI startup consistent even though only the UEFI loader currently zero-fills the kernel allocation. The freestanding kernel is compiled with `-mgeneral-regs-only` until AETHER defines and initializes per-CPU FPU/SIMD state management.
 
-The shared assembly stubs normalize error-code and no-error-code exceptions, save all general-purpose registers, and pass a frame to a serial diagnostic panic handler. The diagnostic reports RIP, CS, RFLAGS, all saved GPRs, and CR2 for page faults. `make exception-test` uses separate kernel images and triggers `#UD`, `#DE`, general `#PF`, read-only 4 KiB write faults, and `#DF` on both SeaBIOS and OVMF. The double-fault report confirms the frame is on the dedicated IST stack for both firmware paths. These checks pass after the kernel installs its own identity map through 4 GiB; exception handling still halts after reporting instead of recovering. Other exception vectors, timer delivery, and physical AMD hardware are not validated.
+The shared assembly stubs normalize error-code and no-error-code exceptions, save all general-purpose registers, and pass a frame to a serial diagnostic panic handler. The diagnostic reports RIP, CS, RFLAGS, all saved GPRs, and CR2 for page faults. `make exception-test` uses separate kernel images and triggers `#UD`, `#DE`, general `#PF`, read-only 4 KiB write faults, and `#DF` on both SeaBIOS and OVMF. The double-fault report confirms the frame is on the dedicated IST stack for both firmware paths. These checks pass after the kernel installs its own identity map through 4 GiB; exception handling still halts after reporting instead of recovering. `make preemption-test` separately verifies PIT delivery by requiring a CPU-bound child to finish before its parent and then confirms the parent can reap that already-exited child. Physical AMD hardware is not validated.
 
 ## UEFI boot chain
 
@@ -57,8 +57,8 @@ The kernel is linked at 1 MiB for the BIOS path, but its code and constant data 
 - Only CPUs reporting long mode, PAE, and 2 MiB page support may enter the current long-mode path.
 - The UEFI loader must finish all console and protocol calls before the final memory-map capture; a change to the map invalidates the key passed to `ExitBootServices`.
 - The kernel is freestanding: no host OS ABI, startup runtime, or hosted C library is linked.
-- The kernel GDT, TSS, IDT, and dedicated double-fault IST stack live in kernel memory; CPU exception gates 0–31 are installed before the boot banner.
-- External maskable interrupts stay disabled until controller setup and handlers are implemented.
+- The kernel GDT, TSS, IDT, and dedicated double-fault IST stack live in kernel memory; CPU exception gates 0–31 are installed before the boot banner, and PIT IRQ0 uses vector 32 during normal AFS user sessions.
+- Only PIT IRQ0 is unmasked for the normal AFS user session; device IRQs stay masked until their controller setup and handlers are implemented.
 
 ## Planned boundaries
 
