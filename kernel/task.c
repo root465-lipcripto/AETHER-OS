@@ -52,6 +52,7 @@ struct task_control {
     uint64_t entry;
     uint64_t user_stack;
     uint64_t exit_value;
+    uint32_t afs_rights;
     bool executable;
     uint8_t block_reason;
     bool console_read_active;
@@ -275,6 +276,7 @@ bool aether_task_prepare(void) {
 }
 
 static int64_t load_aex_task(const char *name, uint64_t parent_handle,
+                             uint32_t afs_rights,
                              uint64_t *handle_out) {
     if (!name || !handle_out) return -(int64_t)AETHER_SYSERR_EINVAL;
     if (!aether_afs_is_mounted()) return -(int64_t)AETHER_SYSERR_EIO;
@@ -309,6 +311,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     }
     task->handle = ++next_aex_handle;
     task->parent_handle = parent_handle;
+    task->afs_rights = afs_rights;
     task->executable = true;
     if (!aether_vm_space_create(&task->space)) goto fail;
 
@@ -389,7 +392,8 @@ fail:
 
 bool aether_task_load_aex(const char *name) {
     uint64_t ignored_handle = 0;
-    return load_aex_task(name, 0, &ignored_handle) == 0;
+    return load_aex_task(name, 0, AETHER_TASK_RIGHT_AFS_ALL,
+                         &ignored_handle) == 0;
 }
 
 bool aether_task_start_loaded(void) {
@@ -683,6 +687,10 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return switch_to(select_next());
     case AETHER_SYSCALL_AFS_READ: {
+        if ((current->afs_rights & AETHER_TASK_RIGHT_AFS_READ) == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
         uint64_t name_length = frame->rsi;
         uint64_t capacity = frame->r8;
         if (capacity > AETHER_SYSCALL_MAX_AFS_IO) {
@@ -719,6 +727,10 @@ struct aether_exception_frame *aether_task_dispatch(
         return frame;
     }
     case AETHER_SYSCALL_AFS_LIST: {
+        if ((current->afs_rights & AETHER_TASK_RIGHT_AFS_READ) == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
         uint64_t capacity = frame->rsi;
         if (capacity > AETHER_SYSCALL_MAX_AFS_LIST) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
@@ -738,6 +750,10 @@ struct aether_exception_frame *aether_task_dispatch(
         return frame;
     }
     case AETHER_SYSCALL_AFS_WRITE: {
+        if ((current->afs_rights & AETHER_TASK_RIGHT_AFS_WRITE) == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
         uint64_t name_length = frame->rsi;
         uint64_t size = frame->r10;
         if (size > AETHER_SYSCALL_MAX_AFS_IO) {
@@ -763,7 +779,24 @@ struct aether_exception_frame *aether_task_dispatch(
         frame->rax = size;
         return frame;
     }
-    case AETHER_SYSCALL_TASK_CREATE: {
+    case AETHER_SYSCALL_TASK_CREATE:
+    case AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS: {
+        if ((current->afs_rights & AETHER_TASK_RIGHT_AFS_EXECUTE) == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        uint32_t child_afs_rights = 0;
+        if (frame->rax == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS) {
+            if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_AFS_ALL)) != 0) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                return frame;
+            }
+            child_afs_rights = (uint32_t)frame->rdx;
+            if ((child_afs_rights & ~current->afs_rights) != 0) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
+                return frame;
+            }
+        }
         uint64_t length = frame->rsi;
         char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
         int64_t name_result = copy_user_filename(current, frame->rdi,
@@ -777,7 +810,8 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         uint64_t handle = 0;
-        int64_t result = load_aex_task(name, current->handle, &handle);
+        int64_t result = load_aex_task(name, current->handle,
+                                       child_afs_rights, &handle);
         if (result == 0) {
             current->child_handle = handle;
             frame->rax = handle;

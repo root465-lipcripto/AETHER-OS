@@ -36,6 +36,8 @@ _start:
     movq $6, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
+    movq $5, %rdx /* Delegate read/list and executable-launch authority. */
+    movq $13, %rax
     int $0x80
     testq %rax, %rax
     jle .Lspawn_fail_5
@@ -48,6 +50,14 @@ _start:
     cmpq $1, %rax
     jne .Lspawn_fail_9
     testq %rdx, %rdx
+    jne .Lspawn_fail_9
+
+    movq $13, %rax
+    movabsq $0x0000000100050000, %rdi
+    movq $9, %rsi
+    movq $8, %rdx /* Unknown rights bits must be rejected. */
+    int $0x80
+    cmpq $-22, %rax
     jne .Lspawn_fail_9
     movq $12, %rax
     movabsq $0x00000000deadbeef, %rdi
