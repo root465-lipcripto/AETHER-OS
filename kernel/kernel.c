@@ -10,6 +10,7 @@
 #include "pci.h"
 #include "virtio_blk.h"
 #include "afs.h"
+#include "uart.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -50,8 +51,10 @@ static void serial_init(void) {
 
 #if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
 static void timer_init(void) {
-    /* Remap the legacy PIC, mask every IRQ except PIT channel 0, then set 100 Hz. */
+    /* Remap the PIC; enable only PIT IRQ0 and COM1 receive IRQ4. */
     __asm__ volatile("cli" ::: "memory");
+    outb(0x21u, 0xffu);
+    outb(0xa1u, 0xffu);
     outb(0x20u, 0x11u);
     outb(0x80u, 0u);
     outb(0xa0u, 0x11u);
@@ -68,12 +71,13 @@ static void timer_init(void) {
     outb(0x80u, 0u);
     outb(0xa1u, 0x01u);
     outb(0x80u, 0u);
-    outb(0x21u, 0xfeu);
+    outb(0x21u, 0xeeu);
     outb(0xa1u, 0xffu);
     outb(0x43u, 0x36u);
     uint16_t divisor = 11932u;
     outb(0x40u, (uint8_t)divisor);
     outb(0x40u, (uint8_t)(divisor >> 8));
+    aether_uart_rx_enable();
 }
 #endif
 
@@ -187,6 +191,7 @@ static volatile uint64_t ring3_nx_address;
 extern uint64_t aether_gdt_start[];
 extern uint64_t aether_tss_descriptor[];
 extern uintptr_t aether_exception_link_addresses[];
+extern uintptr_t aether_uart_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -246,6 +251,16 @@ void aether_install_exceptions(void) {
     idt[32].offset_middle = (uint16_t)(timer_address >> 16);
     idt[32].offset_high = (uint32_t)(timer_address >> 32);
     idt[32].reserved = 0;
+
+    uintptr_t uart_address = image_base +
+        (aether_uart_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[36].offset_low = (uint16_t)uart_address;
+    idt[36].selector = 0x08u;
+    idt[36].ist = 0;
+    idt[36].attributes = 0x8eu;
+    idt[36].offset_middle = (uint16_t)(uart_address >> 16);
+    idt[36].offset_high = (uint32_t)(uart_address >> 32);
+    idt[36].reserved = 0;
 
     uintptr_t syscall_address = image_base +
         (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
@@ -347,7 +362,13 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
 }
 
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
-    if (!frame || frame->vector != 32u) return 0;
+    if (!frame) return 0;
+    if (frame->vector == 36u) {
+        aether_uart_handle_irq();
+        outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ4. */
+        return (uint64_t)(uintptr_t)frame;
+    }
+    if (frame->vector != 32u) return 0;
     outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ0. */
     struct aether_exception_frame *next = aether_task_timer_tick(frame);
     if (!next) return 0;
@@ -883,6 +904,9 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_puts("AETHER AFS user session cleanup failed\n");
                     kernel_halt();
                 }
+                serial_puts("AETHER UART IRQ4 bytes=");
+                serial_put_u64(aether_uart_rx_byte_count());
+                serial_puts("\n");
                 serial_puts("AETHER AFS user session ended\n");
             }
 #endif

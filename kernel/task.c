@@ -1,4 +1,5 @@
 #include "task.h"
+#include "uart.h"
 #include "aex.h"
 #include "afs.h"
 #include "heap.h"
@@ -467,8 +468,7 @@ struct aether_exception_frame *aether_task_dispatch(
             volatile char *buffer = (volatile char *)(uintptr_t)frame->rdi;
             uint64_t length = 0;
             while (length < capacity) {
-                while ((task_inb(TASK_UART_COM1 + 5u) & 1u) == 0) { }
-                uint8_t value = task_inb(TASK_UART_COM1);
+                uint8_t value = aether_uart_read_byte_blocking();
                 if (value == '\r' || value == '\n') {
                     task_console_putc('\n');
                     break;

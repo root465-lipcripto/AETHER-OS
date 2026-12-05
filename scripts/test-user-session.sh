@@ -63,6 +63,11 @@ for marker in \
         exit 1
     fi
 done
+if ! rg -q '^AETHER UART IRQ4 bytes=[1-9][0-9]*\r?$' "$log"; then
+    cat "$log" >&2
+    echo "the shell accepted input without observed UART IRQ4 byte delivery" >&2
+    exit 1
+fi
 printf 'Normal BIOS AFS user-session startup passed; serial log: %s\n' "$log"
 
 empty_image="$ROOT/build/user-session-no-init-$suffix.raw"

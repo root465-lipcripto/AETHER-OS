@@ -42,13 +42,14 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Report a page fault and CR2 value in BIOS QEMU.
 - [x] Trigger a double fault in BIOS QEMU and confirm its frame is on the dedicated IST stack.
 - [x] Replace reliance on inherited firmware page tables with a kernel-owned identity map and verify `#PF`/`#DF` delivery plus IST under OVMF.
-- [x] Install an IRQ0 gate, remap the 8259 PIC, and program PIT channel 0 at 100 Hz; keep other IRQ lines masked.
+- [x] Install an IRQ0 gate, remap the 8259 PIC, and program PIT channel 0 at 100 Hz; later enable only COM1 IRQ4 in the normal AFS session.
 - [x] Preempt runnable ring-3 tasks on PIT ticks and validate CPU-bound parent/child progress ordering in BIOS QEMU.
-- Add interrupt-driven UART support and local APIC support with a safe fallback.
+- [x] Install the COM1 receive IRQ4 gate, buffer serial input in the kernel, and verify received bytes in the BIOS QEMU shell test.
+- Add local APIC support with a safe fallback.
 - Parse ACPI tables with bounds checks; keep firmware tables read-only.
 - Start with one CPU. Add SMP only after locking and interrupt behavior are specified.
 
-**Acceptance so far:** QEMU/SeaBIOS and QEMU/OVMF delivered `#UD` (`vector=6`), `#DE` (`vector=0`), general `#PF` (`vector=14`, expected CR2), a read-only 4 KiB write `#PF`, and `#DF` (`vector=8`) with `DOUBLE FAULT IST=ok`. A separate BIOS QEMU stress run proved timer preemption by requiring a CPU-bound child to finish before its still-running parent. Timer stability and AMD physical hardware remain unverified; IRQs other than PIT IRQ0 remain masked.
+**Acceptance so far:** QEMU/SeaBIOS and QEMU/OVMF delivered `#UD` (`vector=6`), `#DE` (`vector=0`), general `#PF` (`vector=14`, expected CR2), a read-only 4 KiB write `#PF`, and `#DF` (`vector=8`) with `DOUBLE FAULT IST=ok`. Separate BIOS QEMU runs prove PIT preemption through CPU-bound parent/child ordering and COM1 IRQ4 delivery through received-byte counts in the shell test. Timer and UART stability and AMD physical hardware remain unverified; IRQs other than PIT IRQ0 and COM1 IRQ4 remain masked.
 
 ## Milestone 3 — Memory and isolation
 
@@ -104,7 +105,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, bounds and error handling, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and per-task filesystem permissions remain open.
 
-The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat <file>`, `run <aex>`, and `exit`. QEMU automation sends commands through COM1, checks a multi-block-boundary AFS file read, and launches a child AEX that exits with status zero while the shell waits and resumes. A 100 Hz PIT now preempts runnable user tasks; keyboard input, interrupt-driven UART, and task status remain open. Polled serial reads still block the kernel.
+The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat <file>`, `run <aex>`, and `exit`. QEMU automation sends commands through COM1 IRQ4, checks a multi-block-boundary AFS file read, and launches a child AEX that exits with status zero while the shell waits and resumes. A 100 Hz PIT now preempts runnable user tasks; keyboard input, nonblocking input wait/scheduling, and task status remain open. Serial reads sleep with `HLT` but still hold the kernel until a line arrives.
 
 ## Milestone 7 — User interaction
 

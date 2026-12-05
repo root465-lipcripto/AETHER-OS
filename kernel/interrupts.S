@@ -66,6 +66,14 @@ aether_timer_irq:
     jmp aether_irq_common
 .size aether_timer_irq, .-aether_timer_irq
 
+.global aether_uart_irq
+.type aether_uart_irq,@function
+aether_uart_irq:
+    pushq $0
+    pushq $36
+    jmp aether_irq_common
+.size aether_uart_irq, .-aether_uart_irq
+
 .global aether_exception_common
 .type aether_exception_common,@function
 aether_exception_common:
@@ -331,3 +339,7 @@ AETHER_ISR_ADDRESS 31
 .global aether_syscall_link_address
 aether_syscall_link_address:
     .quad aether_syscall_gate
+
+.global aether_uart_link_address
+aether_uart_link_address:
+    .quad aether_uart_irq
