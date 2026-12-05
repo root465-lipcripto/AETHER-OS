@@ -11,7 +11,7 @@ monitor.aex
 
 The file is limited to 256 bytes and init can retain at most four unreaped child handles. A name must be 1–56 bytes and satisfy the AFS root-name rules. Blank lines are ignored; arguments, comments, and nested paths are not supported. LF and CRLF line endings are accepted. An absent file is treated as an empty service list. A file larger than 256 bytes is rejected before any service is launched.
 
-Init starts entries in order before displaying its prompt. Repeated names start separate instances. Each process is created with legacy `TASK_CREATE`, so it receives no AFS read, write, list, or execute rights. A failed entry prints `service entry skipped` and init continues with later entries. A valid entry prints `service started`. `wait` waits for and reaps every child handle retained by init, including services loaded from this file; interactive `start <aex>` uses the same four-handle limit.
+Init starts entries in order before displaying its prompt. Repeated names start separate instances. Each process is created with legacy `TASK_CREATE`, so it receives no AFS read, write, list, or execute rights. A failed entry prints `service entry skipped` and init continues with later entries. A valid entry prints `service started`. `status` prints each retained child index and its `READY`, `RUNNING`, `BLOCKED`, or `EXITED` state. It samples handles one at a time, so output is not an atomic snapshot. `wait` waits for and reaps every child handle retained by init, including services loaded from this file; interactive `start <aex>` uses the same four-handle limit.
 
 ## Current limits
 

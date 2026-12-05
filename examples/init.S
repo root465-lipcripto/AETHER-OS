@@ -61,6 +61,11 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lwait
+    movq $6, %rdx
+    movabsq $0x0000000100050000 + (cmd_status - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lstatus
     cmpq $0, %r14
     je .Lprompt
 .Lunknown:
@@ -218,6 +223,63 @@ _start:
     movq $(wait_error_end - wait_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lstatus:
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %r13d
+    testl %r13d, %r13d
+    jz .Lstatus_empty
+    xorl %r12d, %r12d
+.Lstatus_loop:
+    cmpl %r13d, %r12d
+    jae .Lprompt
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r12,8), %rdi
+    movq $12, %rax
+    int $0x80
+    cmpq $1, %rax
+    je .Lstatus_ready
+    cmpq $2, %rax
+    je .Lstatus_running
+    cmpq $3, %rax
+    je .Lstatus_blocked
+    cmpq $4, %rax
+    je .Lstatus_exited
+    jmp .Lstatus_failed
+.Lstatus_ready:
+    movabsq $0x0000000100050000 + (status_ready - data_start), %rsi
+    jmp .Lstatus_emit
+.Lstatus_running:
+    movabsq $0x0000000100050000 + (status_running - data_start), %rsi
+    jmp .Lstatus_emit
+.Lstatus_blocked:
+    movabsq $0x0000000100050000 + (status_blocked - data_start), %rsi
+    jmp .Lstatus_emit
+.Lstatus_exited:
+    movabsq $0x0000000100050000 + (status_exited - data_start), %rsi
+.Lstatus_emit:
+    movabsq $0x0000000100050000 + (status_line - data_start), %rdi
+    leaq 9(%rdi), %rdi
+    movq $7, %rcx
+    rep movsb
+    movabsq $0x0000000100050000 + (status_line - data_start), %rdi
+    movl %r12d, %eax
+    addl $49, %eax
+    movb %al, 6(%rdi)
+    movq $1, %rax
+    movq $17, %rsi
+    int $0x80
+    incl %r12d
+    jmp .Lstatus_loop
+.Lstatus_empty:
+    movabsq $0x0000000100050000 + (status_empty - data_start), %rdi
+    movq $(status_empty_end - status_empty), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lstatus_failed:
+    movabsq $0x0000000100050000 + (status_error - data_start), %rdi
+    movq $(status_error_end - status_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lexit:
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -365,7 +427,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE wait exit\n"
+.ascii "help version ls cat FILE run FILE start FILE wait status exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -427,6 +489,24 @@ child_count:
 .balign 8
 child_handles:
 .quad 0, 0, 0, 0
+cmd_status:
+.ascii "status"
+status_empty:
+.ascii "no children\n"
+status_empty_end:
+status_error:
+.ascii "child status failed\n"
+status_error_end:
+status_ready:
+.ascii "READY  "
+status_running:
+.ascii "RUNNING"
+status_blocked:
+.ascii "BLOCKED"
+status_exited:
+.ascii "EXITED "
+status_line:
+.ascii "child ?: ???????\n"
 services_name:
 .ascii "services.cfg"
 services_name_end:

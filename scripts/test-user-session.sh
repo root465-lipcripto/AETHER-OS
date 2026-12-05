@@ -39,7 +39,7 @@ python3 "$ROOT/tools/afs.py" put "$image" note "$ROOT/build/cat-fixture-$suffix.
 "$ROOT/scripts/build.sh"
 log="$ROOT/build/user-session-qemu.log"
 set +e
-printf '\nhelp\nls\nexit\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nhelp\nls\nstatus\nexit\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -54,7 +54,8 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls cat FILE run FILE start FILE wait exit" \
+    "help version ls cat FILE run FILE start FILE wait status exit" \
+    "no children" \
     "init.aex" \
     "AETHER AFS user session ended"; do
     if ! rg -q "^$marker\\r?$" "$log"; then
@@ -110,7 +111,7 @@ printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_l
 
 run_log="$ROOT/build/user-session-run-qemu.log"
 set +e
-printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nwait\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -122,6 +123,7 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
    ! rg -q '^program exited successfully\r?$' "$run_log" ||
    [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 4 ]] ||
    [[ "$(rg -c '^start failed\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 4 ]] ||
    ! rg -q '^all children exited successfully\r?$' "$run_log"; then
     cat "$run_log" >&2
     echo "the shell did not launch and reap the AEX children" >&2
@@ -138,7 +140,7 @@ PY
 python3 "$ROOT/tools/afs.py" put "$image" services.cfg "$services_file"
 services_log="$ROOT/build/user-session-services-qemu.log"
 set +e
-printf '\nwait\nexit\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+printf '\nstatus\nwait\nexit\n' | timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -148,6 +150,7 @@ set -e
 if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
    [[ "$(rg -c '^service started\r?$' "$services_log" || true)" -ne 2 ]] ||
    [[ "$(rg -c '^AETHER RUN PROGRAM OK\r?$' "$services_log" || true)" -ne 2 ]] ||
+   [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$services_log" || true)" -ne 2 ]] ||
    ! rg -q '^all children exited successfully\r?$' "$services_log" ||
    ! rg -q '^AETHER AFS user session ended\r?$' "$services_log"; then
     cat "$services_log" >&2
