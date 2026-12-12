@@ -13,6 +13,7 @@
 #define AETHER_WINDOW_FILL_RECT 2u
 #define AETHER_WINDOW_MOVE 3u
 #define AETHER_WINDOW_CLOSE 4u
+#define AETHER_WINDOW_RESIZE 5u
 #define AETHER_WINDOW_MESSAGE_REPLY 0x100u
 #define AETHER_WINDOW_EVENT_KEY 0x201u
 #define AETHER_WINDOW_EVENT_MOUSE 0x202u
@@ -21,7 +22,7 @@
 #define AETHER_WINDOW_FOCUS_GAINED 1u
 
 struct aether_window_request {
-    /* OPEN width/height describe client pixels; OPEN/MOVE x/y place the frame.
+    /* OPEN/RESIZE width/height describe client pixels; OPEN/MOVE x/y place the frame.
        FILL_RECT x/y are local to the client content area. */
     uint32_t operation;
     uint32_t version;

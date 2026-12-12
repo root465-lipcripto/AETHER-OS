@@ -133,6 +133,8 @@ int64_t aether_main(void) {
     bool mouse_move_received = false;
     bool mouse_click_received = false;
     bool key_received = false;
+    bool invalid_resize_checked = false;
+    bool resize_request_done = false;
     bool currently_focused = false;
     bool focus_lost_seen = false;
     bool focus_gain_announced = false;
@@ -175,9 +177,34 @@ int64_t aether_main(void) {
                          sizeof("AETHER USER WINDOW MOUSE LEFT RECEIVED\n") - 1u);
         }
         if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'z') {
-            key_received = true;
+            if (invalid_resize_checked) continue;
             aether_write("AETHER USER WINDOW KEY z RECEIVED\n",
                          sizeof("AETHER USER WINDOW KEY z RECEIVED\n") - 1u);
+            request.operation = AETHER_WINDOW_RESIZE;
+            request.width = AETHER_WINDOW_MAX_WIDTH + 1u;
+            request.height = 90;
+            if (aether_call3(AETHER_SYS_IPC_SEND, compositor_handle,
+                             (uintptr_t)&request, sizeof(request)) !=
+                (int64_t)sizeof(request) || !receive_reply(&reply) ||
+                reply.status != -(int64_t)AETHER_EINVAL) return 8;
+            invalid_resize_checked = true;
+            aether_write("AETHER USER WINDOW INVALID RESIZE REJECTED\n",
+                         sizeof("AETHER USER WINDOW INVALID RESIZE REJECTED\n") - 1u);
+        }
+        if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'x' &&
+            invalid_resize_checked && !resize_request_done) {
+            request.width = 90;
+            request.height = 90;
+            if (!send_request(&request, &reply)) return 9;
+            resize_request_done = true;
+            aether_write("AETHER USER WINDOW RESIZE REQUEST OK\n",
+                         sizeof("AETHER USER WINDOW RESIZE REQUEST OK\n") - 1u);
+        }
+        if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'q' &&
+            resize_request_done) {
+            key_received = true;
+            aether_write("AETHER USER WINDOW CLIENT EXIT KEY RECEIVED\n",
+                         sizeof("AETHER USER WINDOW CLIENT EXIT KEY RECEIVED\n") - 1u);
         }
     }
     return 0;

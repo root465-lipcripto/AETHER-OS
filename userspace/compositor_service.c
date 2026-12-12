@@ -608,6 +608,31 @@ static int64_t handle_request(uint64_t sender,
         return repaint(left, top, right, bottom) ? 0 : -5;
     }
 
+    if (request->operation == AETHER_WINDOW_RESIZE) {
+        if (request->width < MIN_WINDOW_WIDTH ||
+            request->height < MIN_WINDOW_HEIGHT ||
+            request->width > AETHER_WINDOW_MAX_WIDTH ||
+            request->height > AETHER_WINDOW_MAX_HEIGHT ||
+            (uint64_t)(uint32_t)window->x + request->width +
+                2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_WIDTH ||
+            (uint64_t)(uint32_t)window->y + request->height +
+                AETHER_WINDOW_TITLEBAR_HEIGHT +
+                2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_HEIGHT)
+            return -(int64_t)AETHER_EINVAL;
+        uint32_t old_frame_width = frame_width(window);
+        uint32_t old_frame_height = frame_height(window);
+        resize_pixels(window, request->width, request->height);
+        uint32_t new_frame_width = frame_width(window);
+        uint32_t new_frame_height = frame_height(window);
+        uint32_t dirty_width = old_frame_width > new_frame_width ?
+                               old_frame_width : new_frame_width;
+        uint32_t dirty_height = old_frame_height > new_frame_height ?
+                                old_frame_height : new_frame_height;
+        return repaint(window->x, window->y,
+            (int64_t)window->x + dirty_width,
+            (int64_t)window->y + dirty_height) ? 0 : -5;
+    }
+
     if (request->operation == AETHER_WINDOW_CLOSE) {
         int32_t x = window->x;
         int32_t y = window->y;
