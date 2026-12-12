@@ -67,6 +67,23 @@ def build_afs(image: Path, suffix: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put", str(image),
                     "init.aex", str(init_aex)], check=True, stdout=subprocess.DEVNULL)
 
+    graphics_object = BUILD / f"runtime-graphics-{suffix}.o"
+    graphics_code = BUILD / f"runtime-graphics-{suffix}.bin"
+    graphics_data = BUILD / f"runtime-graphics-{suffix}.data"
+    graphics_aex = BUILD / f"runtime-graphics-{suffix}.aex"
+    subprocess.run(["as", "--64", "-o", str(graphics_object),
+                    str(ROOT / "examples/graphics-surface-test.S")], check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text", str(graphics_object),
+                    str(graphics_code)], check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.data", str(graphics_object),
+                    str(graphics_data)], check=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/aex.py"), "pack", str(graphics_aex),
+                    "--code", str(graphics_code), "--data", str(graphics_data),
+                    "--bss-size", "0", "--stack-pages", "2"],
+                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put", str(image),
+                    "graphics.aex", str(graphics_aex)], check=True, stdout=subprocess.DEVNULL)
+
 
 def main() -> int:
     require(OVMF_CODE.is_file() and OVMF_VARS.is_file(), "OVMF firmware files not found")
@@ -80,6 +97,8 @@ def main() -> int:
     vars_copy = BUILD / f"runtime-console-{suffix}.vars.fd"
     log = BUILD / f"runtime-console-{suffix}.serial.log"
     screenshot = BUILD / f"runtime-console-{suffix}.ppm"
+    graphics_screenshot = BUILD / f"runtime-graphics-{suffix}.ppm"
+    cleared_screenshot = BUILD / f"runtime-graphics-cleared-{suffix}.ppm"
     scroll_screenshot = BUILD / f"runtime-console-scroll-{suffix}.ppm"
     serial_path = BUILD / f"rc-{suffix[:8]}.s"
     qmp_path = BUILD / f"rc-{suffix[:8]}.q"
@@ -197,6 +216,12 @@ def main() -> int:
                             count += 1
                 return count
 
+            def pixel(data: bytes, pixel_offset: int, x: int, y: int,
+                      width: int, height: int) -> tuple[int, int, int]:
+                require(0 <= x < width and 0 <= y < height, "pixel coordinate out of bounds")
+                offset = pixel_offset + (y * width + x) * 3
+                return tuple(data[offset:offset + 3])
+
             wait_serial(b"AETHER AFS user session started", 25.0)
             for name in ("v", "e", "r", "s", "i", "o", "n", "ret"):
                 key(name)
@@ -222,6 +247,33 @@ def main() -> int:
             require(color_pixels(color_data, lambda r, g, b: r > 150 and g < 100 and b < 100,
                                  width, height, color_offset) >= 10,
                     "ANSI SGR foreground color was not rendered")
+
+            serial.sendall(b"start graphics.aex\n")
+            wait_serial(b"AETHER GRAPHICS SURFACE PRESENTED", 8.0)
+            graphics_data = capture(graphics_screenshot)
+            graphics_header, graphics_offset = ppm_header(graphics_data)
+            g_width, g_height, g_maximum = map(int, graphics_header[1:])
+            require(g_maximum == 255 and g_width == width and g_height == height and
+                    len(graphics_data) == graphics_offset + width * height * 3,
+                    "graphics screenshot dimensions or pixel data are invalid")
+            require(pixel(graphics_data, graphics_offset, 110, 130, width, height) ==
+                    (255, 0, 0), "opaque red surface quadrant was not composed")
+            require(pixel(graphics_data, graphics_offset, 150, 130, width, height) ==
+                    (0, 255, 0), "opaque green surface quadrant was not composed")
+            require(pixel(graphics_data, graphics_offset, 110, 150, width, height) ==
+                    (6, 9, 143), "half-alpha surface pixel was not blended over the desktop")
+            require(pixel(graphics_data, graphics_offset, 150, 150, width, height) ==
+                    (12, 19, 31), "transparent surface pixel changed the desktop")
+
+            serial.sendall(b"stop 1\n")
+            wait_serial(b"child stopped", 8.0)
+            cleared_data = capture(cleared_screenshot)
+            cleared_header, cleared_offset = ppm_header(cleared_data)
+            cleared_width, cleared_height, cleared_maximum = map(int, cleared_header[1:])
+            require(cleared_maximum == 255 and cleared_width == width and
+                    cleared_height == height and
+                    pixel(cleared_data, cleared_offset, 150, 130, width, height) ==
+                    (12, 19, 31), "stopping the task did not remove its graphics surface")
 
             help_count = 25
             serial.sendall(b"help\n" * help_count)
@@ -269,7 +321,7 @@ def main() -> int:
                     "text cursor was not rendered in the console area")
             serial.sendall(b"exit\n")
             wait_serial(b"AETHER AFS user session ended", 8.0)
-            require(b"AETHER UART IRQ4 bytes=143" in output,
+            require(b"AETHER UART IRQ4 bytes=169" in output,
                     "UART byte count did not match the scroll and exit commands")
     except Exception as error:
         print(f"UEFI runtime-console test failed: {error}", file=sys.stderr)

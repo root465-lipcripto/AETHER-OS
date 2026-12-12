@@ -376,3 +376,22 @@ void aether_framebuffer_write_at(size_t row, size_t column, const char *text) {
 bool aether_framebuffer_ready(void) {
     return ready;
 }
+
+bool aether_framebuffer_compose(const struct aether_compositor_layer *layers,
+                                size_t layer_count, uint32_t background) {
+    if (!ready || !aether_compositor_render(pixels, width, height, stride,
+                                           background, layers, layer_count))
+        return false;
+    if (pixel_format == AETHER_FRAMEBUFFER_PIXEL_RGBX8) {
+        for (uint32_t y = 0; y < height; ++y) {
+            volatile uint32_t *row = pixels + (uint64_t)y * stride;
+            for (uint32_t x = 0; x < width; ++x) {
+                uint32_t value = row[x];
+                row[x] = ((value & 0x000000ffu) << 16) |
+                         (value & 0x0000ff00u) |
+                         ((value & 0x00ff0000u) >> 16);
+            }
+        }
+    }
+    return true;
+}

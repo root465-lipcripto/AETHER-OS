@@ -2,6 +2,7 @@
 #include "uart.h"
 #include "keyboard.h"
 #include "framebuffer.h"
+#include "compositor.h"
 #include "aex.h"
 #include "afs.h"
 #include "heap.h"
@@ -60,6 +61,14 @@ struct task_control {
     uint64_t entry;
     uint64_t user_stack;
     uint64_t exit_value;
+    uint64_t graphics_handle;
+    uint64_t graphics_order;
+    uint32_t *graphics_pixels;
+    uint32_t graphics_width;
+    uint32_t graphics_height;
+    int32_t graphics_x;
+    int32_t graphics_y;
+    bool graphics_visible;
     uint32_t afs_rights;
     uint32_t afs_file_cap_count;
     struct aether_task_file_cap afs_file_caps[TASK_FILE_CAPS_MAX];
@@ -89,6 +98,8 @@ static uint32_t aex_completed_count;
 static bool aex_exits_valid;
 static uint64_t aex_first_bad_exit;
 static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
+static uint64_t next_graphics_handle = UINT64_C(0xa37e00030000);
+static uint64_t next_graphics_order;
 
 static int32_t select_next(void);
 static struct aether_exception_frame *switch_to(int32_t next);
@@ -101,6 +112,51 @@ extern uint8_t aether_task_code_end[];
 static void clear_bytes(void *target, size_t length) {
     uint8_t *bytes = target;
     for (size_t i = 0; i < length; ++i) bytes[i] = 0;
+}
+
+static bool render_graphics_surfaces(void) {
+    struct aether_compositor_layer layers[TASK_COUNT];
+    uint64_t orders[TASK_COUNT];
+    size_t count = 0;
+    for (uint32_t slot = 0; slot < TASK_COUNT; ++slot) {
+        const struct task_control *task = &tasks[slot];
+        if (!task->graphics_pixels || !task->graphics_visible) continue;
+        size_t position = count;
+        while (position != 0 && orders[position - 1u] > task->graphics_order) {
+            layers[position] = layers[position - 1u];
+            orders[position] = orders[position - 1u];
+            --position;
+        }
+        layers[position].pixels = task->graphics_pixels;
+        layers[position].width = task->graphics_width;
+        layers[position].height = task->graphics_height;
+        layers[position].stride = task->graphics_width;
+        layers[position].x = task->graphics_x;
+        layers[position].y = task->graphics_y;
+        orders[position] = task->graphics_order;
+        ++count;
+    }
+    if (count == 0) {
+        aether_framebuffer_console_start();
+        return true;
+    }
+    return aether_framebuffer_compose(layers, count, UINT32_C(0x000c131f));
+}
+
+static bool release_graphics_surface(struct task_control *task) {
+    if (!task->graphics_pixels) return true;
+    bool redraw = task->graphics_visible;
+    if (!aether_heap_free(task->graphics_pixels)) return false;
+    task->graphics_handle = 0;
+    task->graphics_order = 0;
+    task->graphics_pixels = 0;
+    task->graphics_width = 0;
+    task->graphics_height = 0;
+    task->graphics_x = 0;
+    task->graphics_y = 0;
+    task->graphics_visible = false;
+    if (redraw && aether_framebuffer_ready()) return render_graphics_surfaces();
+    return true;
 }
 
 static __attribute__((noreturn)) void task_idle_entry(void) {
@@ -271,6 +327,7 @@ static int64_t copy_user_file_caps(struct task_control *task, uint64_t address,
 static int32_t find_handle(uint64_t handle);
 
 static bool cleanup_task(struct task_control *task) {
+    if (!release_graphics_surface(task)) return false;
     if (task->space.root_physical && !aether_vm_space_destroy(&task->space))
         return false;
     for (uint32_t i = 0; i < task->code_page_count; ++i) {
@@ -632,6 +689,7 @@ static struct aether_exception_frame *switch_to(int32_t next) {
 }
 
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
+    if (!release_graphics_surface(task)) cleanup_succeeded = false;
     task->mailbox.full = false;
     task->exit_value = exit_value;
     if (task->executable) {
@@ -1081,6 +1139,121 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         task_record_exit(&tasks[child], AETHER_TASK_EXIT_TERMINATED);
         frame->rax = 0;
+        return frame;
+    }
+    case AETHER_SYSCALL_SURFACE_CREATE: {
+        uint64_t width = frame->rdi;
+        uint64_t height = frame->rsi;
+        if (current->graphics_pixels) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+            return frame;
+        }
+        if (!aether_framebuffer_ready()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+            return frame;
+        }
+        if (width == 0 || height == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (width > AETHER_SURFACE_MAX_WIDTH ||
+            height > AETHER_SURFACE_MAX_HEIGHT) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        if (next_graphics_handle == UINT64_MAX) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            return frame;
+        }
+        uint64_t pixels = width * height;
+        uint32_t *buffer = aether_heap_calloc(pixels, sizeof(uint32_t));
+        if (!buffer) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOMEM;
+            return frame;
+        }
+        current->graphics_handle = ++next_graphics_handle;
+        current->graphics_pixels = buffer;
+        current->graphics_width = (uint32_t)width;
+        current->graphics_height = (uint32_t)height;
+        frame->rax = current->graphics_handle;
+        return frame;
+    }
+    case AETHER_SYSCALL_SURFACE_UPDATE: {
+        uint64_t handle = frame->rdi;
+        uint64_t offset = frame->rsi;
+        uint64_t length = frame->r10;
+        if (!current->graphics_pixels || handle != current->graphics_handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        if (length > AETHER_SYSCALL_MAX_SURFACE_UPDATE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        uint64_t total = (uint64_t)current->graphics_width *
+                         current->graphics_height * sizeof(uint32_t);
+        if ((offset & 3u) != 0 || (length & 3u) != 0 || offset > total ||
+            length > total - offset) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (!user_range(current, frame->rdx, length, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        const volatile uint8_t *source =
+            (const volatile uint8_t *)(uintptr_t)frame->rdx;
+        uint8_t *destination = (uint8_t *)current->graphics_pixels + offset;
+        for (uint64_t i = 0; i < length; ++i) destination[i] = source[i];
+        frame->rax = length;
+        return frame;
+    }
+    case AETHER_SYSCALL_SURFACE_PRESENT: {
+        uint64_t handle = frame->rdi;
+        int64_t signed_x = (int64_t)frame->rsi;
+        int64_t signed_y = (int64_t)frame->rdx;
+        int32_t x = (int32_t)signed_x;
+        int32_t y = (int32_t)signed_y;
+        if (!current->graphics_pixels || handle != current->graphics_handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        if (signed_x != x || signed_y != y) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (next_graphics_order == UINT64_MAX) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            return frame;
+        }
+        int32_t old_x = current->graphics_x;
+        int32_t old_y = current->graphics_y;
+        uint64_t old_order = current->graphics_order;
+        bool old_visible = current->graphics_visible;
+        current->graphics_x = x;
+        current->graphics_y = y;
+        current->graphics_order = ++next_graphics_order;
+        current->graphics_visible = true;
+        if (!render_graphics_surfaces()) {
+            current->graphics_x = old_x;
+            current->graphics_y = old_y;
+            current->graphics_order = old_order;
+            current->graphics_visible = old_visible;
+            (void)render_graphics_surfaces();
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        frame->rax = 0;
+        return frame;
+    }
+    case AETHER_SYSCALL_SURFACE_DESTROY: {
+        if (!current->graphics_pixels ||
+            frame->rdi != current->graphics_handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        frame->rax = release_graphics_surface(current) ? 0 :
+            (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
         return frame;
     }
     default:

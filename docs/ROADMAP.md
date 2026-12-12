@@ -118,10 +118,11 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add optional PS/2 keyboard input to the ring-3 console, with IRQ1 buffering and blocked-reader wakeup.
 - [x] Render the ring-3 console through UEFI GOP with line editing, wrapping, vertical scrolling, a caret, and basic ANSI SGR color attributes.
 - [x] Add a bounded ordered-layer compositor core with alpha blending and clipping.
-- Add process-owned graphics surfaces, a compositor service, and a window protocol.
+- [x] Expose one bounded, kernel-owned graphics surface per AEX task; validate copied updates, UEFI composition, ownership, and task-exit cleanup.
+- Add an isolated compositor service and window protocol, including input routing and damage tracking.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 
-**Acceptance so far:** `make test` verifies ordered ARGB surface composition, alpha blending, edge clipping, stride padding, and invalid-layer rejection. BIOS and UEFI QEMU startup tests run the same compositor self-test in the kernel; the UEFI runtime-console test continues to verify text, caret, ANSI color, and scrolling. This core is not yet connected to AEX processes or exposed as a window protocol. The caret is static, color support is limited to basic SGR foreground/background and reset, and physical framebuffer memory types, hardware displays, and graphical applications remain open.
+**Acceptance so far:** `make test` verifies ordered ARGB surface composition, alpha blending, edge clipping, stride padding, and invalid-layer rejection. The UEFI runtime-console test creates an AEX surface, exercises invalid syscall inputs, checks opaque red/green, half-alpha blue, and transparent pixels in QEMU's captured GOP output, then stops the task and confirms its surface has been removed. Surface buffers are kernel-owned copies; BIOS has no GOP support. The console still writes directly to the framebuffer, and the implementation has no window protocol, input routing, damage tracking, or separate compositor service. The caret is static, color support is limited to basic SGR foreground/background and reset, and physical framebuffer memory types and displays remain unverified.
 
 ## Milestone 8 — Networking and secure updates
 
