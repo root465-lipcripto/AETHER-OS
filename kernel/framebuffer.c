@@ -23,6 +23,14 @@ static size_t console_column;
 static size_t console_row;
 static size_t console_columns;
 static size_t console_rows;
+static uint32_t console_foreground;
+static uint32_t console_background;
+static uint32_t ansi_parameters[8];
+static size_t ansi_parameter_count;
+static uint32_t ansi_parameter_value;
+static uint8_t ansi_state;
+static bool ansi_has_digit;
+static bool cursor_drawn;
 
 static const uint8_t font[37][7] = {
     {0,0,0,0,0,0,0},
@@ -147,18 +155,107 @@ static void fill_rect(uint32_t x, uint32_t y, uint32_t rect_width,
 static void draw_console_cell(size_t column, size_t row, char value) {
     uint32_t x = FB_MARGIN_X + (uint32_t)(column * FB_CELL_WIDTH);
     uint32_t y = FB_CONSOLE_TOP + (uint32_t)(row * FB_CELL_HEIGHT);
-    uint32_t foreground = color(225, 235, 241);
-    uint32_t background = color(12, 19, 31);
-    fill_rect(x, y, FB_CELL_WIDTH, FB_CELL_HEIGHT, background);
+    fill_rect(x, y, FB_CELL_WIDTH, FB_CELL_HEIGHT, console_background);
     const uint8_t *glyph = glyph_for(value);
     for (uint32_t glyph_y = 0; glyph_y < 7u; ++glyph_y) {
         for (uint32_t glyph_x = 0; glyph_x < 5u; ++glyph_x) {
             if ((glyph[glyph_y] & (1u << (4u - glyph_x))) == 0) continue;
             fill_rect(x + glyph_x * FB_GLYPH_SCALE,
                       y + glyph_y * FB_GLYPH_SCALE,
-                      FB_GLYPH_SCALE, FB_GLYPH_SCALE, foreground);
+                      FB_GLYPH_SCALE, FB_GLYPH_SCALE, console_foreground);
         }
     }
+}
+
+static void console_cursor_hide(void) {
+    if (!cursor_drawn) return;
+    draw_console_cell(console_column, console_row, ' ');
+    cursor_drawn = false;
+}
+
+static void console_cursor_show(void) {
+    if (!console_ready || console_rows == 0 || console_columns == 0) return;
+    uint32_t x = FB_MARGIN_X + (uint32_t)(console_column * FB_CELL_WIDTH);
+    uint32_t y = FB_CONSOLE_TOP + (uint32_t)(console_row * FB_CELL_HEIGHT);
+    fill_rect(x, y + FB_CELL_HEIGHT - 3u, FB_CELL_WIDTH - 2u, 2u,
+              color(47, 212, 194));
+    cursor_drawn = true;
+}
+
+static uint32_t ansi_color(uint32_t index) {
+    static const uint8_t palette[16][3] = {
+        {12,19,31}, {205,49,49}, {13,188,121}, {229,229,16},
+        {36,114,200}, {188,63,188}, {17,168,205}, {229,229,229},
+        {102,102,102}, {241,76,76}, {35,209,139}, {245,245,67},
+        {59,142,234}, {214,112,214}, {41,184,219}, {255,255,255},
+    };
+    if (index >= 16u) return console_foreground;
+    return color(palette[index][0], palette[index][1], palette[index][2]);
+}
+
+static void apply_ansi_sgr(void) {
+    for (size_t i = 0; i < ansi_parameter_count; ++i) {
+        uint32_t value = ansi_parameters[i];
+        if (value == 0u) {
+            console_foreground = color(225, 235, 241);
+            console_background = color(12, 19, 31);
+        } else if (value == 39u) {
+            console_foreground = color(225, 235, 241);
+        } else if (value == 49u) {
+            console_background = color(12, 19, 31);
+        } else if (value >= 30u && value <= 37u) {
+            console_foreground = ansi_color(value - 30u);
+        } else if (value >= 90u && value <= 97u) {
+            console_foreground = ansi_color(value - 90u + 8u);
+        } else if (value >= 40u && value <= 47u) {
+            console_background = ansi_color(value - 40u);
+        } else if (value >= 100u && value <= 107u) {
+            console_background = ansi_color(value - 100u + 8u);
+        }
+    }
+}
+
+static bool consume_ansi(char value) {
+    if (ansi_state == 0u) {
+        if ((unsigned char)value != 0x1bu) return false;
+        console_cursor_hide();
+        ansi_state = 1u;
+        return true;
+    }
+    if (ansi_state == 1u) {
+        if (value == '[') {
+            ansi_state = 2u;
+            ansi_parameter_count = 0;
+            ansi_parameter_value = 0;
+            ansi_has_digit = false;
+        } else {
+            ansi_state = 0;
+            console_cursor_show();
+        }
+        return true;
+    }
+    if (value >= '0' && value <= '9') {
+        uint32_t digit = (uint32_t)(value - '0');
+        if (ansi_parameter_value <= 999u)
+            ansi_parameter_value = ansi_parameter_value * 10u + digit;
+        ansi_has_digit = true;
+        return true;
+    }
+    if (value == ';' || value == 'm') {
+        if (ansi_parameter_count < sizeof(ansi_parameters) / sizeof(ansi_parameters[0]))
+            ansi_parameters[ansi_parameter_count++] = ansi_has_digit ? ansi_parameter_value : 0u;
+        ansi_parameter_value = 0;
+        ansi_has_digit = false;
+        if (value == 'm') {
+            apply_ansi_sgr();
+            ansi_state = 0;
+            console_cursor_show();
+        }
+        return true;
+    }
+    ansi_state = 0;
+    console_cursor_show();
+    return true;
 }
 
 static void console_scroll(void) {
@@ -184,6 +281,7 @@ static void console_advance_row(void) {
 
 void aether_framebuffer_console_start(void) {
     console_ready = false;
+    cursor_drawn = false;
     if (!ready || width <= 2u * FB_MARGIN_X || height <= FB_CONSOLE_TOP +
         FB_CONSOLE_MARGIN_BOTTOM) return;
     fill_rect(0, 0, width, height, color(12, 19, 31));
@@ -211,38 +309,40 @@ void aether_framebuffer_console_start(void) {
     if (console_columns == 0 || console_rows == 0) return;
     console_column = 0;
     console_row = 0;
+    console_foreground = color(225, 235, 241);
+    console_background = color(12, 19, 31);
+    ansi_state = 0;
+    ansi_parameter_count = 0;
     console_ready = true;
+    console_cursor_show();
 }
 
 void aether_framebuffer_console_putc(char value) {
     if (!console_ready) return;
+    if (consume_ansi(value)) return;
+    console_cursor_hide();
     if (value == '\r') {
         console_column = 0;
-        return;
-    }
-    if (value == '\n') {
+    } else if (value == '\n') {
         console_advance_row();
-        return;
-    }
-    if (value == '\b') {
+    } else if (value == '\b') {
         if (console_column != 0) --console_column;
         else if (console_row != 0) {
             --console_row;
             console_column = console_columns - 1u;
         }
         draw_console_cell(console_column, console_row, ' ');
-        return;
-    }
-    if (value == '\t') {
+    } else if (value == '\t') {
         size_t stop = (console_column + 4u) & ~(size_t)3u;
         do {
             aether_framebuffer_console_putc(' ');
         } while (console_column != 0 && console_column < stop);
         return;
+    } else if ((unsigned char)value >= 0x20u && (unsigned char)value != 0x7fu) {
+        draw_console_cell(console_column, console_row, value);
+        if (++console_column >= console_columns) console_advance_row();
     }
-    if ((unsigned char)value < 0x20u || (unsigned char)value == 0x7fu) return;
-    draw_console_cell(console_column, console_row, value);
-    if (++console_column >= console_columns) console_advance_row();
+    console_cursor_show();
 }
 
 void aether_framebuffer_clear(void) {

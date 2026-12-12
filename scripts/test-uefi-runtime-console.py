@@ -184,6 +184,18 @@ def main() -> int:
                             count += 1
                 return count
 
+            def color_pixels(data: bytes, predicate, width: int, height: int,
+                             pixel_offset: int) -> int:
+                pixels = data[pixel_offset:]
+                count = 0
+                for y in range(100, height - 20):
+                    start = (y * width + 32) * 3
+                    end = (y * width + width - 32) * 3
+                    for i in range(start, end, 3):
+                        if predicate(*pixels[i:i + 3]):
+                            count += 1
+                return count
+
             wait_serial(b"AETHER AFS user session started", 25.0)
             for name in ("v", "e", "r", "s", "i", "o", "n", "ret"):
                 key(name)
@@ -198,6 +210,17 @@ def main() -> int:
             require(len(pixel_data) == width * height * 3, "runtime screenshot is truncated")
             require(bright_pixels(data, 100, height, width, height, pixel_offset) >= 100,
                     "no shell text was rendered in the runtime framebuffer area")
+
+            serial.sendall(b"\x1b[31mred\x1b[0m\n")
+            wait_serial(b"unknown command", 5.0)
+            color_data = capture(BUILD / f"runtime-console-color-{suffix}.ppm")
+            color_header, color_offset = ppm_header(color_data)
+            color_width, color_height, color_maximum = map(int, color_header[1:])
+            require(color_maximum == 255 and color_width == width and color_height == height,
+                    "color screenshot mode differs from the initial screenshot")
+            require(color_pixels(color_data, lambda r, g, b: r > 150 and g < 100 and b < 100,
+                                 width, height, color_offset) >= 10,
+                    "ANSI SGR foreground color was not rendered")
 
             help_count = 25
             serial.sendall(b"help\n" * help_count)
@@ -226,9 +249,13 @@ def main() -> int:
             require(bright_pixels(scroll_data, height - 80, height - 20,
                                   width, height, scroll_offset) >= 10,
                     "console output did not remain visible near the bottom after scrolling")
+            require(color_pixels(scroll_data,
+                                 lambda r, g, b: (r, g, b) == (47, 212, 194),
+                                 width, height, scroll_offset) >= 5,
+                    "text cursor was not rendered in the console area")
             serial.sendall(b"exit\n")
             wait_serial(b"AETHER AFS user session ended", 8.0)
-            require(b"AETHER UART IRQ4 bytes=130" in output,
+            require(b"AETHER UART IRQ4 bytes=143" in output,
                     "UART byte count did not match the scroll and exit commands")
     except Exception as error:
         print(f"UEFI runtime-console test failed: {error}", file=sys.stderr)

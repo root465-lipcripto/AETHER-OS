@@ -116,11 +116,11 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - Add more general command parsing to the initial shell.
 - [x] Add an initial UEFI GOP boot console with bounded RGBX/BGRX mode validation and VGA fallback for BIOS.
 - [x] Add optional PS/2 keyboard input to the ring-3 console, with IRQ1 buffering and blocked-reader wakeup.
-- [x] Render the ring-3 console through UEFI GOP with line editing, wrapping, and vertical scrolling.
+- [x] Render the ring-3 console through UEFI GOP with line editing, wrapping, vertical scrolling, a caret, and basic ANSI SGR color attributes.
 - Add a 2D compositor and window protocol.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 
-**Acceptance so far:** `make runtime-console-test` boots UEFI with an AFS image, enters shell commands, verifies rendered text and bottom-row output after scrolling, and captures a 1280x800 QEMU screenshot. Physical framebuffer memory types, hardware displays, cursor, color attributes, and graphical applications remain open.
+**Acceptance so far:** `make runtime-console-test` boots UEFI with an AFS image, enters shell commands, verifies rendered text, caret, ANSI color, and bottom-row output after scrolling, and captures QEMU screenshots. The caret is static and color support is limited to basic SGR foreground/background and reset. Physical framebuffer memory types, hardware displays, and graphical applications remain open.
 
 ## Milestone 8 — Networking and secure updates
 
