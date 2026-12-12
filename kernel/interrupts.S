@@ -74,6 +74,14 @@ aether_uart_irq:
     jmp aether_irq_common
 .size aether_uart_irq, .-aether_uart_irq
 
+.global aether_keyboard_irq
+.type aether_keyboard_irq,@function
+aether_keyboard_irq:
+    pushq $0
+    pushq $33
+    jmp aether_irq_common
+.size aether_keyboard_irq, .-aether_keyboard_irq
+
 .global aether_exception_common
 .type aether_exception_common,@function
 aether_exception_common:
@@ -343,3 +351,7 @@ aether_syscall_link_address:
 .global aether_uart_link_address
 aether_uart_link_address:
     .quad aether_uart_irq
+
+.global aether_keyboard_link_address
+aether_keyboard_link_address:
+    .quad aether_keyboard_irq

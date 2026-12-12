@@ -235,3 +235,7 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
     exit 1
 fi
 printf 'Ring-3 init rejected an oversized services.cfg and continued to the shell\n'
+
+keyboard_log="$ROOT/build/user-session-keyboard-qemu.log"
+python3 "$ROOT/scripts/test-keyboard-qemu.py" "$QEMU" \
+    "$ROOT/build/AETHER.img" "$image" "$keyboard_log"

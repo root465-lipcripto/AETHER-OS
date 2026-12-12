@@ -13,7 +13,7 @@ void aether_task_set_preemption(bool enabled);
 void aether_task_set_user_interrupts(bool enabled);
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame);
-void aether_task_uart_rx_ready(void);
+void aether_task_console_input_ready(void);
 struct aether_exception_frame *aether_task_idle_wake(
     struct aether_exception_frame *frame);
 struct aether_exception_frame *aether_task_dispatch(

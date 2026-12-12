@@ -1,0 +1,123 @@
+#include "keyboard.h"
+
+#define KBD_DATA 0x60u
+#define KBD_STATUS 0x64u
+#define KBD_COMMAND 0x64u
+#define KBD_BUFFER_SIZE 128u
+
+static volatile uint8_t buffer[KBD_BUFFER_SIZE];
+static volatile uint16_t read_at, write_at;
+static volatile uint64_t key_count;
+static bool shift, caps_lock, extended;
+
+static inline void outb(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint8_t inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static bool wait_input_empty(void) {
+    for (uint32_t i = 0; i < 100000u; ++i)
+        if ((inb(KBD_STATUS) & 2u) == 0u) return true;
+    return false;
+}
+
+static bool wait_output_full(void) {
+    for (uint32_t i = 0; i < 100000u; ++i)
+        if ((inb(KBD_STATUS) & 1u) != 0u) return true;
+    return false;
+}
+
+static bool command(uint8_t value) {
+    if (!wait_input_empty()) return false;
+    outb(KBD_DATA, value);
+    if (!wait_output_full()) return false;
+    return inb(KBD_DATA) == 0xfau;
+}
+
+bool aether_keyboard_init(void) {
+    if (inb(KBD_STATUS) == 0xffu) return false;
+    if (!wait_input_empty()) return false;
+    outb(KBD_COMMAND, 0xadu); /* Disable port 1 while configuring it. */
+    for (uint32_t i = 0; i < 32u && (inb(KBD_STATUS) & 1u); ++i)
+        (void)inb(KBD_DATA);
+    if (!wait_input_empty()) return false;
+    outb(KBD_COMMAND, 0x20u);
+    if (!wait_output_full()) return false;
+    uint8_t config = inb(KBD_DATA);
+    if (config == 0xffu) return false;
+    config = (uint8_t)((config | 1u | 0x40u) & (uint8_t)~0x10u);
+    if (!wait_input_empty()) return false;
+    outb(KBD_COMMAND, 0x60u);
+    if (!wait_input_empty()) return false;
+    outb(KBD_DATA, config);
+    if (!wait_input_empty()) return false;
+    outb(KBD_COMMAND, 0xaeu);
+    if (!command(0xf5u) || !command(0xf4u)) return false;
+    return true;
+}
+
+static uint8_t translate(uint8_t code) {
+    static const char plain[128] = {
+        [0x02]='1',[0x03]='2',[0x04]='3',[0x05]='4',[0x06]='5',[0x07]='6',
+        [0x08]='7',[0x09]='8',[0x0a]='9',[0x0b]='0',[0x0c]='-',[0x0d]='=',
+        [0x0e]=8,[0x0f]='\t',[0x10]='q',[0x11]='w',[0x12]='e',[0x13]='r',
+        [0x14]='t',[0x15]='y',[0x16]='u',[0x17]='i',[0x18]='o',[0x19]='p',
+        [0x1a]='[',[0x1b]=']',[0x1c]='\n',[0x1e]='a',[0x1f]='s',[0x20]='d',
+        [0x21]='f',[0x22]='g',[0x23]='h',[0x24]='j',[0x25]='k',[0x26]='l',
+        [0x27]=';',[0x28]='\'',[0x29]='`',[0x2b]='\\',[0x2c]='z',[0x2d]='x',
+        [0x2e]='c',[0x2f]='v',[0x30]='b',[0x31]='n',[0x32]='m',[0x33]=',',
+        [0x34]='.',[0x35]='/',[0x37]='*',[0x39]=' ',
+    };
+    static const char shifted[128] = {
+        [0x02]='!',[0x03]='@',[0x04]='#',[0x05]='$',[0x06]='%',[0x07]='^',
+        [0x08]='&',[0x09]='*',[0x0a]='(',[0x0b]=')',[0x0c]='_',[0x0d]='+',
+        [0x0e]=8,[0x0f]='\t',[0x10]='Q',[0x11]='W',[0x12]='E',[0x13]='R',
+        [0x14]='T',[0x15]='Y',[0x16]='U',[0x17]='I',[0x18]='O',[0x19]='P',
+        [0x1a]='{',[0x1b]='}',[0x1c]='\n',[0x1e]='A',[0x1f]='S',[0x20]='D',
+        [0x21]='F',[0x22]='G',[0x23]='H',[0x24]='J',[0x25]='K',[0x26]='L',
+        [0x27]=':',[0x28]='"',[0x29]='~',[0x2b]='|',[0x2c]='Z',[0x2d]='X',
+        [0x2e]='C',[0x2f]='V',[0x30]='B',[0x31]='N',[0x32]='M',[0x33]='<',
+        [0x34]='>',[0x35]='?',[0x37]='*',[0x39]=' ',
+    };
+    char c = (shift ^ caps_lock) ? shifted[code] : plain[code];
+    if (code >= 0x02u && code <= 0x0du) c = shift ? shifted[code] : plain[code];
+    return c > 0 ? (uint8_t)c : 0u;
+}
+
+bool aether_keyboard_handle_irq(void) {
+    bool received = false;
+    for (uint32_t drained = 0; drained < 16u && (inb(KBD_STATUS) & 1u); ++drained) {
+        uint8_t scan = inb(KBD_DATA);
+        if (scan == 0xe0u) { extended = true; continue; }
+        bool released = (scan & 0x80u) != 0u;
+        uint8_t code = (uint8_t)(scan & 0x7fu);
+        if (extended) { extended = false; continue; }
+        if (code == 0x2au || code == 0x36u) { shift = !released; continue; }
+        if (code == 0x3au && !released) { caps_lock = !caps_lock; continue; }
+        if (released) continue;
+        uint8_t c = translate(code);
+        if (!c) continue;
+        uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
+        if (next != read_at) {
+            buffer[write_at] = c;
+            write_at = next;
+            ++key_count;
+            received = true;
+        }
+    }
+    return received;
+}
+
+bool aether_keyboard_try_read_byte(uint8_t *value) {
+    if (!value || read_at == write_at) return false;
+    *value = buffer[read_at];
+    read_at = (uint16_t)((read_at + 1u) % KBD_BUFFER_SIZE);
+    return true;
+}
+
+uint64_t aether_keyboard_key_count(void) { return key_count; }

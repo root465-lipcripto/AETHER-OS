@@ -1,5 +1,6 @@
 #include "task.h"
 #include "uart.h"
+#include "keyboard.h"
 #include "aex.h"
 #include "afs.h"
 #include "heap.h"
@@ -538,7 +539,7 @@ struct aether_exception_frame *aether_task_timer_tick(
     return next < 0 ? frame : switch_to(next);
 }
 
-void aether_task_uart_rx_ready(void) {
+void aether_task_console_input_ready(void) {
     if (!prepared) return;
     for (uint32_t i = 0; i < TASK_COUNT; ++i) {
         if (tasks[i].state == TASK_BLOCKED &&
@@ -591,6 +592,9 @@ static struct aether_exception_frame *switch_to(int32_t next) {
         tasks[current_task].state = TASK_READY;
     if (next < 0) {
         if (task_blocks_remain()) {
+            /* The idle CPU reuses its stack for IRQ frames. Rebuild this
+               synthetic IRET frame before each transition back to idle. */
+            prepare_idle_frame();
 #if AETHER_TEST_INPUT_BLOCK == 1
             static const char marker[] = "AETHER TEST KERNEL IDLE\n";
             for (size_t i = 0; i < sizeof(marker) - 1u; ++i)
@@ -713,7 +717,8 @@ struct aether_exception_frame *aether_task_dispatch(
             current->console_read_active = true;
             while (length < capacity) {
                 uint8_t value;
-                if (!aether_uart_try_read_byte(&value)) {
+                if (!aether_uart_try_read_byte(&value) &&
+                    !aether_keyboard_try_read_byte(&value)) {
                     if (frame->rip < 2u ||
                         !user_range(current, frame->rip - 2u, 2u, false)) {
                         current->console_read_active = false;

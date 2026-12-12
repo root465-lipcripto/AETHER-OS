@@ -11,6 +11,7 @@
 #include "virtio_blk.h"
 #include "afs.h"
 #include "uart.h"
+#include "keyboard.h"
 #include "framebuffer.h"
 
 #define VGA_WIDTH 80u
@@ -55,7 +56,7 @@ static void serial_init(void) {
 
 #if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
 static void timer_init(void) {
-    /* Remap the PIC; enable only PIT IRQ0 and COM1 receive IRQ4. */
+    /* Remap the PIC; enable PIT, PS/2 keyboard when present, and COM1 RX. */
     __asm__ volatile("cli" ::: "memory");
     outb(0x21u, 0xffu);
     outb(0xa1u, 0xffu);
@@ -75,7 +76,8 @@ static void timer_init(void) {
     outb(0x80u, 0u);
     outb(0xa1u, 0x01u);
     outb(0x80u, 0u);
-    outb(0x21u, 0xeeu);
+    bool keyboard_ready = aether_keyboard_init();
+    outb(0x21u, keyboard_ready ? 0xecu : 0xeeu);
     outb(0xa1u, 0xffu);
     outb(0x43u, 0x36u);
     uint16_t divisor = 11932u;
@@ -196,6 +198,7 @@ extern uint64_t aether_gdt_start[];
 extern uint64_t aether_tss_descriptor[];
 extern uintptr_t aether_exception_link_addresses[];
 extern uintptr_t aether_uart_link_address[];
+extern uintptr_t aether_keyboard_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -265,6 +268,16 @@ void aether_install_exceptions(void) {
     idt[36].offset_middle = (uint16_t)(uart_address >> 16);
     idt[36].offset_high = (uint32_t)(uart_address >> 32);
     idt[36].reserved = 0;
+
+    uintptr_t keyboard_address = image_base +
+        (aether_keyboard_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[33].offset_low = (uint16_t)keyboard_address;
+    idt[33].selector = 0x08u;
+    idt[33].ist = 0;
+    idt[33].attributes = 0x8eu;
+    idt[33].offset_middle = (uint16_t)(keyboard_address >> 16);
+    idt[33].offset_high = (uint32_t)(keyboard_address >> 32);
+    idt[33].reserved = 0;
 
     uintptr_t syscall_address = image_base +
         (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
@@ -367,9 +380,21 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
 
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
+    if (frame->vector == 33u) {
+        bool received = aether_keyboard_handle_irq();
+        if (received) aether_task_console_input_ready();
+        outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ1. */
+        struct aether_exception_frame *next = aether_task_idle_wake(frame);
+        if (!next) return 0;
+        if (next != frame && (next->cs & 3u) == 3u) {
+            ring3_active_space = aether_task_address_space();
+            tss.rsp0 = aether_task_kernel_stack_top();
+        }
+        return (uint64_t)(uintptr_t)next;
+    }
     if (frame->vector == 36u) {
         bool received = aether_uart_handle_irq();
-        if (received) aether_task_uart_rx_ready();
+        if (received) aether_task_console_input_ready();
         outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ4. */
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
@@ -945,6 +970,9 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 }
                 serial_puts("AETHER UART IRQ4 bytes=");
                 serial_put_u64(aether_uart_rx_byte_count());
+                serial_puts("\n");
+                serial_puts("AETHER PS2 IRQ1 keys=");
+                serial_put_u64(aether_keyboard_key_count());
                 serial_puts("\n");
                 serial_puts("AETHER AFS user session ended\n");
             }
