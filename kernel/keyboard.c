@@ -84,8 +84,11 @@ static uint8_t translate(uint8_t code) {
         [0x2e]='C',[0x2f]='V',[0x30]='B',[0x31]='N',[0x32]='M',[0x33]='<',
         [0x34]='>',[0x35]='?',[0x37]='*',[0x39]=' ',
     };
-    char c = (shift ^ caps_lock) ? shifted[code] : plain[code];
-    if (code >= 0x02u && code <= 0x0du) c = shift ? shifted[code] : plain[code];
+    bool letter = (code >= 0x10u && code <= 0x19u) ||
+                  (code >= 0x1eu && code <= 0x26u) ||
+                  (code >= 0x2cu && code <= 0x32u);
+    bool use_shift = letter ? (shift ^ caps_lock) : shift;
+    char c = use_shift ? shifted[code] : plain[code];
     return c > 0 ? (uint8_t)c : 0u;
 }
 
