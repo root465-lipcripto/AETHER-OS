@@ -377,6 +377,7 @@ def main() -> int:
                 key("q")
                 wait_serial(b"AETHER USER WINDOW CLIENT EXIT KEY RECEIVED", 5,
                             client_number)
+                time.sleep(0.1)
                 wait_pixel_value(333, 223, (12, 19, 31))
                 serial.sendall(b"reap\n")
                 wait_serial(b"reaped exited children", 8, client_number)
