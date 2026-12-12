@@ -186,6 +186,33 @@ _start:
     testq %rax, %rax
     jle .Lstart_failed
     movq %rax, %r15
+    /* When the optional compositor is running, bootstrap each interactive
+       AEX with its handle and grant only the two IPC send directions. */
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq (%rdi), %rsi
+    testq %rsi, %rsi
+    jz .Lstart_record_child
+    movq $25, %rax
+    movq %rsi, %rdi
+    movq %r15, %rsi
+    int $0x80
+    testq %rax, %rax
+    jne .Lstart_compositor_failed
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq (%rdi), %rsi
+    movq $25, %rax
+    movq %r15, %rdi
+    int $0x80
+    testq %rax, %rax
+    jne .Lstart_compositor_failed
+    movq $3, %rax
+    movq %r15, %rdi
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
+    movq $8, %rdx
+    int $0x80
+    cmpq $8, %rax
+    jne .Lstart_compositor_failed
+.Lstart_record_child:
     movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
     movq %r15, (%rdi,%rcx,8)
     incl %ecx
@@ -195,6 +222,13 @@ _start:
     movq $(start_ok_end - start_ok), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lstart_compositor_failed:
+    movq %r15, %rdi
+    movq $15, %rax
+    int $0x80
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq $0, (%rdi)
+    jmp .Lstart_failed
 .Lstart_failed:
     movabsq $0x0000000100050000 + (start_error - data_start), %rdi
     movq $(start_error_end - start_error), %rsi
@@ -218,6 +252,11 @@ _start:
     jz .Lwait_next
     movl $1, %r15d
 .Lwait_next:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
+    cmpq (%rsi), %rdi
+    jne .Lwait_next_advance
+    movq $0, (%rsi)
+.Lwait_next_advance:
     incl %r12d
     jmp .Lwait_loop
 .Lwait_done:
@@ -249,7 +288,8 @@ _start:
     jz .Lwait_failed
     decl %r15d
     movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
-    movq (%rdi,%r15,8), %rdi
+    movq (%rdi,%r15,8), %r13
+    movq %r13, %rdi
     movq $12, %rax
     int $0x80
     cmpq $1, %rax
@@ -267,6 +307,11 @@ _start:
 .Lwait_selected_error_result:
     movl $1, %r14d
 .Lwait_selected_remove:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq (%rdi), %r13
+    jne .Lwait_selected_remove_handles
+    movq $0, (%rdi)
+.Lwait_selected_remove_handles:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %ecx
     movl %r15d, %edx
@@ -299,7 +344,8 @@ _start:
     jz .Lstop_failed
     decl %r15d
     movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
-    movq (%rdi,%r15,8), %rdi
+    movq (%rdi,%r15,8), %r13
+    movq %r13, %rdi
     movq $15, %rax
     int $0x80
     testq %rax, %rax
@@ -324,6 +370,11 @@ _start:
     incl %edx
     jmp .Lstop_selected_shift
 .Lstop_selected_shrink:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq (%rdi), %r13
+    jne .Lstop_selected_shrink_handles
+    movq $0, (%rdi)
+.Lstop_selected_shrink_handles:
     decl %ecx
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl %ecx, (%rdi)
@@ -419,6 +470,11 @@ _start:
     movq (%rdi,%r12,8), %rdi
     movq $11, %rax
     int $0x80
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
+    cmpq (%rsi), %rdi
+    jne .Lreap_wait_done
+    movq $0, (%rsi)
+.Lreap_wait_done:
     testq %rax, %rax
     jz .Lreap_shift_setup
     movl $1, %r14d
@@ -612,6 +668,19 @@ _start:
     incl %ecx
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl %ecx, (%rdi)
+    movq %r12, %rcx
+    subq %r14, %rcx
+    cmpq $10, %rcx
+    jne .Lservices_report_started
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    addq %r14, %rdi
+    movabsq $0x0000000100050000 + (compositor_name - data_start), %rsi
+    movq $10, %rcx
+    repe cmpsb
+    jne .Lservices_report_started
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq %r15, (%rdi)
+.Lservices_report_started:
     movabsq $0x0000000100050000 + (service_started - data_start), %rdi
     movq $(service_started_end - service_started), %rsi
     call .Lwrite
@@ -725,6 +794,11 @@ child_count:
 .balign 8
 child_handles:
 .quad 0, 0, 0, 0
+.balign 8
+compositor_handle:
+.quad 0
+compositor_name:
+.ascii "compositor"
 cmd_status:
 .ascii "status"
 status_empty:

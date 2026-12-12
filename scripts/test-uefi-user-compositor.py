@@ -73,18 +73,37 @@ def main() -> int:
     programs = (
         ("compositor_service.c", "compositor.aex", "compositor", "compositor"),
         ("window_demo_client.c", "window-demo.aex", "window-demo", "window-demo"),
-        ("compositor_test_manager.c", "init.aex", "init.aex", "init"),
     )
     for source, output, _, name in programs:
         subprocess.run([str(ROOT / "scripts/build-aex-c.sh"),
                         str(ROOT / "userspace" / source),
                         str(output_dir / output), name], check=True)
 
+    init_object = output_dir / "init.o"
+    init_code = output_dir / "init.code"
+    init_data = output_dir / "init.data"
+    subprocess.run(["as", "--64", "-o", str(init_object), str(ROOT / "examples/init.S")],
+                   check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
+                    str(init_object), str(init_code)], check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.data",
+                    str(init_object), str(init_data)], check=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/aex.py"), "pack",
+                    str(output_dir / "init.aex"), "--code", str(init_code),
+                    "--data", str(init_data), "--bss-size", "0",
+                    "--stack-pages", "2"], check=True, stdout=subprocess.DEVNULL)
+    services_config = output_dir / "services.cfg"
+    services_config.write_bytes(b"compositor\n")
+
     subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "format",
                     str(image), "--size-mib", "1"], check=True, stdout=subprocess.DEVNULL)
     for _, output, image_name, _ in programs:
         subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
                         str(image), image_name, str(output_dir / output)], check=True,
+                       stdout=subprocess.DEVNULL)
+    for image_name in ("init.aex", "services.cfg"):
+        subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
+                        str(image), image_name, str(output_dir / image_name)], check=True,
                        stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "check", str(image)],
                    check=True)
@@ -174,7 +193,10 @@ def main() -> int:
                 return path.read_bytes()
 
             wait_serial(b"AETHER AFS user session started", 25)
+            wait_serial(b"service started", 10)
             wait_serial(b"AETHER USER COMPOSITOR SERVICE READY", 10)
+            wait_serial(b"aether> ", 10)
+            serial.sendall(b"start window-demo\n")
             wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10)
             data = capture(screenshot)
             header, pixel_offset = ppm_header(data)
@@ -189,8 +211,11 @@ def main() -> int:
             require(pixel(data, pixel_offset, 322, 282, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
 
+            serial.sendall(b"stop 1\n")
+            wait_serial(b"child stopped", 8)
+            serial.sendall(b"reap\n")
+            wait_serial(b"reaped exited children", 8)
             serial.sendall(b"exit\n")
-            wait_serial(b"AETHER USER DISPLAY MANAGER STOPPED", 8)
             wait_serial(b"AETHER AFS user session ended", 8)
             require(b"AETHER IPC blocking receives=" in output,
                     "kernel did not report IPC blocking receive accounting")
