@@ -69,6 +69,7 @@ if ! rg -q '^Physical pages managed: [1-9][0-9]*\r?$' "$log" ||
    ! rg -q '^Address-space isolation self-test: PASS\r?$' "$log" ||
    ! rg -q '^Kernel NX and region lifecycle self-test: PASS\r?$' "$log" ||
    ! rg -q '^Kernel heap self-test: PASS\r?$' "$log" ||
+   ! rg -q '^2D compositor clipping and alpha self-test: PASS\r?$' "$log" ||
    ! rg -q '^Ring 3 NX, isolation, syscall, and stack-guard self-test: PASS\r?$' "$log" ||
    ! rg -q '^Cooperative task switching and isolated IPC self-test: PASS\r?$' "$log" ||
    ! rg -q '^AETHER CPL3 console write: PASS\r?$' "$log"; then

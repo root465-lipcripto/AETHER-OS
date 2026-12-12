@@ -13,6 +13,7 @@
 #include "uart.h"
 #include "keyboard.h"
 #include "framebuffer.h"
+#include "compositor.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -866,6 +867,15 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Kernel heap self-test: PASS\n");
+            uint32_t compositor_selftest_error = aether_compositor_selftest();
+            if (compositor_selftest_error != 0) {
+                serial_puts("AETHER 2D COMPOSITOR SELFTEST FAILED\n");
+                serial_puts("AETHER 2D COMPOSITOR SELFTEST CODE=");
+                serial_put_u64(compositor_selftest_error);
+                serial_puts("\n");
+                kernel_halt();
+            }
+            serial_puts("2D compositor clipping and alpha self-test: PASS\n");
             if (!ring3_selftest()) {
                 serial_puts("AETHER RING-3 SELFTEST FAILED\n");
                 kernel_halt();

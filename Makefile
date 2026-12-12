@@ -7,6 +7,8 @@ test: build afs-test aex-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 129*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/compositor.c tests/test_compositor.c -o build/test-compositor
+	./build/test-compositor
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/memory.c tests/test_memory.c -o build/test-memory
 	./build/test-memory
 
