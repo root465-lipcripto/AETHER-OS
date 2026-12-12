@@ -96,6 +96,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-keyboard.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/mouse.c" \
+    -o "$BUILD/kernel-mouse.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
 ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
@@ -105,7 +109,8 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
-    "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" "$BUILD/kernel-afs.o"
+    "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
+    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

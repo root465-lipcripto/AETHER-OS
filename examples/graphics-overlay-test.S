@@ -38,6 +38,59 @@ _start:
     movabsq $0x0000000100050000 + (presented - data_start), %rdi
     movq $(presented_end - presented), %rsi
     int $0x80
+
+    movabsq $0x0000000100050000 + (mouse_event - data_start), %r13
+    movq $21, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $-11, %rax
+    jne .Lfail
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (mouse_ready - data_start), %rdi
+    movq $(mouse_ready_end - mouse_ready), %rsi
+    int $0x80
+
+.Lmouse_move_wait:
+    movq $21, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $-11, %rax
+    je .Lmouse_move_yield
+    cmpq $1, %rax
+    jne .Lfail
+    movswq (%r13), %rax
+    testq %rax, %rax
+    jle .Lmouse_move_yield
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (mouse_move - data_start), %rdi
+    movq $(mouse_move_end - mouse_move), %rsi
+    int $0x80
+    jmp .Lmouse_button_wait
+.Lmouse_move_yield:
+    movq $2, %rax
+    int $0x80
+    jmp .Lmouse_move_wait
+
+.Lmouse_button_wait:
+    movq $21, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $-11, %rax
+    je .Lmouse_button_yield
+    cmpq $1, %rax
+    jne .Lfail
+    testb $1, 4(%r13)
+    jz .Lmouse_button_yield
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (mouse_left - data_start), %rdi
+    movq $(mouse_left_end - mouse_left), %rsi
+    int $0x80
+    jmp .Lwindow_open
+.Lmouse_button_yield:
+    movq $2, %rax
+    int $0x80
+    jmp .Lmouse_button_wait
+
 .Lwindow_open:
     pause
     jmp .Lwindow_open
@@ -58,9 +111,20 @@ data_start:
 presented:
 .ascii "AETHER SECOND GRAPHICS SURFACE PRESENTED\n"
 presented_end:
+mouse_ready:
+.ascii "AETHER OVERLAY MOUSE READY\n"
+mouse_ready_end:
+mouse_move:
+.ascii "AETHER OVERLAY MOUSE MOVE RECEIVED\n"
+mouse_move_end:
+mouse_left:
+.ascii "AETHER OVERLAY MOUSE LEFT RECEIVED\n"
+mouse_left_end:
 failed:
 .ascii "AETHER OVERLAY GRAPHICS TEST FAILED\n"
 failed_end:
 .balign 16
 pixels:
 .skip 1024, 0
+mouse_event:
+.skip 8, 0

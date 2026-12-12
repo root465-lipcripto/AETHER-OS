@@ -120,10 +120,11 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a bounded ordered-layer compositor core with alpha blending and clipping.
 - [x] Expose one bounded, kernel-owned graphics surface per AEX task; validate copied updates, UEFI composition, ownership, and task-exit cleanup.
 - [x] Route translated PS/2 keyboard input to the foreground GOP surface owner and prevent the shell from consuming those bytes.
+- [x] Enable the optional PS/2 auxiliary device and route relative movement/button events to the foreground surface owner.
 - Add an isolated compositor service and window protocol, including input routing and damage tracking.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 
-**Acceptance so far:** `make test` verifies ordered ARGB surface composition, alpha blending, edge clipping, stride padding, and invalid-layer rejection. `make runtime-console-test` creates multiple AEX surfaces, exercises invalid syscall inputs, checks opaque, blended, and transparent pixels, confirms the covered task gets `-EACCES`, verifies translated PS/2 events stay bound to the task focused when each key arrived, and checks surface restoration after stopping the overlay. Surface buffers are kernel-owned copies; BIOS has no GOP support. The console still writes directly to the framebuffer, and there is no mouse input, window protocol, damage tracking, or separate compositor service. The caret is static, color support is limited to basic SGR foreground/background and reset, and physical framebuffer memory types and displays remain unverified.
+**Acceptance so far:** `make test` verifies ordered ARGB surface composition, alpha blending, edge clipping, stride padding, and invalid-layer rejection. `make runtime-console-test` creates multiple AEX surfaces, checks composition and focus ownership, verifies keyboard delivery and no reassignment of queued events, then injects QMP relative mouse movement and a left click and checks the event data in ring 3. Stopping the overlay restores the lower surface. Surface buffers are kernel-owned copies; BIOS has no GOP support. The console still writes directly to the framebuffer, and there is no cursor, window protocol, damage tracking, or separate compositor service. The caret is static, color support is limited to basic SGR foreground/background and reset, and physical framebuffer memory types and displays remain unverified.
 
 ## Milestone 8 — Networking and secure updates
 

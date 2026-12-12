@@ -1,6 +1,7 @@
 #include "task.h"
 #include "uart.h"
 #include "keyboard.h"
+#include "mouse.h"
 #include "framebuffer.h"
 #include "compositor.h"
 #include "aex.h"
@@ -709,6 +710,7 @@ static struct aether_exception_frame *switch_to(int32_t next) {
 
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
     if (task->handle != 0) aether_keyboard_discard_owner(task->handle);
+    if (task->handle != 0) aether_mouse_discard_owner(task->handle);
     if (!release_graphics_surface(task)) cleanup_succeeded = false;
     task->mailbox.full = false;
     task->exit_value = exit_value;
@@ -1286,6 +1288,26 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = aether_keyboard_try_read_byte(current->handle, &value) ? value :
                 (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
         }
+        return frame;
+    }
+    case AETHER_SYSCALL_INPUT_MOUSE_READ: {
+        if (graphics_foreground_task() != current_task) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        if (!user_range(current, frame->rdi, sizeof(struct aether_mouse_event), true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            return frame;
+        }
+        struct aether_mouse_event event;
+        if (!aether_mouse_try_read_event(current->handle, &event)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            return frame;
+        }
+        volatile uint8_t *destination = (volatile uint8_t *)(uintptr_t)frame->rdi;
+        const uint8_t *source = (const uint8_t *)&event;
+        for (size_t i = 0; i < sizeof(event); ++i) destination[i] = source[i];
+        frame->rax = 1;
         return frame;
     }
     default:

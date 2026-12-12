@@ -28,6 +28,7 @@
 #define AETHER_SYSCALL_SURFACE_PRESENT 18u
 #define AETHER_SYSCALL_SURFACE_DESTROY 19u
 #define AETHER_SYSCALL_INPUT_KEY_READ 20u
+#define AETHER_SYSCALL_INPUT_MOUSE_READ 21u
 #define AETHER_TASK_EXIT_TERMINATED ((uint64_t)-(int64_t)125)
 #define AETHER_TASK_STATUS_READY 1u
 #define AETHER_TASK_STATUS_RUNNING 2u
@@ -47,6 +48,13 @@ struct aether_task_file_cap {
     char name[AETHER_TASK_FILE_CAP_NAME_MAX];
     uint32_t name_length;
     uint32_t rights;
+};
+
+struct aether_mouse_event {
+    int16_t delta_x;
+    int16_t delta_y;
+    uint8_t buttons;
+    uint8_t reserved[3];
 };
 #define AETHER_SYSCALL_MAX_WRITE 256u
 #define AETHER_SYSCALL_MAX_READ 128u

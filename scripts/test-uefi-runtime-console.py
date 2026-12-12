@@ -198,6 +198,12 @@ def main() -> int:
                 require("return" in qmp_read(), f"QMP rejected key {name}")
                 time.sleep(0.16)
 
+            def pointer(events: list[dict]) -> None:
+                message = {"execute": "input-send-event", "arguments": {"events": events}}
+                qmp_stream.write(json.dumps(message).encode() + b"\r\n")
+                require("return" in qmp_read(), "QMP rejected pointer input")
+                time.sleep(0.16)
+
             def capture(path: Path) -> bytes:
                 hmp = {"execute": "human-monitor-command", "arguments": {
                     "command-line": f"screendump {path}"}}
@@ -271,6 +277,7 @@ def main() -> int:
             serial.sendall(b"start graphics-overlay.aex\n")
             wait_serial(b"AETHER SECOND GRAPHICS SURFACE PRESENTED", 8.0)
             wait_serial(b"AETHER BACKGROUND INPUT DENIED", 5.0)
+            wait_serial(b"AETHER OVERLAY MOUSE READY", 5.0)
             multi_data = capture(multi_surface_screenshot)
             multi_header, multi_offset = ppm_header(multi_data)
             multi_width, multi_height, multi_maximum = map(int, multi_header[1:])
@@ -287,6 +294,15 @@ def main() -> int:
                     (12, 19, 31), "transparent surface pixel changed the desktop")
             require(pixel(multi_data, multi_offset, 305, 125, width, height) ==
                     (255, 255, 0), "foreground graphics surface was not composed")
+
+            pointer([
+                {"type": "rel", "data": {"axis": "x", "value": 8}},
+                {"type": "rel", "data": {"axis": "y", "value": 0}},
+            ])
+            wait_serial(b"AETHER OVERLAY MOUSE MOVE RECEIVED", 5.0)
+            pointer([{"type": "btn", "data": {"down": True, "button": "left"}}])
+            wait_serial(b"AETHER OVERLAY MOUSE LEFT RECEIVED", 5.0)
+            pointer([{"type": "btn", "data": {"down": False, "button": "left"}}])
 
             key("z")
             serial.sendall(b"stop 2\n")
@@ -356,6 +372,10 @@ def main() -> int:
                     "UART byte count did not match the scroll and exit commands")
             require(b"AETHER PS2 IRQ1 keys=10" in output,
                     "PS/2 key count did not include both translated input events")
+            mouse_marker = b"AETHER PS2 IRQ12 packets="
+            require(mouse_marker in output, "PS/2 mouse packet count was not reported")
+            packet_count = int(output.split(mouse_marker, 1)[1].splitlines()[0])
+            require(packet_count >= 3, "QMP movement and button packets did not reach IRQ12")
     except Exception as error:
         print(f"UEFI runtime-console test failed: {error}", file=sys.stderr)
         if output:

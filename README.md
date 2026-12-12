@@ -20,7 +20,7 @@ The project is being built as a long-running system, with small milestones that 
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
 | UEFI GOP console | Versioned boot-info v2 handoff, bounded RGBX/BGRX validation, static boot screen, caret, 16-color ANSI SGR, and scrolling ring-3 text console | `make runtime-console-test` checks text, caret, color, and scrolling pixels under OVMF; physical displays remain untested |
-| AEX graphics surfaces | One kernel-owned surface per task; copied ARGB updates, ordered UEFI composition, foreground PS/2 keyboard focus, automatic cleanup | UEFI EPYC-v4 QEMU checks pixels, focus denial/delivery, and removal after stop; BIOS and physical displays unsupported |
+| AEX graphics and input | One kernel-owned surface per task; copied ARGB updates; foreground PS/2 keyboard and relative mouse events | UEFI EPYC-v4 QEMU checks composition, input focus/delivery, and surface cleanup; no cursor, BIOS GOP, or physical-display proof |
 | Console input | Buffered COM1 IRQ4 and optional PS/2 IRQ1 with translated set-1 US keyboard input | BIOS QEMU QMP test enters `version` and `exit` from keyboard and verifies IRQ1 counts; physical keyboards remain untested |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
@@ -58,7 +58,7 @@ make afs-test # host-side AFS image format and corruption checks
 make aex-test # host and kernel AEX v1 image validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malformed-image rejection
 make user-session-test # serial/keyboard shell, concurrent AEX control, service startup, and fallback cases
-make runtime-console-test # UEFI GOP text and AEX graphics surfaces, lifetime cleanup, and QEMU pixel checks
+make runtime-console-test # UEFI GOP text, AEX surfaces, PS/2 keyboard/mouse events, cleanup, and QEMU pixels
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:
