@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU="${AETHER_QEMU:-qemu-system-x86_64}"
+CPU="${AETHER_QEMU_CPU:-qemu64}"
 CODE="${AETHER_OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}"
 VARS="${AETHER_OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}"
 for f in "$CODE" "$VARS"; do
@@ -19,7 +20,7 @@ log="$ROOT/build/uefi-qemu-smoke.log"
 debug="$ROOT/build/uefi-debug.log"
 : > "$debug"
 set +e
-timeout 20s "$QEMU" -machine q35 -cpu qemu64 -m 256M \
+timeout 20s "$QEMU" -machine q35 -cpu "$CPU" -m 256M \
     -drive "if=pflash,unit=0,format=raw,readonly=on,file=$CODE" \
     -drive "if=pflash,unit=1,format=raw,file=$ROOT/build/OVMF_VARS.test.fd" \
     -drive "format=raw,file=$ROOT/build/AETHER-UEFI.img,if=ide" \
@@ -105,7 +106,7 @@ run_rejection_case() {
     : > "$debug_log"
 
     set +e
-    timeout 12s "$QEMU" -machine q35 -cpu qemu64 -m 256M \
+    timeout 12s "$QEMU" -machine q35 -cpu "$CPU" -m 256M \
         -drive "if=pflash,unit=0,format=raw,readonly=on,file=$CODE" \
         -drive "if=pflash,unit=1,format=raw,file=$test_dir/OVMF_VARS.$case_name.fd" \
         -drive "format=raw,file=$disk,if=ide" \

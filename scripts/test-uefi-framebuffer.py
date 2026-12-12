@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
+QEMU_CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
 CODE = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
 VARS = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
 
@@ -63,7 +64,7 @@ def main():
 
     process = subprocess.Popen(
         [
-            qemu_path, "-machine", "q35", "-cpu", "qemu64", "-m", "256M",
+            qemu_path, "-machine", "q35", "-cpu", QEMU_CPU, "-m", "256M",
             "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={CODE}",
             "-drive", f"if=pflash,unit=1,format=raw,file={variable_copy}",
             "-drive", f"format=raw,file={BUILD / 'AETHER-UEFI.img'},if=ide",

@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
+QEMU_CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
 OVMF_CODE = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
 OVMF_VARS = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
 
@@ -85,7 +86,7 @@ def main() -> int:
     build_afs(image, suffix)
     shutil.copyfile(OVMF_VARS, vars_copy)
     qemu_command = [
-        str(qemu), "-machine", "q35", "-cpu", "qemu64", "-m", "256M",
+        str(qemu), "-machine", "q35", "-cpu", QEMU_CPU, "-m", "256M",
         "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={OVMF_CODE}",
         "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}",
         "-drive", f"format=raw,file={bios_image},if=ide",
@@ -226,7 +227,7 @@ def main() -> int:
             serial.sendall(b"help\n" * help_count)
             expected_help_lines = help_count
             deadline = time.monotonic() + 10.0
-            help_marker = b"help version ls cat FILE"
+            help_marker = b"help version ls cat FILE run FILE start FILE status reap wait N stop N exit"
             while output.count(help_marker) < expected_help_lines and time.monotonic() < deadline:
                 serial.settimeout(0.2)
                 try:
@@ -239,6 +240,19 @@ def main() -> int:
                     logfile.flush()
             require(output.count(help_marker) >= expected_help_lines,
                     "shell did not produce the repeated output needed to test scrolling")
+            while output.lower().count(b"aether>") < expected_help_lines + 3 and \
+                    time.monotonic() < deadline:
+                serial.settimeout(0.2)
+                try:
+                    chunk = serial.recv(4096)
+                except TimeoutError:
+                    continue
+                if chunk:
+                    output.extend(chunk)
+                    logfile.write(chunk)
+                    logfile.flush()
+            require(output.lower().count(b"aether>") >= expected_help_lines + 3,
+                    "shell did not return to the prompt after the scrolling output")
             scroll_data = capture(scroll_screenshot)
             scroll_header, scroll_offset = ppm_header(scroll_data)
             scroll_width, scroll_height, scroll_maximum = map(int, scroll_header[1:])

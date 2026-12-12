@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU="${AETHER_QEMU:-qemu-system-x86_64}"
+CPU="${AETHER_QEMU_CPU:-qemu64}"
 if [[ "$QEMU" == */* ]]; then
     [[ -x "$QEMU" ]] || { echo "QEMU executable not found: $QEMU" >&2; exit 127; }
 elif ! command -v "$QEMU" >/dev/null 2>&1; then
@@ -15,7 +16,7 @@ if [[ -n "${AETHER_BIOS:-}" ]]; then
     qemu_args+=( -bios "$AETHER_BIOS" )
 fi
 set +e
-timeout 8s "$QEMU" "${qemu_args[@]}" -machine pc -cpu qemu64 -m 256M \
+timeout 8s "$QEMU" "${qemu_args[@]}" -machine pc -cpu "$CPU" -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$log" 2>&1
 status=$?
@@ -74,7 +75,7 @@ image_path.write_bytes(image)
 PY
 : > "$debug_log"
 set +e
-timeout 12s "$QEMU" "${qemu_args[@]}" -machine pc -cpu qemu64 -m 256M \
+timeout 12s "$QEMU" "${qemu_args[@]}" -machine pc -cpu "$CPU" -m 256M \
     -drive "format=raw,file=$bad_image,if=ide" \
     -display none -serial stdio -monitor none -debugcon "file:$debug_log" \
     -global isa-debugcon.iobase=0xe9 -no-reboot -no-shutdown >"$ROOT/build/qemu-corrupt-serial.log" 2>&1 &
