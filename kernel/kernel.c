@@ -956,6 +956,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_puts("AETHER AFS user session could not start\n");
                 kernel_halt();
             } else {
+                aether_framebuffer_console_start();
                 timer_init();
                 aether_task_set_user_interrupts(true);
 #if AETHER_TEST_INPUT_BLOCK == 1

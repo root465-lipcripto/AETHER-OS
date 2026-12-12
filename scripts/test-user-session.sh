@@ -121,7 +121,11 @@ printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_l
 
 run_log="$ROOT/build/user-session-run-qemu.log"
 set +e
-printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait 5\nreap\nwait\nstatus\nwait\nstart slow\nstart demo\nwait 2\nstatus\nreap\nstatus\nwait\nstart slow\nstop 1\nstart demo\nwait\n' | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+{
+    printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait 5\n'
+    sleep 0.3 # Let the four short children exit before testing nonblocking reap.
+    printf 'reap\nwait\nstatus\nwait\nstart slow\nstart demo\nwait 2\nstatus\nreap\nstatus\nwait\nstart slow\nstop 1\nstart demo\nwait\n'
+} | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
     -device virtio-blk-pci,drive=afs0,disable-modern=on \

@@ -9,6 +9,8 @@
 #define FB_CELL_WIDTH 12u
 #define FB_CELL_HEIGHT 18u
 #define FB_GLYPH_SCALE 2u
+#define FB_CONSOLE_TOP 100u
+#define FB_CONSOLE_MARGIN_BOTTOM 20u
 
 static volatile uint32_t *pixels;
 static uint32_t width;
@@ -16,6 +18,11 @@ static uint32_t height;
 static uint32_t stride;
 static uint32_t pixel_format;
 static bool ready;
+static bool console_ready;
+static size_t console_column;
+static size_t console_row;
+static size_t console_columns;
+static size_t console_rows;
 
 static const uint8_t font[37][7] = {
     {0,0,0,0,0,0,0},
@@ -108,6 +115,7 @@ bool aether_framebuffer_validate(const struct aether_boot_info *info) {
 
 bool aether_framebuffer_init(const struct aether_boot_info *info) {
     ready = false;
+    console_ready = false;
     if (!aether_framebuffer_validate(info)) return false;
     pixels = (volatile uint32_t *)(uintptr_t)info->framebuffer_address;
     width = info->framebuffer_width;
@@ -134,6 +142,107 @@ static void fill_rect(uint32_t x, uint32_t y, uint32_t rect_width,
         for (uint32_t column = 0; column < rect_width; ++column)
             line[column] = value;
     }
+}
+
+static void draw_console_cell(size_t column, size_t row, char value) {
+    uint32_t x = FB_MARGIN_X + (uint32_t)(column * FB_CELL_WIDTH);
+    uint32_t y = FB_CONSOLE_TOP + (uint32_t)(row * FB_CELL_HEIGHT);
+    uint32_t foreground = color(225, 235, 241);
+    uint32_t background = color(12, 19, 31);
+    fill_rect(x, y, FB_CELL_WIDTH, FB_CELL_HEIGHT, background);
+    const uint8_t *glyph = glyph_for(value);
+    for (uint32_t glyph_y = 0; glyph_y < 7u; ++glyph_y) {
+        for (uint32_t glyph_x = 0; glyph_x < 5u; ++glyph_x) {
+            if ((glyph[glyph_y] & (1u << (4u - glyph_x))) == 0) continue;
+            fill_rect(x + glyph_x * FB_GLYPH_SCALE,
+                      y + glyph_y * FB_GLYPH_SCALE,
+                      FB_GLYPH_SCALE, FB_GLYPH_SCALE, foreground);
+        }
+    }
+}
+
+static void console_scroll(void) {
+    if (!console_ready || console_rows == 0) return;
+    uint32_t left = FB_MARGIN_X;
+    uint32_t right = width > FB_MARGIN_X ? width - FB_MARGIN_X : width;
+    uint32_t bottom = FB_CONSOLE_TOP + (uint32_t)(console_rows * FB_CELL_HEIGHT);
+    for (uint32_t y = FB_CONSOLE_TOP; y + FB_CELL_HEIGHT < bottom; ++y) {
+        volatile uint32_t *destination = pixels + (uint64_t)y * stride + left;
+        volatile uint32_t *source = pixels + (uint64_t)(y + FB_CELL_HEIGHT) * stride + left;
+        for (uint32_t x = left; x < right; ++x)
+            destination[x - left] = source[x - left];
+    }
+    fill_rect(left, bottom - FB_CELL_HEIGHT, right - left, FB_CELL_HEIGHT,
+              color(12, 19, 31));
+    console_row = console_rows - 1u;
+}
+
+static void console_advance_row(void) {
+    console_column = 0;
+    if (++console_row >= console_rows) console_scroll();
+}
+
+void aether_framebuffer_console_start(void) {
+    console_ready = false;
+    if (!ready || width <= 2u * FB_MARGIN_X || height <= FB_CONSOLE_TOP +
+        FB_CONSOLE_MARGIN_BOTTOM) return;
+    fill_rect(0, 0, width, height, color(12, 19, 31));
+    fill_rect(0, 0, width, 8, color(47, 212, 194));
+    fill_rect(FB_MARGIN_X, 80u, width - 2u * FB_MARGIN_X, 2u,
+              color(47, 212, 194));
+    const char *title = "AETHER OS / CONSOLE";
+    uint32_t title_x = FB_MARGIN_X;
+    uint32_t title_y = 28u;
+    while (*title && title_x + FB_CELL_WIDTH <= width - FB_MARGIN_X) {
+        const uint8_t *glyph = glyph_for(*title++);
+        for (uint32_t gy = 0; gy < 7u; ++gy) {
+            for (uint32_t gx = 0; gx < 5u; ++gx) {
+                if ((glyph[gy] & (1u << (4u - gx))) == 0) continue;
+                fill_rect(title_x + gx * FB_GLYPH_SCALE,
+                          title_y + gy * FB_GLYPH_SCALE,
+                          FB_GLYPH_SCALE, FB_GLYPH_SCALE, color(47, 212, 194));
+            }
+        }
+        title_x += FB_CELL_WIDTH;
+    }
+    console_columns = (width - 2u * FB_MARGIN_X) / FB_CELL_WIDTH;
+    console_rows = (height - FB_CONSOLE_TOP - FB_CONSOLE_MARGIN_BOTTOM) /
+                   FB_CELL_HEIGHT;
+    if (console_columns == 0 || console_rows == 0) return;
+    console_column = 0;
+    console_row = 0;
+    console_ready = true;
+}
+
+void aether_framebuffer_console_putc(char value) {
+    if (!console_ready) return;
+    if (value == '\r') {
+        console_column = 0;
+        return;
+    }
+    if (value == '\n') {
+        console_advance_row();
+        return;
+    }
+    if (value == '\b') {
+        if (console_column != 0) --console_column;
+        else if (console_row != 0) {
+            --console_row;
+            console_column = console_columns - 1u;
+        }
+        draw_console_cell(console_column, console_row, ' ');
+        return;
+    }
+    if (value == '\t') {
+        size_t stop = (console_column + 4u) & ~(size_t)3u;
+        do {
+            aether_framebuffer_console_putc(' ');
+        } while (console_column != 0 && console_column < stop);
+        return;
+    }
+    if ((unsigned char)value < 0x20u || (unsigned char)value == 0x7fu) return;
+    draw_console_cell(console_column, console_row, value);
+    if (++console_column >= console_columns) console_advance_row();
 }
 
 void aether_framebuffer_clear(void) {

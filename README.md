@@ -19,7 +19,7 @@ The project is being built as a long-running system, with small milestones that 
 | AFS v1 | Host tools; root-file lookup/read and journaled create/replace from ring 3 | BIOS QEMU user-session boot, multi-block read/write, persistence, and recovery checks pass; one root directory |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
-| UEFI GOP framebuffer | Versioned boot-info v2 handoff, bounded RGBX/BGRX 32-bit mode validation, and a kernel-rendered boot console | QEMU/OVMF reports 1280x800 BGRX8; screenshot confirms rendered output; malformed metadata host tests pass |
+| UEFI GOP console | Versioned boot-info v2 handoff, bounded RGBX/BGRX validation, static boot screen, and scrolling ring-3 text console | `make runtime-console-test` enters shell commands under OVMF, checks framebuffer pixels and scrolling, and saves a QEMU screenshot; physical displays remain untested |
 | Console input | Buffered COM1 IRQ4 and optional PS/2 IRQ1 with translated set-1 US keyboard input | BIOS QEMU QMP test enters `version` and `exit` from keyboard and verifies IRQ1 counts; physical keyboards remain untested |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
@@ -28,6 +28,10 @@ The project is being built as a long-running system, with small milestones that 
 | Networking, compositor, desktop applications | No network stack, 2D compositor, or desktop yet | Planned |
 
 ![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)
+
+The same GOP path renders the AEX shell after AFS startup:
+
+![AETHER's UEFI shell running in the GOP console](docs/assets/aether-uefi-runtime-console-qemu.png)
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [AEX v1](docs/AEX_V1.md) for the initial executable format, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
@@ -49,6 +53,7 @@ make afs-test # host-side AFS image format and corruption checks
 make aex-test # host and kernel AEX v1 image validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malformed-image rejection
 make user-session-test # serial/keyboard shell, concurrent AEX control, service startup, and fallback cases
+make runtime-console-test # UEFI GOP AEX shell rendering, text scrolling, and QEMU screenshot check
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

@@ -109,17 +109,18 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, per-task global and filename-scoped rights, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require VirtIO `FLUSH`; physical storage and real power interruption remain untested. Nested directories and capability revocation remain open.
 
-The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, synchronous `run <aex>`, concurrent `start <aex>`, per-child `status`, nonblocking `reap`, selected `wait N`, `stop N`, wait-all, and `exit`. It accepts COM1 or an optional translated PS/2 keyboard. The QEMU user-session test sends `version` and `exit` through QMP keyboard events, verifies 13 translated make codes arrived through IRQ1 and that UART received no test bytes. IRQ1 uses the same blocked-reader wake path as COM1 IRQ4. PS/2 supports set-1 US ASCII with Shift, Caps Lock, Enter, Backspace, and Tab; extended keys and alternate layouts remain unsupported.
+The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, synchronous `run <aex>`, concurrent `start <aex>`, per-child `status`, nonblocking `reap`, selected `wait N`, `stop N`, wait-all, and `exit`. It accepts COM1 or an optional translated PS/2 keyboard. The QEMU user-session test sends `version` and `exit` through QMP keyboard events, verifies 13 translated make codes arrived through IRQ1 and that UART received no test bytes. IRQ1 uses the same blocked-reader wake path as COM1 IRQ4. PS/2 supports set-1 US ASCII with Shift, Caps Lock, Enter, Backspace, and Tab; extended keys and alternate layouts remain unsupported. On UEFI, AEX console output is also drawn into the validated GOP framebuffer using a fixed-width text grid with line wrapping, tabs, backspace, and scroll; BIOS keeps COM1 as the interactive text path.
 
 ## Milestone 7 — User interaction
 
 - Add more general command parsing to the initial shell.
 - [x] Add an initial UEFI GOP boot console with bounded RGBX/BGRX mode validation and VGA fallback for BIOS.
 - [x] Add optional PS/2 keyboard input to the ring-3 console, with IRQ1 buffering and blocked-reader wakeup.
-- Add a runtime framebuffer console, 2D compositor, and window protocol.
+- [x] Render the ring-3 console through UEFI GOP with line editing, wrapping, and vertical scrolling.
+- Add a 2D compositor and window protocol.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 
-**Acceptance:** core tools work without a browser or network; UI services can restart without corrupting kernel state; keyboard-only operation is supported.
+**Acceptance so far:** `make runtime-console-test` boots UEFI with an AFS image, enters shell commands, verifies rendered text and bottom-row output after scrolling, and captures a 1280x800 QEMU screenshot. Physical framebuffer memory types, hardware displays, cursor, color attributes, and graphical applications remain open.
 
 ## Milestone 8 — Networking and secure updates
 

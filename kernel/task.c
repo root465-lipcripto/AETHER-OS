@@ -1,6 +1,7 @@
 #include "task.h"
 #include "uart.h"
 #include "keyboard.h"
+#include "framebuffer.h"
 #include "aex.h"
 #include "afs.h"
 #include "heap.h"
@@ -136,6 +137,7 @@ static inline uint8_t task_inb(uint16_t port) {
 }
 
 static void task_console_putc(char value) {
+    aether_framebuffer_console_putc(value);
     if (value == '\n') {
         while ((task_inb(TASK_UART_COM1 + 5u) & 0x20u) == 0) { }
         task_outb(TASK_UART_COM1, '\r');
