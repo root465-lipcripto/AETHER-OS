@@ -38,7 +38,8 @@ static bool receive_reply(struct aether_window_reply *reply) {
         if (length == (int64_t)sizeof(message.event) &&
             message.event.version == AETHER_WINDOW_PROTOCOL_VERSION &&
             (message.event.type == AETHER_WINDOW_EVENT_KEY ||
-             message.event.type == AETHER_WINDOW_EVENT_MOUSE)) {
+             message.event.type == AETHER_WINDOW_EVENT_MOUSE ||
+             message.event.type == AETHER_WINDOW_EVENT_FOCUS)) {
             if (!queue_event(&message.event)) return false;
             continue;
         }
@@ -68,7 +69,8 @@ static bool receive_event(struct aether_window_event *event) {
     if (sender != compositor_handle || length != (int64_t)sizeof(message.event) ||
         message.event.version != AETHER_WINDOW_PROTOCOL_VERSION ||
         (message.event.type != AETHER_WINDOW_EVENT_KEY &&
-         message.event.type != AETHER_WINDOW_EVENT_MOUSE)) return false;
+         message.event.type != AETHER_WINDOW_EVENT_MOUSE &&
+         message.event.type != AETHER_WINDOW_EVENT_FOCUS)) return false;
     *event = message.event;
     return true;
 }
@@ -113,15 +115,41 @@ int64_t aether_main(void) {
     bool mouse_move_received = false;
     bool mouse_click_received = false;
     bool key_received = false;
+    bool currently_focused = false;
+    bool focus_lost_seen = false;
+    bool focus_gain_announced = false;
     while (!mouse_move_received || !mouse_click_received || !key_received) {
         struct aether_window_event event;
         if (!receive_event(&event)) return 5;
+        if (event.type == AETHER_WINDOW_EVENT_FOCUS &&
+            event.code == AETHER_WINDOW_FOCUS_GAINED) {
+            currently_focused = true;
+            if (focus_lost_seen) {
+                aether_write("AETHER USER WINDOW FOCUS GAINED\n",
+                             sizeof("AETHER USER WINDOW FOCUS GAINED\n") - 1u);
+                focus_gain_announced = true;
+                focus_lost_seen = false;
+            }
+        }
+        if (event.type == AETHER_WINDOW_EVENT_FOCUS &&
+            event.code == AETHER_WINDOW_FOCUS_LOST) {
+            currently_focused = false;
+            focus_lost_seen = true;
+            focus_gain_announced = false;
+            aether_write("AETHER USER WINDOW FOCUS LOST\n",
+                         sizeof("AETHER USER WINDOW FOCUS LOST\n") - 1u);
+        }
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.delta_x > 0) {
             mouse_move_received = true;
             aether_write("AETHER USER WINDOW MOUSE MOVE RECEIVED\n",
                          sizeof("AETHER USER WINDOW MOUSE MOVE RECEIVED\n") - 1u);
         }
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && (event.buttons & 1u) != 0) {
+            if (currently_focused && !focus_gain_announced) {
+                aether_write("AETHER USER WINDOW FOCUS GAINED\n",
+                             sizeof("AETHER USER WINDOW FOCUS GAINED\n") - 1u);
+                focus_gain_announced = true;
+            }
             mouse_click_received = true;
             aether_write("AETHER USER WINDOW MOUSE LEFT RECEIVED\n",
                          sizeof("AETHER USER WINDOW MOUSE LEFT RECEIVED\n") - 1u);

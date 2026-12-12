@@ -14,6 +14,9 @@
 #define AETHER_WINDOW_MESSAGE_REPLY 0x100u
 #define AETHER_WINDOW_EVENT_KEY 0x201u
 #define AETHER_WINDOW_EVENT_MOUSE 0x202u
+#define AETHER_WINDOW_EVENT_FOCUS 0x203u
+#define AETHER_WINDOW_FOCUS_LOST 0u
+#define AETHER_WINDOW_FOCUS_GAINED 1u
 
 struct aether_window_request {
     uint32_t operation;

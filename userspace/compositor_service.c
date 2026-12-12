@@ -16,6 +16,8 @@ struct user_window {
     uint32_t height;
     uint32_t pixels[AETHER_WINDOW_MAX_WIDTH * AETHER_WINDOW_MAX_HEIGHT];
     uint64_t z_order;
+    bool focused;
+    bool focus_dirty;
     uint32_t active;
 };
 
@@ -48,6 +50,21 @@ static int64_t send_reply(uint64_t receiver, int64_t status, uint32_t window) {
 }
 
 static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom);
+
+static void set_focus(uint32_t slot) {
+    if (focused_window == slot) return;
+    if (focused_window < AETHER_WINDOW_MAX_COUNT &&
+        windows[focused_window].active) {
+        windows[focused_window].focused = false;
+        windows[focused_window].focus_dirty = true;
+    }
+    focused_window = slot;
+    if (focused_window < AETHER_WINDOW_MAX_COUNT &&
+        windows[focused_window].active) {
+        windows[focused_window].focused = true;
+        windows[focused_window].focus_dirty = true;
+    }
+}
 
 static int hit_test(int32_t x, int32_t y) {
     int found = -1;
@@ -89,6 +106,7 @@ static bool queue_event(uint64_t receiver,
 }
 
 static void close_owner_windows(uint64_t owner) {
+    bool lost_focus = false;
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
         struct user_window *window = &windows[slot];
         if (!window->active || window->owner != owner) continue;
@@ -99,10 +117,12 @@ static void close_owner_windows(uint64_t owner) {
         window->active = 0;
         window->owner = 0;
         window->z_order = 0;
-        if (focused_window == slot) focused_window = NO_WINDOW;
+        if (focused_window == slot) lost_focus = true;
+        window->focused = false;
+        window->focus_dirty = false;
         (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
     }
-    if (focused_window == NO_WINDOW) focused_window = topmost_window();
+    if (lost_focus) set_focus(topmost_window());
 }
 
 static void close_exited_clients(void) {
@@ -118,6 +138,29 @@ static void close_exited_clients(void) {
 }
 
 static void flush_events(void) {
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        struct user_window *window = &windows[slot];
+        if (!window->active || !window->focus_dirty) continue;
+        struct aether_window_event event = {
+            .type = AETHER_WINDOW_EVENT_FOCUS,
+            .version = AETHER_WINDOW_PROTOCOL_VERSION,
+            .window = slot,
+            .code = window->focused ? AETHER_WINDOW_FOCUS_GAINED :
+                                     AETHER_WINDOW_FOCUS_LOST,
+            .x = pointer_x,
+            .y = pointer_y,
+        };
+        int64_t result = aether_call3(AETHER_SYS_IPC_SEND, window->owner,
+            (uintptr_t)&event, sizeof(event));
+        if (result == (int64_t)sizeof(event)) {
+            window->focus_dirty = false;
+        } else if (result == -(int64_t)AETHER_EAGAIN) {
+            return;
+        } else {
+            close_owner_windows(window->owner);
+            return;
+        }
+    }
     while (event_count != 0) {
         struct pending_event *pending = &event_queue[event_head];
         int64_t result = aether_call3(AETHER_SYS_IPC_SEND, pending->receiver,
@@ -163,7 +206,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
                         (pointer_buttons & 1u) == 0;
     pointer_buttons = mouse->buttons;
     if (left_pressed && target >= 0) {
-        focused_window = (uint32_t)target;
+        set_focus((uint32_t)target);
         windows[target].z_order = ++next_z_order;
         int32_t x = windows[target].x;
         int32_t y = windows[target].y;
@@ -257,6 +300,8 @@ static int64_t handle_request(uint64_t sender,
             window->width = request->width;
             window->height = request->height;
             window->z_order = ++next_z_order;
+            window->focused = false;
+            window->focus_dirty = false;
             window->active = 1;
             for (uint32_t i = 0; i < AETHER_WINDOW_MAX_WIDTH *
                                      AETHER_WINDOW_MAX_HEIGHT; ++i)
@@ -267,7 +312,7 @@ static int64_t handle_request(uint64_t sender,
                 window->active = 0;
                 return -5;
             }
-            if (focused_window == NO_WINDOW) focused_window = slot;
+            if (focused_window == NO_WINDOW) set_focus(slot);
             *window_result = slot;
             return 0;
         }
@@ -329,9 +374,10 @@ static int64_t handle_request(uint64_t sender,
         window->active = 0;
         window->owner = 0;
         window->z_order = 0;
-        if (focused_window == request->window) {
-            focused_window = topmost_window();
-        }
+        bool was_focused = focused_window == request->window;
+        window->focused = false;
+        window->focus_dirty = false;
+        if (was_focused) set_focus(topmost_window());
         return repaint(x, y, (int64_t)x + width, (int64_t)y + height) ? 0 : -5;
     }
     return -(int64_t)AETHER_EINVAL;
