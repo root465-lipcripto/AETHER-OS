@@ -110,12 +110,22 @@ int64_t aether_main(void) {
     if (!send_request(&request, &reply)) return 4;
 
     request.operation = AETHER_WINDOW_FILL_RECT;
-    request.x = (int32_t)AETHER_WINDOW_MAX_WIDTH - 1;
+    request.x = 0;
     request.y = (int32_t)AETHER_WINDOW_MAX_HEIGHT - 1;
     request.width = 1;
     request.height = 1;
     request.color = UINT32_C(0xffffff00);
     if (!send_request(&request, &reply)) return 5;
+
+    request.x = (int32_t)AETHER_WINDOW_MAX_WIDTH - 1;
+    request.y = 0;
+    request.color = UINT32_C(0xff00ffff);
+    if (!send_request(&request, &reply)) return 6;
+
+    request.x = (int32_t)AETHER_WINDOW_MAX_WIDTH - 8;
+    request.y = (int32_t)AETHER_WINDOW_MAX_HEIGHT - 8;
+    request.color = UINT32_C(0xffff5000);
+    if (!send_request(&request, &reply)) return 7;
 
     aether_write("AETHER USER COMPOSITOR WINDOW READY\n",
                  sizeof("AETHER USER COMPOSITOR WINDOW READY\n") - 1u);

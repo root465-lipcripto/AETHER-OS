@@ -246,8 +246,12 @@ def main() -> int:
                     "QEMU framebuffer screenshot is truncated")
             require(pixel(data, pixel_offset, 332, 223, width, height) == (255, 0, 255),
                     "user compositor did not render the moved magenta window pixel")
-            require(pixel(data, pixel_offset, 440, 336, width, height) == (255, 255, 0),
-                    "user compositor did not render the maximum-window corner pixel")
+            require(pixel(data, pixel_offset, 321, 336, width, height) == (255, 255, 0),
+                    "user compositor did not render the maximum-height edge pixel")
+            require(pixel(data, pixel_offset, 440, 217, width, height) == (0, 255, 255),
+                    "user compositor did not render the maximum-width edge pixel")
+            require(pixel(data, pixel_offset, 433, 329, width, height) == (255, 80, 0),
+                    "user compositor did not render content beside the resize grip")
             require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
 
@@ -291,6 +295,24 @@ def main() -> int:
             wait_pixel_value(350, 238, (255, 0, 255))
             pointer([{"type": "btn", "data": {"down": False,
                                                    "button": "left"}}])
+            pointer([{"type": "rel", "data": {"axis": "x", "value": 114}},
+                     {"type": "rel", "data": {"axis": "y", "value": 126}}])
+            wait_pixel_value(454, 345, (183, 194, 208))
+            pointer([{"type": "btn", "data": {"down": True,
+                                                   "button": "left"}}])
+            pointer([{"type": "rel", "data": {"axis": "x", "value": -20}},
+                     {"type": "rel", "data": {"axis": "y", "value": -15}}])
+            wait_pixel_value(441, 330, (16, 21, 28))
+            wait_pixel_value(461, 352, (12, 19, 31))
+            wait_pixel_value(350, 238, (255, 0, 255))
+            wait_pixel_value(453, 344, (12, 19, 31))
+            pointer([{"type": "rel", "data": {"axis": "x", "value": 20}},
+                     {"type": "rel", "data": {"axis": "y", "value": 15}}])
+            wait_pixel_value(453, 344, (12, 19, 31))
+            pointer([{"type": "btn", "data": {"down": False,
+                                                   "button": "left"}}])
+            pointer([{"type": "rel", "data": {"axis": "x", "value": -100}},
+                     {"type": "rel", "data": {"axis": "y", "value": -100}}])
             time.sleep(0.1)
             key("z")
             wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 8)
