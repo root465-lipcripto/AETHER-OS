@@ -5,6 +5,7 @@
 #define SCREEN_HEIGHT 400u
 #define REPAINT_CHUNK SCREEN_WIDTH
 #define EVENT_QUEUE_CAPACITY 16u
+#define DAMAGE_REGION_CAPACITY 8u
 #define CURSOR_WIDTH 8u
 #define CURSOR_HEIGHT 10u
 #define RESIZE_GRIP_SIZE 8u
@@ -29,6 +30,13 @@ struct user_window {
 struct pending_event {
     uint64_t receiver;
     struct aether_window_event event;
+};
+
+struct repaint_rect {
+    int64_t left;
+    int64_t top;
+    int64_t right;
+    int64_t bottom;
 };
 
 static struct user_window windows[AETHER_WINDOW_MAX_COUNT];
@@ -104,7 +112,12 @@ static int64_t send_reply(uint64_t receiver, int64_t status, uint32_t window) {
                         (uintptr_t)&reply, sizeof(reply));
 }
 
-static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom);
+static bool repaint_regions(const struct repaint_rect *regions, size_t count);
+
+static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
+    const struct repaint_rect region = {left, top, right, bottom};
+    return repaint_regions(&region, 1);
+}
 
 static void set_focus(uint32_t slot) {
     if (focused_window == slot) return;
@@ -262,6 +275,8 @@ static void deliver_key(uint8_t key) {
 }
 
 static void deliver_mouse(const struct aether_mouse_event *mouse) {
+    struct repaint_rect damage[6];
+    size_t damage_count = 0;
     int32_t old_x = pointer_x;
     int32_t old_y = pointer_y;
     pointer_x += mouse->delta_x;
@@ -289,14 +304,18 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         if (previous_focus < AETHER_WINDOW_MAX_COUNT &&
             windows[previous_focus].active) {
             struct user_window *previous = &windows[previous_focus];
-            (void)repaint(previous->x, previous->y,
+            damage[damage_count++] = (struct repaint_rect) {
+                previous->x, previous->y,
                 (int64_t)previous->x + frame_width(previous),
-                (int64_t)previous->y + frame_height(previous));
+                (int64_t)previous->y + frame_height(previous),
+            };
         }
         struct user_window *raised = &windows[target];
-        (void)repaint(raised->x, raised->y,
+        damage[damage_count++] = (struct repaint_rect) {
+            raised->x, raised->y,
             (int64_t)raised->x + frame_width(raised),
-            (int64_t)raised->y + frame_height(raised));
+            (int64_t)raised->y + frame_height(raised),
+        };
     }
     if (!left_pressed && resize_window < AETHER_WINDOW_MAX_COUNT &&
         (mouse->buttons & 1u) != 0 && windows[resize_window].active &&
@@ -327,15 +346,16 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
             uint32_t old_frame_width = frame_width(window);
             uint32_t old_frame_height = frame_height(window);
             resize_pixels(window, (uint32_t)new_width, (uint32_t)new_height);
-            uint32_t new_frame_width = frame_width(window);
-            uint32_t new_frame_height = frame_height(window);
-            uint32_t dirty_width = old_frame_width > new_frame_width ?
-                                   old_frame_width : new_frame_width;
-            uint32_t dirty_height = old_frame_height > new_frame_height ?
-                                    old_frame_height : new_frame_height;
-            (void)repaint(window->x, window->y,
-                (int64_t)window->x + dirty_width,
-                (int64_t)window->y + dirty_height);
+            damage[damage_count++] = (struct repaint_rect) {
+                window->x, window->y,
+                (int64_t)window->x + old_frame_width,
+                (int64_t)window->y + old_frame_height,
+            };
+            damage[damage_count++] = (struct repaint_rect) {
+                window->x, window->y,
+                (int64_t)window->x + frame_width(window),
+                (int64_t)window->y + frame_height(window),
+            };
         }
         target = (int)resize_window;
     } else if (!left_pressed && drag_window < AETHER_WINDOW_MAX_COUNT &&
@@ -353,27 +373,31 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         if (window->y < 0) window->y = 0;
         if (window->x > max_x) window->x = max_x;
         if (window->y > max_y) window->y = max_y;
-        int64_t left = old_window_x < window->x ? old_window_x : window->x;
-        int64_t top = old_window_y < window->y ? old_window_y : window->y;
-        int64_t old_right = (int64_t)old_window_x + frame_width(window);
-        int64_t new_right = (int64_t)window->x + frame_width(window);
-        int64_t old_bottom = (int64_t)old_window_y + frame_height(window);
-        int64_t new_bottom = (int64_t)window->y + frame_height(window);
-        int64_t right = old_right > new_right ? old_right : new_right;
-        int64_t bottom = old_bottom > new_bottom ? old_bottom : new_bottom;
-        (void)repaint(left, top, right, bottom);
+        damage[damage_count++] = (struct repaint_rect) {
+            old_window_x, old_window_y,
+            (int64_t)old_window_x + frame_width(window),
+            (int64_t)old_window_y + frame_height(window),
+        };
+        damage[damage_count++] = (struct repaint_rect) {
+            window->x, window->y,
+            (int64_t)window->x + frame_width(window),
+            (int64_t)window->y + frame_height(window),
+        };
         target = (int)drag_window;
     }
     if (left_released && resize_window < AETHER_WINDOW_MAX_COUNT &&
         windows[resize_window].active) target = (int)resize_window;
     if (left_released && drag_window < AETHER_WINDOW_MAX_COUNT &&
         windows[drag_window].active) target = (int)drag_window;
-    (void)repaint(old_x, old_y,
-                  (int64_t)old_x + CURSOR_WIDTH,
-                  (int64_t)old_y + CURSOR_HEIGHT);
-    (void)repaint(pointer_x, pointer_y,
-                  (int64_t)pointer_x + CURSOR_WIDTH,
-                  (int64_t)pointer_y + CURSOR_HEIGHT);
+    damage[damage_count++] = (struct repaint_rect) {
+        old_x, old_y, (int64_t)old_x + CURSOR_WIDTH,
+        (int64_t)old_y + CURSOR_HEIGHT,
+    };
+    damage[damage_count++] = (struct repaint_rect) {
+        pointer_x, pointer_y, (int64_t)pointer_x + CURSOR_WIDTH,
+        (int64_t)pointer_y + CURSOR_HEIGHT,
+    };
+    (void)repaint_regions(damage, damage_count);
     if (target < 0) {
         if (left_released) {
             drag_window = NO_WINDOW;
@@ -410,7 +434,12 @@ static uint32_t blend(uint32_t source, uint32_t destination) {
     return UINT32_C(0xff000000) | (red << 16) | (green << 8) | blue;
 }
 
-static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
+static bool repaint_region(struct repaint_rect region,
+                           const uint32_t *layers, uint32_t layer_count) {
+    int64_t left = region.left;
+    int64_t top = region.top;
+    int64_t right = region.right;
+    int64_t bottom = region.bottom;
     if (left < 0) left = 0;
     if (top < 0) top = 0;
     if (right > SCREEN_WIDTH) right = SCREEN_WIDTH;
@@ -424,23 +453,11 @@ static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
             for (uint32_t column = 0; column < count; ++column) {
                 int64_t x = chunk_x + column;
                 uint32_t pixel = DESKTOP_COLOR;
-                uint64_t last_z_order = 0;
-                for (uint32_t layer = 0; layer < AETHER_WINDOW_MAX_COUNT; ++layer) {
-                    uint32_t selected = NO_WINDOW;
-                    uint64_t next_z_order = UINT64_MAX;
-                    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
-                        const struct user_window *window = &windows[slot];
-                        if (!window->active || window->z_order <= last_z_order ||
-                            window->z_order >= next_z_order ||
-                            x < window->x || y < window->y ||
-                            x >= (int64_t)window->x + frame_width(window) ||
-                            y >= (int64_t)window->y + frame_height(window)) continue;
-                        selected = slot;
-                        next_z_order = window->z_order;
-                    }
-                    if (selected == NO_WINDOW) break;
-                    const struct user_window *window = &windows[selected];
-                    last_z_order = next_z_order;
+                for (uint32_t layer = 0; layer < layer_count; ++layer) {
+                    const struct user_window *window = &windows[layers[layer]];
+                    if (x < window->x || y < window->y ||
+                        x >= (int64_t)window->x + frame_width(window) ||
+                        y >= (int64_t)window->y + frame_height(window)) continue;
                     uint32_t right_edge = (uint32_t)window->x +
                                           frame_width(window) - 1u;
                     uint32_t bottom_edge = (uint32_t)window->y +
@@ -501,6 +518,67 @@ static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
             chunk_x += count;
         }
     }
+    return true;
+}
+
+static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
+    if (regions == 0 || count == 0 || count > DAMAGE_REGION_CAPACITY) return false;
+    struct repaint_rect pending[DAMAGE_REGION_CAPACITY];
+    size_t pending_count = 0;
+    for (size_t i = 0; i < count; ++i) {
+        struct repaint_rect region = regions[i];
+        if (region.left < 0) region.left = 0;
+        if (region.top < 0) region.top = 0;
+        if (region.right > SCREEN_WIDTH) region.right = SCREEN_WIDTH;
+        if (region.bottom > SCREEN_HEIGHT) region.bottom = SCREEN_HEIGHT;
+        if (region.left < region.right && region.top < region.bottom)
+            pending[pending_count++] = region;
+    }
+
+    bool merged;
+    do {
+        merged = false;
+        for (size_t i = 0; i < pending_count && !merged; ++i) {
+            for (size_t j = i + 1u; j < pending_count; ++j) {
+                const struct repaint_rect a = pending[i];
+                const struct repaint_rect b = pending[j];
+                struct repaint_rect bounds = {
+                    .left = a.left < b.left ? a.left : b.left,
+                    .top = a.top < b.top ? a.top : b.top,
+                    .right = a.right > b.right ? a.right : b.right,
+                    .bottom = a.bottom > b.bottom ? a.bottom : b.bottom,
+                };
+                int64_t area_a = (a.right - a.left) * (a.bottom - a.top);
+                int64_t area_b = (b.right - b.left) * (b.bottom - b.top);
+                int64_t area_bounds = (bounds.right - bounds.left) *
+                                      (bounds.bottom - bounds.top);
+                /* Do not merge when the bounding box adds more pixel work. */
+                if (area_bounds > area_a + area_b) continue;
+                pending[i] = bounds;
+                for (size_t move = j + 1u; move < pending_count; ++move)
+                    pending[move - 1u] = pending[move];
+                --pending_count;
+                merged = true;
+                break;
+            }
+        }
+    } while (merged);
+
+    uint32_t layers[AETHER_WINDOW_MAX_COUNT];
+    uint32_t layer_count = 0;
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        if (!windows[slot].active) continue;
+        uint32_t position = layer_count;
+        while (position > 0 &&
+               windows[layers[position - 1u]].z_order > windows[slot].z_order) {
+            layers[position] = layers[position - 1u];
+            --position;
+        }
+        layers[position] = slot;
+        ++layer_count;
+    }
+    for (size_t i = 0; i < pending_count; ++i)
+        if (!repaint_region(pending[i], layers, layer_count)) return false;
     return aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) == 0;
 }
 
@@ -595,17 +673,17 @@ static int64_t handle_request(uint64_t sender,
             return -(int64_t)AETHER_EINVAL;
         int32_t old_x = window->x;
         int32_t old_y = window->y;
-        int64_t left = old_x < request->x ? old_x : request->x;
-        int64_t top = old_y < request->y ? old_y : request->y;
-        int64_t old_right = (int64_t)old_x + frame_width(window);
-        int64_t new_right = (int64_t)request->x + frame_width(window);
-        int64_t old_bottom = (int64_t)old_y + frame_height(window);
-        int64_t new_bottom = (int64_t)request->y + frame_height(window);
-        int64_t right = old_right > new_right ? old_right : new_right;
-        int64_t bottom = old_bottom > new_bottom ? old_bottom : new_bottom;
+        uint32_t width = frame_width(window);
+        uint32_t height = frame_height(window);
         window->x = request->x;
         window->y = request->y;
-        return repaint(left, top, right, bottom) ? 0 : -5;
+        const struct repaint_rect damage[] = {
+            {old_x, old_y, (int64_t)old_x + width, (int64_t)old_y + height},
+            {window->x, window->y, (int64_t)window->x + width,
+             (int64_t)window->y + height},
+        };
+        return repaint_regions(damage, sizeof(damage) / sizeof(damage[0])) ?
+               0 : -5;
     }
 
     if (request->operation == AETHER_WINDOW_RESIZE) {
@@ -622,15 +700,16 @@ static int64_t handle_request(uint64_t sender,
         uint32_t old_frame_width = frame_width(window);
         uint32_t old_frame_height = frame_height(window);
         resize_pixels(window, request->width, request->height);
-        uint32_t new_frame_width = frame_width(window);
-        uint32_t new_frame_height = frame_height(window);
-        uint32_t dirty_width = old_frame_width > new_frame_width ?
-                               old_frame_width : new_frame_width;
-        uint32_t dirty_height = old_frame_height > new_frame_height ?
-                                old_frame_height : new_frame_height;
-        return repaint(window->x, window->y,
-            (int64_t)window->x + dirty_width,
-            (int64_t)window->y + dirty_height) ? 0 : -5;
+        const struct repaint_rect damage[] = {
+            {window->x, window->y,
+             (int64_t)window->x + old_frame_width,
+             (int64_t)window->y + old_frame_height},
+            {window->x, window->y,
+             (int64_t)window->x + frame_width(window),
+             (int64_t)window->y + frame_height(window)},
+        };
+        return repaint_regions(damage, sizeof(damage) / sizeof(damage[0])) ?
+               0 : -5;
     }
 
     if (request->operation == AETHER_WINDOW_CLOSE) {
@@ -647,18 +726,22 @@ static int64_t handle_request(uint64_t sender,
         if (was_focused) set_focus(topmost_window());
         if (drag_window == request->window) drag_window = NO_WINDOW;
         if (resize_window == request->window) resize_window = NO_WINDOW;
-        if (!repaint(x, y, (int64_t)x + width +
-                     2u * AETHER_WINDOW_FRAME_BORDER,
-                     (int64_t)y + height + AETHER_WINDOW_TITLEBAR_HEIGHT +
-                     2u * AETHER_WINDOW_FRAME_BORDER)) return -5;
+        struct repaint_rect damage[2] = {
+            {x, y, (int64_t)x + width + 2u * AETHER_WINDOW_FRAME_BORDER,
+             (int64_t)y + height + AETHER_WINDOW_TITLEBAR_HEIGHT +
+                 2u * AETHER_WINDOW_FRAME_BORDER},
+        };
+        size_t damage_count = 1;
         if (was_focused && focused_window < AETHER_WINDOW_MAX_COUNT &&
             windows[focused_window].active) {
             struct user_window *next = &windows[focused_window];
-            return repaint(next->x, next->y,
+            damage[damage_count++] = (struct repaint_rect) {
+                next->x, next->y,
                 (int64_t)next->x + frame_width(next),
-                (int64_t)next->y + frame_height(next)) ? 0 : -5;
+                (int64_t)next->y + frame_height(next),
+            };
         }
-        return 0;
+        return repaint_regions(damage, damage_count) ? 0 : -5;
     }
     return -(int64_t)AETHER_EINVAL;
 }
