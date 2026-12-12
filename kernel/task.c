@@ -625,6 +625,55 @@ static struct aether_exception_frame *switch_to(int32_t next) {
     return tasks[next].saved_frame;
 }
 
+static void task_record_exit(struct task_control *task, uint64_t exit_value) {
+    task->mailbox.full = false;
+    task->exit_value = exit_value;
+    if (task->executable) {
+        ++aex_completed_count;
+        if (exit_value != TASK_AEX_EXIT_MARKER) {
+            aex_exits_valid = false;
+            if (aex_first_bad_exit == 0) aex_first_bad_exit = exit_value;
+        }
+    }
+    task->state = TASK_DEAD;
+    bool keep_zombie = false;
+    if (task->parent_handle != 0) {
+        int32_t parent = find_handle(task->parent_handle);
+        int32_t child_slot = parent >= 0 ?
+            find_child_slot(&tasks[parent], task->handle) : -1;
+        if (parent >= 0 && child_slot >= 0) {
+            if (tasks[parent].state == TASK_BLOCKED &&
+                tasks[parent].block_reason == TASK_BLOCK_CHILD &&
+                tasks[parent].waiting_child_handle == task->handle &&
+                tasks[parent].saved_frame) {
+                tasks[parent].saved_frame->rax = task->exit_value;
+                tasks[parent].state = TASK_READY;
+                tasks[parent].block_reason = TASK_BLOCK_NONE;
+                tasks[parent].waiting_child_handle = 0;
+                tasks[parent].child_handles[child_slot] = 0;
+            } else {
+                task->state = TASK_ZOMBIE;
+                keep_zombie = true;
+            }
+        }
+        if (!keep_zombie) task->parent_handle = 0;
+    }
+    for (uint32_t slot = 0; slot < TASK_CHILD_COUNT_MAX; ++slot) {
+        uint64_t child_handle = task->child_handles[slot];
+        if (child_handle == 0) continue;
+        int32_t child = find_handle(child_handle);
+        if (child >= 0) {
+            tasks[child].parent_handle = 0;
+            if (tasks[child].state == TASK_ZOMBIE) {
+                tasks[child].state = TASK_DEAD;
+                cleanup_succeeded = cleanup_task(&tasks[child]) &&
+                                     cleanup_succeeded;
+            }
+        }
+        task->child_handles[slot] = 0;
+    }
+}
+
 struct aether_exception_frame *aether_task_dispatch(
     struct aether_exception_frame *frame) {
     if (!prepared || current_task < 0 || !frame || frame->vector != 128u ||
@@ -759,52 +808,7 @@ struct aether_exception_frame *aether_task_dispatch(
         return frame;
     }
     case AETHER_SYSCALL_EXIT:
-        current->mailbox.full = false;
-        current->exit_value = frame->rdi;
-        if (current->executable) {
-            ++aex_completed_count;
-            if (frame->rdi != TASK_AEX_EXIT_MARKER) {
-                aex_exits_valid = false;
-                if (aex_first_bad_exit == 0) aex_first_bad_exit = frame->rdi;
-            }
-        }
-        current->state = TASK_DEAD;
-        bool keep_zombie = false;
-        if (current->parent_handle != 0) {
-            int32_t parent = find_handle(current->parent_handle);
-            int32_t child_slot = parent >= 0 ?
-                find_child_slot(&tasks[parent], current->handle) : -1;
-            if (parent >= 0 && child_slot >= 0) {
-                if (tasks[parent].state == TASK_BLOCKED &&
-                    tasks[parent].block_reason == TASK_BLOCK_CHILD &&
-                    tasks[parent].waiting_child_handle == current->handle &&
-                    tasks[parent].saved_frame) {
-                    tasks[parent].saved_frame->rax = current->exit_value;
-                    tasks[parent].state = TASK_READY;
-                    tasks[parent].block_reason = TASK_BLOCK_NONE;
-                    tasks[parent].waiting_child_handle = 0;
-                    tasks[parent].child_handles[child_slot] = 0;
-                } else {
-                    current->state = TASK_ZOMBIE;
-                    keep_zombie = true;
-                }
-            }
-            if (!keep_zombie) current->parent_handle = 0;
-        }
-        for (uint32_t slot = 0; slot < TASK_CHILD_COUNT_MAX; ++slot) {
-            uint64_t child_handle = current->child_handles[slot];
-            if (child_handle == 0) continue;
-            int32_t child = find_handle(child_handle);
-            if (child >= 0) {
-                tasks[child].parent_handle = 0;
-                if (tasks[child].state == TASK_ZOMBIE) {
-                    tasks[child].state = TASK_DEAD;
-                    cleanup_succeeded = cleanup_task(&tasks[child]) &&
-                                         cleanup_succeeded;
-                }
-            }
-            current->child_handles[slot] = 0;
-        }
+        task_record_exit(current, frame->rdi);
         return switch_to(select_next());
     case AETHER_SYSCALL_AFS_READ: {
         if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_READ)) {
@@ -1048,6 +1052,28 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
             break;
         }
+        return frame;
+    }
+    case AETHER_SYSCALL_TASK_TERMINATE: {
+        uint64_t handle = frame->rdi;
+        int32_t child_slot = find_child_slot(current, handle);
+        int32_t child = find_handle(handle);
+        if (child_slot < 0 || child < 0 ||
+            tasks[child].parent_handle != current->handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        if (tasks[child].state == TASK_ZOMBIE) {
+            frame->rax = 1; /* It had already exited; its exit value is unchanged. */
+            return frame;
+        }
+        if (tasks[child].state != TASK_READY &&
+            tasks[child].state != TASK_BLOCKED) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+            return frame;
+        }
+        task_record_exit(&tasks[child], AETHER_TASK_EXIT_TERMINATED);
+        frame->rax = 0;
         return frame;
     }
     default:

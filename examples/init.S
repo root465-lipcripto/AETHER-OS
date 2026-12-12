@@ -64,6 +64,9 @@ _start:
     call .Lstarts_with_wait
     testq %rax, %rax
     jnz .Lwait_selected_setup
+    call .Lstarts_with_stop
+    testq %rax, %rax
+    jnz .Lstop_selected_setup
     movq $6, %rdx
     movabsq $0x0000000100050000 + (cmd_status - data_start), %rsi
     call .Lmatches
@@ -286,6 +289,60 @@ _start:
     movq $(wait_selected_ok_end - wait_selected_ok), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lstop_selected_setup:
+    movl %eax, %r15d
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    cmpl %ecx, %r15d
+    ja .Lstop_failed
+    testl %r15d, %r15d
+    jz .Lstop_failed
+    decl %r15d
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r15,8), %rdi
+    movq $15, %rax
+    int $0x80
+    testq %rax, %rax
+    js .Lstop_failed
+    cmpq $1, %rax
+    ja .Lstop_failed
+    movl %eax, %r14d
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%r15,8), %rdi
+    movq $11, %rax
+    int $0x80
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl (%rdi), %ecx
+    movl %r15d, %edx
+.Lstop_selected_shift:
+    leal 1(%edx), %eax
+    cmpl %ecx, %eax
+    jae .Lstop_selected_shrink
+    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
+    movq (%rdi,%rax,8), %rax
+    movq %rax, (%rdi,%rdx,8)
+    incl %edx
+    jmp .Lstop_selected_shift
+.Lstop_selected_shrink:
+    decl %ecx
+    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
+    movl %ecx, (%rdi)
+    testl %r14d, %r14d
+    jnz .Lstop_already_exited
+    movabsq $0x0000000100050000 + (stop_ok - data_start), %rdi
+    movq $(stop_ok_end - stop_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lstop_already_exited:
+    movabsq $0x0000000100050000 + (stop_exited - data_start), %rdi
+    movq $(stop_exited_end - stop_exited), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lstop_failed:
+    movabsq $0x0000000100050000 + (stop_error - data_start), %rdi
+    movq $(stop_error_end - stop_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lstatus:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %r13d
@@ -483,6 +540,20 @@ _start:
     cmpl $9, %eax
     ja .Lno_match
     ret
+.Lstarts_with_stop:
+    cmpq $6, %r14
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movabsq $0x0000000100050000 + (cmd_stop_prefix - data_start), %rsi
+    movq $5, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movzbl 5(%rdi), %eax
+    subl $48, %eax
+    cmpl $9, %eax
+    ja .Lno_match
+    ret
 /* Read the bounded startup list and retain handles for successfully loaded AEX files. */
 .Lload_services:
     movq $7, %rax
@@ -575,7 +646,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE status reap wait N exit\n"
+.ascii "help version ls cat FILE run FILE start FILE status reap wait N stop N exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -621,6 +692,8 @@ cmd_wait:
 .ascii "wait"
 cmd_wait_prefix:
 .ascii "wait "
+cmd_stop_prefix:
+.ascii "stop "
 start_ok:
 .ascii "child started\n"
 start_ok_end:
@@ -637,6 +710,15 @@ wait_error_end:
 wait_selected_ok:
 .ascii "selected child exited successfully\n"
 wait_selected_ok_end:
+stop_ok:
+.ascii "child stopped\n"
+stop_ok_end:
+stop_exited:
+.ascii "child already exited\n"
+stop_exited_end:
+stop_error:
+.ascii "stop failed\n"
+stop_error_end:
 .balign 8
 child_count:
 .long 0

@@ -2,6 +2,13 @@
 .section .text,"ax",@progbits
 .global _start
 _start:
+    /* A child cannot terminate its parent even when it knows the parent's handle. */
+    movq $15, %rax
+    movq %r12, %rdi
+    int $0x80
+    cmpq $-9, %rax
+    jne .Lchild_fail_14
+
     /* Named read capability does not expose the directory or other files. */
     movq $10, %rax
     movabsq $0x0000000100050100, %rdi
@@ -181,6 +188,9 @@ _start:
     jmp .Lchild_fail_exit
 .Lchild_fail_13:
     movq $283, %rdi
+    jmp .Lchild_fail_exit
+.Lchild_fail_14:
+    movq $284, %rdi
     jmp .Lchild_fail_exit
 
 .section .data,"aw",@progbits
