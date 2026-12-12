@@ -382,7 +382,8 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
     if (frame->vector == 33u) {
-        bool received = aether_keyboard_handle_irq();
+        uint64_t input_owner = aether_task_graphics_input_owner();
+        bool received = aether_keyboard_handle_irq(input_owner);
         if (received) aether_task_console_input_ready();
         outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ1. */
         struct aether_exception_frame *next = aether_task_idle_wake(frame);

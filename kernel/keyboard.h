@@ -5,8 +5,9 @@
 #include <stdint.h>
 
 bool aether_keyboard_init(void);
-bool aether_keyboard_handle_irq(void);
-bool aether_keyboard_try_read_byte(uint8_t *value);
+bool aether_keyboard_handle_irq(uint64_t input_owner);
+bool aether_keyboard_try_read_byte(uint64_t input_owner, uint8_t *value);
+void aether_keyboard_discard_owner(uint64_t input_owner);
 uint64_t aether_keyboard_key_count(void);
 
 #endif

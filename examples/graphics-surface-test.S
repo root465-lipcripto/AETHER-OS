@@ -112,6 +112,46 @@ _start:
     movabsq $0x0000000100050000 + (presented - data_start), %rdi
     movq $(presented_end - presented), %rsi
     int $0x80
+
+    /* Foreground input is initially empty, then receives translated PS/2 keys. */
+    movq $20, %rax
+    int $0x80
+    cmpq $-11, %rax
+    jne .Lfail
+.Linput_wait:
+    movq $20, %rax
+    int $0x80
+    cmpq $-11, %rax
+    je .Linput_yield
+    cmpq $-13, %rax
+    jne .Linput_received
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (background_denied - data_start), %rdi
+    movq $(background_denied_end - background_denied), %rsi
+    int $0x80
+.Lbackground_wait:
+    movq $20, %rax
+    int $0x80
+    cmpq $-11, %rax
+    je .Lbackground_yield
+    cmpq $-13, %rax
+    je .Lbackground_yield
+    jmp .Linput_received
+.Lbackground_yield:
+    movq $2, %rax
+    int $0x80
+    jmp .Lbackground_wait
+.Linput_yield:
+    movq $2, %rax
+    int $0x80
+    jmp .Linput_wait
+.Linput_received:
+    cmpq $'x', %rax
+    jne .Lfail
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (input_received - data_start), %rdi
+    movq $(input_received_end - input_received), %rsi
+    int $0x80
 .Lwindow_open:
     pause
     jmp .Lwindow_open
@@ -135,6 +175,12 @@ presented_end:
 failed:
 .ascii "AETHER GRAPHICS SURFACE TEST FAILED\n"
 failed_end:
+input_received:
+.ascii "AETHER GRAPHICS KEY x RECEIVED\n"
+input_received_end:
+background_denied:
+.ascii "AETHER BACKGROUND INPUT DENIED\n"
+background_denied_end:
 .balign 16
 pixel_buffer:
 .skip 12288, 0

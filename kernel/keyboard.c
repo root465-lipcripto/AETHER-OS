@@ -5,7 +5,12 @@
 #define KBD_COMMAND 0x64u
 #define KBD_BUFFER_SIZE 128u
 
-static volatile uint8_t buffer[KBD_BUFFER_SIZE];
+struct keyboard_event {
+    uint64_t owner;
+    uint8_t value;
+};
+
+static volatile struct keyboard_event buffer[KBD_BUFFER_SIZE];
 static volatile uint16_t read_at, write_at;
 static volatile uint64_t key_count;
 static bool shift, caps_lock, extended;
@@ -92,7 +97,7 @@ static uint8_t translate(uint8_t code) {
     return c > 0 ? (uint8_t)c : 0u;
 }
 
-bool aether_keyboard_handle_irq(void) {
+bool aether_keyboard_handle_irq(uint64_t input_owner) {
     bool received = false;
     for (uint32_t drained = 0; drained < 16u && (inb(KBD_STATUS) & 1u); ++drained) {
         uint8_t scan = inb(KBD_DATA);
@@ -107,7 +112,8 @@ bool aether_keyboard_handle_irq(void) {
         if (!c) continue;
         uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
         if (next != read_at) {
-            buffer[write_at] = c;
+            buffer[write_at].owner = input_owner;
+            buffer[write_at].value = c;
             write_at = next;
             ++key_count;
             received = true;
@@ -116,11 +122,41 @@ bool aether_keyboard_handle_irq(void) {
     return received;
 }
 
-bool aether_keyboard_try_read_byte(uint8_t *value) {
-    if (!value || read_at == write_at) return false;
-    *value = buffer[read_at];
-    read_at = (uint16_t)((read_at + 1u) % KBD_BUFFER_SIZE);
-    return true;
+static uint16_t next_index(uint16_t index) {
+    return (uint16_t)((index + 1u) % KBD_BUFFER_SIZE);
+}
+
+static void remove_event(uint16_t index) {
+    uint16_t next = next_index(index);
+    while (next != write_at) {
+        buffer[index].owner = buffer[next].owner;
+        buffer[index].value = buffer[next].value;
+        index = next;
+        next = next_index(next);
+    }
+    write_at = index;
+}
+
+bool aether_keyboard_try_read_byte(uint64_t input_owner, uint8_t *value) {
+    if (!value) return false;
+    uint16_t index = read_at;
+    while (index != write_at) {
+        if (buffer[index].owner == input_owner) {
+            *value = buffer[index].value;
+            remove_event(index);
+            return true;
+        }
+        index = next_index(index);
+    }
+    return false;
+}
+
+void aether_keyboard_discard_owner(uint64_t input_owner) {
+    uint16_t index = read_at;
+    while (index != write_at) {
+        if (buffer[index].owner == input_owner) remove_event(index);
+        else index = next_index(index);
+    }
 }
 
 uint64_t aether_keyboard_key_count(void) { return key_count; }
