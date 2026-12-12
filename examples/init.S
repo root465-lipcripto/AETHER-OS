@@ -55,7 +55,14 @@ _start:
     movabsq $0x0000000100050000 + (cmd_start_prefix - data_start), %rsi
     call .Lstarts_with_start
     testq %rax, %rax
-    jnz .Lstart
+    jz .Lcheck_start_read
+    xorl %r12d, %r12d
+    jmp .Lstart
+.Lcheck_start_read:
+    movabsq $0x0000000100050000 + (cmd_start_read_prefix - data_start), %rsi
+    call .Lstarts_with_start_read
+    testq %rax, %rax
+    jnz .Lstart_read
     movq $4, %rdx
     movabsq $0x0000000100050000 + (cmd_wait - data_start), %rsi
     call .Lmatches
@@ -173,16 +180,30 @@ _start:
     movq $(run_error_end - run_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lstart_read:
+    movl $1, %r12d
+    jmp .Lstart
 .Lstart:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %ecx
     cmpl $4, %ecx
     jae .Lstart_failed
+    testl %r12d, %r12d
+    jz .Lstart_without_rights
+    movq $13, %rax
+    movabsq $0x000000010005010b, %rdi
+    movq %r14, %rsi
+    subq $11, %rsi
+    movq $1, %rdx
+    int $0x80
+    jmp .Lstart_created
+.Lstart_without_rights:
     movq $6, %rax
     movabsq $0x0000000100050106, %rdi
     movq %r14, %rsi
     subq $6, %rsi
     int $0x80
+.Lstart_created:
     testq %rax, %rax
     jle .Lstart_failed
     movq %rax, %r15
@@ -582,6 +603,15 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+.Lstarts_with_start_read:
+    cmpq $11, %r14
+    jb .Lno_match
+    movabsq $0x0000000100050100, %rdi
+    movq $11, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movq $1, %rax
+    ret
 .Lstarts_with_wait:
     cmpq $6, %r14
     jne .Lno_match
@@ -715,7 +745,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE run FILE start FILE start-read FILE status reap wait N stop N exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -757,6 +787,8 @@ cat_buffer:
 .space 256
 cmd_start_prefix:
 .ascii "start "
+cmd_start_read_prefix:
+.ascii "start-read "
 cmd_wait:
 .ascii "wait"
 cmd_wait_prefix:

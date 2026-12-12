@@ -73,6 +73,7 @@ def main() -> int:
     programs = (
         ("compositor_service.c", "compositor.aex", "compositor", "compositor"),
         ("window_demo_client.c", "window-demo.aex", "window-demo", "window-demo"),
+        ("file_manager_client.c", "file-manager.aex", "file-manager.aex", "file-manager"),
     )
     for source, output, _, name in programs:
         subprocess.run([str(ROOT / "scripts/build-aex-c.sh"),
@@ -381,6 +382,24 @@ def main() -> int:
                 wait_pixel_value(333, 223, (12, 19, 31))
                 serial.sendall(b"reap\n")
                 wait_serial(b"reaped exited children", 8, client_number)
+
+            serial.sendall(b"start file-manager.aex\n")
+            wait_serial(b"AETHER FILE MANAGER AFS ACCESS FAILED", 10)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"wait failed", 8)
+
+            serial.sendall(b"start-read file-manager.aex\n")
+            wait_serial(b"AETHER FILE MANAGER WRITE DENIED", 10)
+            wait_serial(b"AETHER FILE MANAGER READY", 10)
+            wait_pixel_value(50, 99, (40, 90, 156))
+            key("j")
+            wait_pixel_value(46, 115, (40, 90, 156))
+            key("ret")
+            wait_serial(b"AETHER FILE MANAGER OPENED window-demo", 5)
+            key("q")
+            wait_serial(b"AETHER FILE MANAGER CLOSED", 5)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8)
 
             serial.sendall(b"stop 1\n")
             wait_serial(b"child stopped", 8)

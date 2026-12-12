@@ -1,0 +1,59 @@
+# AEX window UI helpers
+
+`userspace/include/window_client.h` is the synchronous C client for the optional
+ring-3 compositor service. A client consumes the 8-byte compositor handle sent
+by `init`, opens a content window, sends drawing requests, and blocks while
+waiting for input events. The helper buffers input events that arrive while a
+request is awaiting its reply.
+
+## Minimal client flow
+
+```c
+#include "include/window_client.h"
+
+struct aether_window_client client;
+struct aether_window_reply reply;
+uint32_t window;
+
+if (!aether_window_client_connect(&client)) return 1;
+if (!aether_window_client_open(&client, 24, 32, 300, 180,
+                               &window, &reply)) return 1;
+if (!aether_window_client_fill(&client, window, 0, 0, 300, 180,
+                               0xff182333, &reply)) return 1;
+```
+
+The open position describes the outer frame; its width and height describe the
+content area. Fill coordinates are local to that content area. Every operation
+returns `false` for a transport or protocol failure; a valid reply may still
+carry a nonzero `reply.status` when the service rejects a request. Clients
+should close their window before exiting. The service also reclaims windows
+after an abrupt client exit.
+
+## Basic text
+
+`userspace/include/window_ui.h` builds on the fill helper and provides
+`aether_window_ui_text(client, window, x, y, text, color, scale, reply)`. It
+draws a compact 3-by-5 uppercase bitmap alphabet, digits, and a small set of
+punctuation using horizontal fill runs. Lowercase ASCII letters are displayed
+as uppercase. Scale is limited to 1 through 4; unsupported characters render
+as blank cells. The helper is intentionally small and synchronous, so long text
+can require many IPC round trips. It has no font shaping, Unicode, clipping
+policy, widgets, or asynchronous event loop.
+
+## File manager example
+
+`userspace/file_manager_client.c` demonstrates the two headers. It lists the
+AFS root, displays entries in a window, changes selection with `j` and `k`, and
+reads the selected file's first 256 bytes when Enter is pressed. The current
+example confirms the result through its serial status line rather than showing
+file contents in the window. Start it with
+`start-read file-manager.aex`; that shell command grants the global AFS read
+right so the program can list and read files. AFS writes remain denied. The
+window service itself is still an optional UEFI GOP prototype, not a complete
+desktop environment.
+
+Run `make uefi-compositor-service-test` to build and exercise the service and
+example under OVMF/QEMU. This test verifies permission denial for ordinary
+`start`, read-only access for `start-read`, file-list display, keyboard
+selection, file reads, and window closure. It does not prove operation on
+physical AMD hardware.
