@@ -1,0 +1,70 @@
+#ifndef AETHER_USERSPACE_AETHER_H
+#define AETHER_USERSPACE_AETHER_H
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define AETHER_SYS_ABI_VERSION 0u
+#define AETHER_SYS_CONSOLE_WRITE 1u
+#define AETHER_SYS_IPC_SEND 3u
+#define AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM 24u
+#define AETHER_SYS_TASK_EXIT 5u
+#define AETHER_SYS_TASK_WAIT 11u
+#define AETHER_SYS_TASK_CREATE_WITH_RIGHTS 13u
+#define AETHER_SYS_TASK_TERMINATE 15u
+#define AETHER_SYS_SURFACE_CREATE 16u
+#define AETHER_SYS_SURFACE_UPDATE 17u
+#define AETHER_SYS_SURFACE_PRESENT 18u
+#define AETHER_SYS_SURFACE_DESTROY 19u
+#define AETHER_SYS_CONSOLE_READ 9u
+#define AETHER_SYS_IPC_GRANT 25u
+
+#define AETHER_EAGAIN 11
+#define AETHER_ENODEV 19
+#define AETHER_EBUSY 16
+#define AETHER_EINVAL 22
+#define AETHER_EACCES 13
+
+static inline int64_t aether_syscall6(uint64_t number, uint64_t arg1,
+                                      uint64_t arg2, uint64_t arg3,
+                                      uint64_t arg4, uint64_t arg5,
+                                      uint64_t arg6) {
+    register uint64_t r10 __asm__("r10") = arg4;
+    register uint64_t r8 __asm__("r8") = arg5;
+    register uint64_t r9 __asm__("r9") = arg6;
+    int64_t result = (int64_t)number;
+    __asm__ volatile("int $0x80"
+        : "+a"(result)
+        : "D"(arg1), "S"(arg2), "d"(arg3), "r"(r10), "r"(r8), "r"(r9)
+        : "rcx", "r11", "memory");
+    return result;
+}
+
+static inline int64_t aether_call0(uint64_t number) {
+    return aether_syscall6(number, 0, 0, 0, 0, 0, 0);
+}
+static inline int64_t aether_call1(uint64_t number, uint64_t arg1) {
+    return aether_syscall6(number, arg1, 0, 0, 0, 0, 0);
+}
+static inline int64_t aether_call2(uint64_t number, uint64_t arg1, uint64_t arg2) {
+    return aether_syscall6(number, arg1, arg2, 0, 0, 0, 0);
+}
+static inline int64_t aether_call3(uint64_t number, uint64_t arg1, uint64_t arg2,
+                                   uint64_t arg3) {
+    return aether_syscall6(number, arg1, arg2, arg3, 0, 0, 0);
+}
+static inline int64_t aether_call4(uint64_t number, uint64_t arg1, uint64_t arg2,
+                                   uint64_t arg3, uint64_t arg4) {
+    return aether_syscall6(number, arg1, arg2, arg3, arg4, 0, 0);
+}
+
+static inline void aether_write(const char *text, size_t length) {
+    (void)aether_call2(AETHER_SYS_CONSOLE_WRITE, (uintptr_t)text, length);
+}
+static inline void aether_exit(int64_t status) {
+    (void)aether_call1(AETHER_SYS_TASK_EXIT, (uint64_t)status);
+    for (;;) __asm__ volatile("pause");
+}
+
+#endif

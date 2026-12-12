@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "build"
+QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
+QEMU_CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
+OVMF_CODE = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
+OVMF_VARS = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
+
+
+def ppm_header(data: bytes) -> tuple[list[str], int]:
+    index = 0
+    tokens: list[str] = []
+    for _ in range(4):
+        while index < len(data):
+            if data[index] in b" \t\r\n":
+                index += 1
+            elif data[index] == ord("#"):
+                while index < len(data) and data[index] not in b"\r\n":
+                    index += 1
+            else:
+                break
+        start = index
+        while index < len(data) and data[index] not in b" \t\r\n#":
+            index += 1
+        require(index > start, "truncated QEMU PPM header")
+        tokens.append(data[start:index].decode("ascii"))
+    require(data[index] in b" \t\r\n", "QEMU PPM has no pixel separator")
+    index += 2 if data[index:index + 2] == b"\r\n" else 1
+    return tokens, index
+
+
+def pixel(data: bytes, offset: int, x: int, y: int, width: int,
+          height: int) -> tuple[int, int, int]:
+    require(0 <= x < width and 0 <= y < height, "pixel coordinate out of bounds")
+    start = offset + (y * width + x) * 3
+    return tuple(data[start:start + 3])
+
+
+def main() -> int:
+    require(OVMF_CODE.is_file() and OVMF_VARS.is_file(), "OVMF firmware files not found")
+    qemu = shutil.which(QEMU) if "/" not in QEMU else QEMU
+    require(qemu is not None and Path(qemu).is_file(), "QEMU executable not found")
+    bios_image = BUILD / "AETHER-UEFI.img"
+    require(bios_image.is_file(), "build/AETHER-UEFI.img is missing; run make uefi-build")
+    BUILD.mkdir(exist_ok=True)
+    suffix = uuid.uuid4().hex
+    output_dir = BUILD / f"user-compositor-{suffix}"
+    output_dir.mkdir()
+    image = BUILD / f"user-compositor-{suffix}.raw"
+    vars_copy = BUILD / f"user-compositor-{suffix}.vars.fd"
+    log = BUILD / f"user-compositor-{suffix}.serial.log"
+    screenshot = BUILD / f"user-compositor-{suffix}.ppm"
+    serial_path = BUILD / f"uc-{suffix[:8]}.s"
+    qmp_path = BUILD / f"uc-{suffix[:8]}.q"
+
+    programs = (
+        ("compositor_service.c", "compositor.aex", "compositor", "compositor"),
+        ("window_demo_client.c", "window-demo.aex", "window-demo", "window-demo"),
+        ("compositor_test_manager.c", "init.aex", "init.aex", "init"),
+    )
+    for source, output, _, name in programs:
+        subprocess.run([str(ROOT / "scripts/build-aex-c.sh"),
+                        str(ROOT / "userspace" / source),
+                        str(output_dir / output), name], check=True)
+
+    subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "format",
+                    str(image), "--size-mib", "1"], check=True, stdout=subprocess.DEVNULL)
+    for _, output, image_name, _ in programs:
+        subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
+                        str(image), image_name, str(output_dir / output)], check=True,
+                       stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "check", str(image)],
+                   check=True)
+    shutil.copyfile(OVMF_VARS, vars_copy)
+
+    qemu_command = [
+        str(qemu), "-machine", "q35", "-cpu", QEMU_CPU, "-m", "256M",
+        "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}",
+        "-drive", f"format=raw,file={bios_image},if=ide",
+        "-drive", f"if=none,id=afs0,format=raw,file={image}",
+        "-device", "virtio-blk-pci,drive=afs0,disable-modern=on",
+        "-display", "none", "-chardev",
+        f"socket,id=serial0,path={serial_path},server=on,wait=on",
+        "-serial", "chardev:serial0", "-qmp",
+        f"unix:{qmp_path},server=on,wait=off", "-monitor", "none",
+        "-no-reboot", "-no-shutdown",
+    ]
+    process = None
+    serial = qmp = None
+    output = bytearray()
+    try:
+        with log.open("wb") as logfile:
+            process = subprocess.Popen(qemu_command, stdout=logfile,
+                                       stderr=subprocess.STDOUT)
+
+            def connect(path: Path, timeout: float = 20.0) -> socket.socket:
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    if process is not None and process.poll() is not None:
+                        raise RuntimeError(f"QEMU exited unexpectedly: {process.returncode}")
+                    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    try:
+                        connection.connect(str(path))
+                        connection.settimeout(0.5)
+                        return connection
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        connection.close()
+                        time.sleep(0.05)
+                raise TimeoutError(f"timed out connecting to {path.name}")
+
+            serial = connect(serial_path)
+            qmp = connect(qmp_path)
+            qmp_stream = qmp.makefile("rwb", buffering=0)
+
+            def qmp_read() -> dict:
+                while True:
+                    line = qmp_stream.readline()
+                    if not line:
+                        raise RuntimeError("QMP closed before replying")
+                    message = json.loads(line)
+                    if "event" not in message:
+                        return message
+
+            require("QMP" in qmp_read(), "QMP greeting was not received")
+            qmp_stream.write(b'{"execute":"qmp_capabilities"}\r\n')
+            require("return" in qmp_read(), "QMP capabilities negotiation failed")
+
+            def wait_serial(marker: bytes, timeout: float) -> None:
+                deadline = time.monotonic() + timeout
+                while marker not in output:
+                    if process.poll() is not None:
+                        raise RuntimeError(f"QEMU exited before serial marker {marker!r}")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f"timed out waiting for {marker!r}")
+                    serial.settimeout(min(0.2, remaining))
+                    try:
+                        chunk = serial.recv(4096)
+                    except TimeoutError:
+                        continue
+                    if not chunk:
+                        raise RuntimeError("QEMU closed the serial connection")
+                    output.extend(chunk)
+                    logfile.write(chunk)
+                    logfile.flush()
+
+            def capture(path: Path) -> bytes:
+                command = {"execute": "human-monitor-command", "arguments":
+                           {"command-line": f"screendump {path}"}}
+                qmp_stream.write(json.dumps(command).encode() + b"\r\n")
+                require("return" in qmp_read(), "QEMU screenshot command failed")
+                deadline = time.monotonic() + 5
+                while not path.is_file() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                require(path.is_file(), "QEMU did not save framebuffer screenshot")
+                return path.read_bytes()
+
+            wait_serial(b"AETHER AFS user session started", 25)
+            wait_serial(b"AETHER USER COMPOSITOR SERVICE READY", 10)
+            wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10)
+            data = capture(screenshot)
+            header, pixel_offset = ppm_header(data)
+            require(header[0] == "P6", "QEMU screenshot is not RGB PPM")
+            width, height, maximum = map(int, header[1:])
+            require(maximum == 255 and width >= 500 and height >= 300,
+                    "unexpected UEFI framebuffer dimensions")
+            require(len(data) == pixel_offset + width * height * 3,
+                    "QEMU framebuffer screenshot is truncated")
+            require(pixel(data, pixel_offset, 340, 301, width, height) == (255, 0, 255),
+                    "user compositor did not render the moved magenta window pixel")
+            require(pixel(data, pixel_offset, 322, 282, width, height) == (12, 19, 31),
+                    "window move did not restore the old desktop pixel")
+
+            serial.sendall(b"exit\n")
+            wait_serial(b"AETHER USER DISPLAY MANAGER STOPPED", 8)
+            wait_serial(b"AETHER AFS user session ended", 8)
+            require(b"AETHER IPC blocking receives=" in output,
+                    "kernel did not report IPC blocking receive accounting")
+    except Exception as error:
+        print(f"UEFI user compositor test failed: {error}", file=sys.stderr)
+        if output:
+            print(output.decode("latin-1", errors="replace"), file=sys.stderr)
+        elif log.exists():
+            print(log.read_text(errors="replace"), file=sys.stderr)
+        return 1
+    finally:
+        if serial is not None:
+            serial.close()
+        if qmp is not None:
+            qmp.close()
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        for path in (serial_path, qmp_path):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+    print(f"UEFI user compositor service passed; screenshot: {screenshot}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

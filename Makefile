@@ -1,4 +1,4 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -63,6 +63,9 @@ ipc-service-test:
 
 runtime-console-test: uefi-build
 	python3 ./scripts/test-uefi-runtime-console.py
+
+uefi-compositor-service-test: uefi-build
+	python3 ./scripts/test-uefi-user-compositor.py
 
 clean:
 	rm -f build/*

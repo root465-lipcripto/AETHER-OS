@@ -26,7 +26,8 @@ The project is being built as a long-running system, with small milestones that 
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
 | User shell and startup | COM1 and optional PS/2 input, synchronous `run <aex>`, concurrent `start <aex>`, `status`, nonblocking `reap`, `wait [N]`, `stop N`, and optional [`services.cfg`](docs/SERVICES.md) AEX startup list | BIOS QEMU checks service bounds, no-rights launches, child state/wait/reap/stop, COM1 IRQ4 and QMP keyboard IRQ1 input, and clean session exit |
 | PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
-| Networking, window protocol, desktop applications | No network stack, window protocol, or desktop yet | Planned |
+| User-space window service | Initial bounded IPC window protocol and ring-3 compositor prototype; standalone test manager | `make uefi-compositor-service-test` verifies open/fill/move, redraw pixels, and shutdown in OVMF/QEMU; input routing and regular startup integration remain planned |
+| Networking and desktop applications | No network stack or integrated desktop yet | Planned |
 
 ![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)
 
@@ -59,6 +60,7 @@ make aex-test # host and kernel AEX v1 image validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malformed-image rejection
 make user-session-test # serial/keyboard shell, concurrent AEX control, service startup, and fallback cases
 make runtime-console-test # UEFI GOP text, AEX surfaces, PS/2 keyboard/mouse events, cleanup, and QEMU pixels
+make uefi-compositor-service-test # UEFI QEMU ring-3 compositor protocol and pixel checks
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

@@ -19,6 +19,12 @@ An AEX manager can create a server and client as direct children, then use `IPC_
 
 The mailbox limit is one message of at most 64 bytes. Sender identity is available only through the `*_FROM` receive calls; there is no service-name registry, queued transport, arguments, or environment block yet.
 
+## Compositor service prototype
+
+`userspace/compositor_service.c` is an initial ring-3 window service built with `scripts/build-aex-c.sh`. It owns a 640x400 kernel-buffered surface and up to four bounded 32x32 windows. A client receives the service task handle from its manager, then sends version-1 `OPEN`, `FILL_RECT`, `MOVE`, or `CLOSE` requests over granted sibling IPC channels. The service checks sender ownership, clips damage to the display bounds, blends straight-alpha ARGB pixels in user space, and updates only the affected rectangle before presenting the surface. `make uefi-compositor-service-test` boots this service and a client under OVMF/QEMU, moves a magenta window, checks both the resulting pixel and the restored desktop pixel, and verifies clean task shutdown.
+
+This is a service-boundary and protocol proof, not yet a desktop compositor. The test manager is a purpose-built AEX; regular `init.aex` and `services.cfg` do not launch or discover it automatically. There is no keyboard or pointer routing to windows, title bar, focus policy, resize, general client library, or overlap/damage-region optimization. The service currently repaints damage one scanline at a time and is limited by AEX data/BSS and surface-update syscall limits. The kernel still composites each task-owned surface onto GOP, and its console may draw over those pixels. BIOS has no GOP surface path. The test is QEMU/OVMF evidence, including the emulated AMD EPYC-v4 profile when selected; no physical AMD display has been tested.
+
 ## Current limits
 
 This is a startup list, not a complete service manager. It does not pass arguments or environment variables, restart failed services, track per-service state after reaping, or retain logs. Diagnostics go to the serial console. If init exits while a child is still running, the kernel detaches that child; there is no shutdown policy yet.
