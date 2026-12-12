@@ -2,7 +2,7 @@
 
 AETHER OS is an experimental, independent x86-64 operating system project. Its kernel, boot path, system interfaces, and user environment are intended to be designed for AETHER rather than inherited from Linux, Windows, or a BSD system. It follows hardware and firmware standards where interoperability requires them.
 
-The project is being built as a long-running system, with small milestones that can be inspected and tested. The first milestone now boots a freestanding kernel through two original paths: a custom BIOS bootstrap and an AetherBoot UEFI application. Both paths enter 64-bit mode and report kernel and CPU information over COM1.
+The project is being built as a long-running system, with small milestones that can be inspected and tested. The kernel boots through two original paths: a custom BIOS bootstrap and an AetherBoot UEFI application. Both paths enter 64-bit mode and report kernel and CPU information over COM1; UEFI also hands off its GOP framebuffer for the kernel's first graphical boot console.
 
 ## Current state
 
@@ -19,11 +19,14 @@ The project is being built as a long-running system, with small milestones that 
 | AFS v1 | Host tools; root-file lookup/read and journaled create/replace from ring 3 | BIOS QEMU user-session boot, multi-block read/write, persistence, and recovery checks pass; one root directory |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
+| UEFI GOP framebuffer | Versioned boot-info v2 handoff, bounded RGBX/BGRX 32-bit mode validation, and a kernel-rendered boot console | QEMU/OVMF reports 1280x800 BGRX8; screenshot confirms rendered output; malformed metadata host tests pass |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
 | User shell and startup | IRQ-driven COM1 shell, synchronous `run <aex>`, concurrent `start <aex>`, `status`, nonblocking `reap`, `wait [N]`, `stop N`, and optional [`services.cfg`](docs/SERVICES.md) AEX startup list | BIOS QEMU checks list bounds, missing-entry continuation, no-rights launches, per-child state queries, nonblocking reap, selected wait, child stop, IRQ4 input, and clean session exit |
 | PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
-| Networking, graphics, desktop applications | Not implemented | Planned |
+| Networking, compositor, desktop applications | No network stack, 2D compositor, or desktop yet | Planned |
+
+![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [AEX v1](docs/AEX_V1.md) for the initial executable format, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
@@ -54,7 +57,7 @@ make uefi-build
 make uefi-test  # requires QEMU and OVMF
 ```
 
-Set `AETHER_QEMU`, `AETHER_OVMF_CODE`, and `AETHER_OVMF_VARS` to use local emulator and firmware files. `make uefi-test` boots a disposable copy of the OVMF variable store and checks the serial marker, firmware type, NX/region self-tests, and rejection of empty, truncated, and altered kernel files.
+Set `AETHER_QEMU`, `AETHER_OVMF_CODE`, and `AETHER_OVMF_VARS` to use local emulator and firmware files. `make uefi-test` boots a disposable copy of the OVMF variable store and checks the serial marker, firmware type, GOP dimensions/stride/pixel format, NX/region self-tests, and rejection of empty, truncated, and altered kernel files.
 
 If `qemu-system-x86_64` is available:
 

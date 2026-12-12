@@ -1,0 +1,14 @@
+#ifndef AETHER_FRAMEBUFFER_H
+#define AETHER_FRAMEBUFFER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "boot_info.h"
+
+bool aether_framebuffer_validate(const struct aether_boot_info *info);
+bool aether_framebuffer_init(const struct aether_boot_info *info);
+void aether_framebuffer_clear(void);
+void aether_framebuffer_write_at(size_t row, size_t column, const char *text);
+bool aether_framebuffer_ready(void);
+
+#endif

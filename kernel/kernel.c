@@ -11,6 +11,7 @@
 #include "virtio_blk.h"
 #include "afs.h"
 #include "uart.h"
+#include "framebuffer.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -708,12 +709,14 @@ static bool initialize_physical_memory(const struct aether_boot_info *boot_info)
 }
 
 static void clear_screen(void) {
+    aether_framebuffer_clear();
     for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; ++i) {
         vga[i] = COLOR | ' ';
     }
 }
 
 static void write_at(size_t row, size_t col, const char *s) {
+    aether_framebuffer_write_at(row, col, s);
     size_t i = row * VGA_WIDTH + col;
     while (*s && i < VGA_WIDTH * VGA_HEIGHT) {
         vga[i++] = COLOR | (uint8_t)*s++;
@@ -799,6 +802,19 @@ void kernel_main(struct aether_boot_info *boot_info) {
                             &layout)) {
             serial_puts("Virtual memory: NX or memory-map prerequisites unavailable\n");
         } else {
+            if (aether_framebuffer_init(boot_info)) {
+                serial_puts("AETHER GOP framebuffer handoff: PASS ");
+                serial_put_u64(boot_info->framebuffer_width);
+                serial_putc('x');
+                serial_put_u64(boot_info->framebuffer_height);
+                serial_puts(" stride=");
+                serial_put_u64(boot_info->framebuffer_pixels_per_scanline);
+                serial_puts(boot_info->framebuffer_pixel_format ==
+                            AETHER_FRAMEBUFFER_PIXEL_RGBX8 ? " RGBX8\n" : " BGRX8\n");
+            } else if (boot_info->firmware_type == AETHER_FIRMWARE_UEFI &&
+                       boot_info->framebuffer_address != 0) {
+                serial_puts("UEFI GOP framebuffer metadata rejected; continuing on serial\n");
+            }
             aether_memory_enable_zeroing();
             if (!aether_memory_zeroing_selftest()) {
                 serial_puts("AETHER PAGE ZEROING SELFTEST FAILED\n");
@@ -973,13 +989,17 @@ void kernel_main(struct aether_boot_info *boot_info) {
 
     clear_screen();
     write_at(2, 4, "AETHER OS  |  DEVELOPMENT BUILD 0.1.0");
-    write_at(4, 4, "AetherKernel entered long mode successfully.");
+    write_at(4, 4, "Aether Kernel entered long mode successfully.");
     write_at(6, 4, "Architecture: AMD64 / x86-64");
     write_at(7, 4, "CPU vendor:");
     write_at(7, 16, vendor);
-    write_at(9, 4, "Boot path: AetherBoot -> 64-bit kernel");
+    write_at(9, 4, boot_info && boot_info->firmware_type == AETHER_FIRMWARE_UEFI ?
+             "Boot path: UEFI GOP -> 64-bit kernel" :
+             "Boot path: BIOS -> 64-bit kernel");
     write_at(11, 4, "This is an original freestanding kernel milestone.");
-    write_at(13, 4, "Next: isolation, drivers, and system services.");
+    write_at(13, 4, "Next: input, services, and system drivers.");
+    if (aether_framebuffer_ready())
+        serial_puts("AETHER GOP boot console rendered\n");
     for (;;) {
         __asm__ volatile("hlt");
     }

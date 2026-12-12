@@ -1,0 +1,169 @@
+#include "framebuffer.h"
+#include "vm.h"
+#include <stdint.h>
+
+#define FB_MAX_DIMENSION 8192u
+#define FB_BYTES_PER_PIXEL 4u
+#define FB_MARGIN_X 32u
+#define FB_MARGIN_Y 28u
+#define FB_CELL_WIDTH 12u
+#define FB_CELL_HEIGHT 18u
+#define FB_GLYPH_SCALE 2u
+
+static volatile uint32_t *pixels;
+static uint32_t width;
+static uint32_t height;
+static uint32_t stride;
+static uint32_t pixel_format;
+static bool ready;
+
+static const uint8_t font[37][7] = {
+    {0,0,0,0,0,0,0},
+    {14,17,17,31,17,17,17}, /* A */
+    {30,17,17,30,17,17,30},
+    {14,17,16,16,16,17,14},
+    {30,17,17,17,17,17,30},
+    {31,16,16,30,16,16,31},
+    {31,16,16,30,16,16,16},
+    {14,17,16,23,17,17,14},
+    {17,17,17,31,17,17,17},
+    {14,4,4,4,4,4,14},
+    {7,2,2,2,18,18,12},
+    {17,18,20,24,20,18,17},
+    {16,16,16,16,16,16,31},
+    {17,27,21,21,17,17,17},
+    {17,25,21,19,17,17,17},
+    {14,17,17,17,17,17,14},
+    {30,17,17,30,16,16,16},
+    {14,17,17,17,21,18,13},
+    {30,17,17,30,20,18,17},
+    {15,16,16,14,1,1,30},
+    {31,4,4,4,4,4,4},
+    {17,17,17,17,17,17,14},
+    {17,17,17,17,17,10,4},
+    {17,17,17,21,21,21,10},
+    {17,17,10,4,10,17,17},
+    {17,17,10,4,4,4,4},
+    {31,1,2,4,8,16,31},
+    {14,17,19,21,25,17,14}, /* 0 */
+    {4,12,4,4,4,4,14},
+    {14,17,1,2,4,8,31},
+    {30,1,1,14,1,1,30},
+    {2,6,10,18,31,2,2},
+    {31,16,16,30,1,1,30},
+    {14,16,16,30,17,17,14},
+    {31,1,2,4,8,8,8},
+    {14,17,17,14,17,17,14},
+    {14,17,17,15,1,1,14},
+};
+
+static const uint8_t *glyph_for(char value) {
+    static const uint8_t dash[7] = {0,0,0,31,0,0,0};
+    static const uint8_t dot[7] = {0,0,0,0,0,4,4};
+    static const uint8_t comma[7] = {0,0,0,0,0,4,8};
+    static const uint8_t colon[7] = {0,4,4,0,4,4,0};
+    static const uint8_t slash[7] = {1,2,2,4,8,8,16};
+    static const uint8_t pipe[7] = {4,4,4,4,4,4,4};
+    static const uint8_t greater[7] = {16,8,4,2,4,8,16};
+    static const uint8_t space[7] = {0,0,0,0,0,0,0};
+    static const uint8_t unknown[7] = {31,17,2,4,4,0,4};
+    if (value >= 'a' && value <= 'z') value = (char)(value - 'a' + 'A');
+    if (value >= 'A' && value <= 'Z') return font[(unsigned)(value - 'A') + 1u];
+    if (value >= '0' && value <= '9') return font[27u + (unsigned)(value - '0')];
+    switch (value) {
+    case ' ': return space;
+    case '-': return dash;
+    case '.': return dot;
+    case ',': return comma;
+    case ':': return colon;
+    case '/': return slash;
+    case '|': return pipe;
+    case '>': return greater;
+    default: return unknown;
+    }
+}
+
+bool aether_framebuffer_validate(const struct aether_boot_info *info) {
+    if (!info || info->magic != AETHER_BOOT_INFO_MAGIC ||
+        info->version != AETHER_BOOT_INFO_VERSION ||
+        info->size < sizeof(*info) || info->firmware_type != AETHER_FIRMWARE_UEFI ||
+        info->framebuffer_address == 0 || info->framebuffer_size == 0 ||
+        info->framebuffer_width == 0 || info->framebuffer_height == 0 ||
+        info->framebuffer_width > FB_MAX_DIMENSION ||
+        info->framebuffer_height > FB_MAX_DIMENSION ||
+        info->framebuffer_pixels_per_scanline < info->framebuffer_width ||
+        info->framebuffer_pixels_per_scanline > FB_MAX_DIMENSION ||
+        (info->framebuffer_pixel_format != AETHER_FRAMEBUFFER_PIXEL_RGBX8 &&
+         info->framebuffer_pixel_format != AETHER_FRAMEBUFFER_PIXEL_BGRX8) ||
+        (info->framebuffer_address & (AETHER_VM_PAGE_SIZE - 1u)) != 0 ||
+        info->framebuffer_address >= AETHER_VM_DIRECT_MAP_LIMIT ||
+        info->framebuffer_size > AETHER_VM_DIRECT_MAP_LIMIT - info->framebuffer_address)
+        return false;
+    uint64_t row_bytes = (uint64_t)info->framebuffer_pixels_per_scanline *
+                         FB_BYTES_PER_PIXEL;
+    if (info->framebuffer_height > UINT64_MAX / row_bytes) return false;
+    uint64_t required = row_bytes * info->framebuffer_height;
+    return required <= info->framebuffer_size;
+}
+
+bool aether_framebuffer_init(const struct aether_boot_info *info) {
+    ready = false;
+    if (!aether_framebuffer_validate(info)) return false;
+    pixels = (volatile uint32_t *)(uintptr_t)info->framebuffer_address;
+    width = info->framebuffer_width;
+    height = info->framebuffer_height;
+    stride = info->framebuffer_pixels_per_scanline;
+    pixel_format = info->framebuffer_pixel_format;
+    ready = true;
+    return true;
+}
+
+static uint32_t color(uint8_t red, uint8_t green, uint8_t blue) {
+    if (pixel_format == AETHER_FRAMEBUFFER_PIXEL_RGBX8)
+        return ((uint32_t)blue << 16) | ((uint32_t)green << 8) | red;
+    return ((uint32_t)red << 16) | ((uint32_t)green << 8) | blue;
+}
+
+static void fill_rect(uint32_t x, uint32_t y, uint32_t rect_width,
+                      uint32_t rect_height, uint32_t value) {
+    if (!ready || x >= width || y >= height) return;
+    if (rect_width > width - x) rect_width = width - x;
+    if (rect_height > height - y) rect_height = height - y;
+    for (uint32_t row = 0; row < rect_height; ++row) {
+        volatile uint32_t *line = pixels + (uint64_t)(y + row) * stride + x;
+        for (uint32_t column = 0; column < rect_width; ++column)
+            line[column] = value;
+    }
+}
+
+void aether_framebuffer_clear(void) {
+    if (!ready) return;
+    fill_rect(0, 0, width, height, color(12, 19, 31));
+    fill_rect(0, 0, width, 8, color(47, 212, 194));
+    fill_rect(FB_MARGIN_X, FB_MARGIN_Y + 60u, width - 2u * FB_MARGIN_X,
+              2u, color(47, 212, 194));
+}
+
+void aether_framebuffer_write_at(size_t row, size_t column, const char *text) {
+    if (!ready || !text || row > UINT32_MAX || column > UINT32_MAX) return;
+    uint64_t x = FB_MARGIN_X + (uint64_t)column * FB_CELL_WIDTH;
+    uint64_t y = FB_MARGIN_Y + (uint64_t)row * FB_CELL_HEIGHT;
+    if (x >= width || y >= height) return;
+    uint32_t foreground = row == 2u ? color(47, 212, 194) : color(225, 235, 241);
+    while (*text && x + 10u <= width) {
+        const uint8_t *glyph = glyph_for(*text++);
+        for (uint32_t glyph_y = 0; glyph_y < 7u; ++glyph_y) {
+            for (uint32_t glyph_x = 0; glyph_x < 5u; ++glyph_x) {
+                if ((glyph[glyph_y] & (1u << (4u - glyph_x))) == 0) continue;
+                fill_rect((uint32_t)x + glyph_x * FB_GLYPH_SCALE,
+                          (uint32_t)y + glyph_y * FB_GLYPH_SCALE,
+                          FB_GLYPH_SCALE, FB_GLYPH_SCALE, foreground);
+            }
+        }
+        x += FB_CELL_WIDTH;
+    }
+}
+
+bool aether_framebuffer_ready(void) {
+    return ready;
+}

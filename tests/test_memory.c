@@ -92,6 +92,25 @@ static void test_uefi_reserved_overlap(void) {
             "reserved UEFI overlap is not allocated");
 }
 
+static void test_uefi_framebuffer_reserved(void) {
+    const struct test_uefi_descriptor map = {
+        7u, 0u, TEST_REGION_BASE, 0u, 16u, 0u,
+    };
+    struct aether_boot_info info = make_boot_info(
+        AETHER_FIRMWARE_UEFI, &map, sizeof(map), sizeof(map));
+    info.framebuffer_address = TEST_REGION_BASE + 4u * TEST_PAGE_SIZE;
+    info.framebuffer_size = 2u * TEST_PAGE_SIZE;
+    struct aether_memory_stats stats;
+    require(aether_memory_init(&info, &stats), "UEFI map with framebuffer accepted");
+    require(stats.managed_pages == 16u && stats.free_pages == 14u,
+            "framebuffer pages are withheld from the allocator");
+    for (uint32_t page = 0; page < 4u; ++page)
+        require(aether_page_alloc() == TEST_REGION_BASE + page * TEST_PAGE_SIZE,
+                "allocate usable UEFI pages before framebuffer");
+    require(aether_page_alloc() == TEST_REGION_BASE + 6u * TEST_PAGE_SIZE,
+            "framebuffer pages are not allocated");
+}
+
 static void test_memory_above_1g(void) {
     const uint64_t high_base = UINT64_C(0x40000000);
     const struct test_bios_descriptor map = {
@@ -146,6 +165,7 @@ static void test_overflowing_ranges_rejected(void) {
 int main(void) {
     test_bios_reserved_overlap();
     test_uefi_reserved_overlap();
+    test_uefi_framebuffer_reserved();
     test_memory_above_1g();
     test_incomplete_and_malformed_bios_maps();
     test_overflowing_ranges_rejected();

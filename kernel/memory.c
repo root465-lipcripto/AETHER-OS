@@ -205,6 +205,10 @@ bool aether_memory_init(const struct aether_boot_info *info,
             reserve_range(regions[i].base, regions[i].length);
     }
 
+    /* GOP memory must never be handed to the general page allocator. */
+    if (info->firmware_type == AETHER_FIRMWARE_UEFI &&
+        info->framebuffer_address != 0 && info->framebuffer_size != 0)
+        reserve_range(info->framebuffer_address, info->framebuffer_size);
     reserve_range(0, AETHER_LOW_RESERVED_LIMIT);
     reserve_range(info->kernel_address, info->kernel_memory_size);
     reserve_range((uintptr_t)info, AETHER_PAGE_SIZE);

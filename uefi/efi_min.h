@@ -58,7 +58,7 @@ struct efi_system_table {
    the function indexes used by this loader. */
 struct efi_boot_services {
     struct efi_table_header header;
-    void *slots[37];
+    void *slots[38];
 };
 
 enum {
@@ -66,7 +66,8 @@ enum {
     EFI_BS_GET_MEMORY_MAP = 4,
     EFI_BS_ALLOCATE_POOL = 5,
     EFI_BS_HANDLE_PROTOCOL = 16,
-    EFI_BS_EXIT_BOOT_SERVICES = 26
+    EFI_BS_EXIT_BOOT_SERVICES = 26,
+    EFI_BS_LOCATE_PROTOCOL = 37
 };
 
 typedef efi_status (EFIAPI *efi_allocate_pages_fn)(uint32_t, uint32_t, efi_uintn, uint64_t *);
@@ -74,6 +75,7 @@ typedef efi_status (EFIAPI *efi_get_memory_map_fn)(efi_uintn *, void *, efi_uint
 typedef efi_status (EFIAPI *efi_allocate_pool_fn)(uint32_t, efi_uintn, void **);
 typedef efi_status (EFIAPI *efi_handle_protocol_fn)(efi_handle, struct efi_guid *, void **);
 typedef efi_status (EFIAPI *efi_exit_boot_services_fn)(efi_handle, efi_uintn);
+typedef efi_status (EFIAPI *efi_locate_protocol_fn)(struct efi_guid *, void *, void **);
 
 struct efi_loaded_image_protocol {
     uint32_t revision;
@@ -125,6 +127,38 @@ struct efi_file_info {
     efi_char16 file_name[];
 };
 
+struct efi_pixel_bitmask {
+    uint32_t red_mask;
+    uint32_t green_mask;
+    uint32_t blue_mask;
+    uint32_t reserved_mask;
+};
+
+struct efi_graphics_output_mode_information {
+    uint32_t version;
+    uint32_t horizontal_resolution;
+    uint32_t vertical_resolution;
+    uint32_t pixel_format;
+    struct efi_pixel_bitmask pixel_information;
+    uint32_t pixels_per_scanline;
+};
+
+struct efi_graphics_output_protocol_mode {
+    uint32_t max_mode;
+    uint32_t mode;
+    struct efi_graphics_output_mode_information *info;
+    efi_uintn size_of_info;
+    uint64_t framebuffer_base;
+    efi_uintn framebuffer_size;
+};
+
+struct efi_graphics_output_protocol {
+    void *query_mode;
+    void *set_mode;
+    void *blt;
+    struct efi_graphics_output_protocol_mode *mode;
+};
+
 _Static_assert(sizeof(struct efi_table_header) == 24, "UEFI table header layout");
 _Static_assert(offsetof(struct efi_system_table, console_out) == 64, "UEFI system table layout");
 _Static_assert(offsetof(struct efi_system_table, boot_services) == 96, "UEFI system table layout");
@@ -133,9 +167,14 @@ _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_GET_MEMORY_MAP]) 
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_ALLOCATE_POOL]) == 64, "UEFI boot service index");
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_HANDLE_PROTOCOL]) == 152, "UEFI boot service index");
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_EXIT_BOOT_SERVICES]) == 232, "UEFI boot service index");
+_Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_LOCATE_PROTOCOL]) == 320, "UEFI locate protocol index");
 _Static_assert(offsetof(struct efi_loaded_image_protocol, device_handle) == 24, "loaded image layout");
 _Static_assert(offsetof(struct efi_file_protocol, read) == 32, "file protocol layout");
 _Static_assert(offsetof(struct efi_file_protocol, get_info) == 64, "file protocol layout");
 _Static_assert(offsetof(struct efi_file_info, file_name) == 80, "file info layout");
+_Static_assert(sizeof(struct efi_graphics_output_mode_information) == 36,
+               "GOP mode information layout");
+_Static_assert(offsetof(struct efi_graphics_output_protocol_mode, framebuffer_base) == 24,
+               "GOP mode framebuffer layout");
 
 #endif

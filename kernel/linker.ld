@@ -14,7 +14,7 @@ SECTIONS
     . = __kernel_text_end;
     __kernel_rodata_start = .;
     .aether.header : ALIGN(16) { KEEP(*(.aether.header)) } :text
-    .rodata : ALIGN(16) { *(.rodata .rodata.*) *(.user_test) } :text
+    .rodata : ALIGN(16) { *(.rodata .rodata.*) *(.user_test) *(.user_task) } :text
     __kernel_rodata_end = ALIGN(., 4096);
     . = __kernel_rodata_end;
     __kernel_data_start = .;

@@ -49,6 +49,11 @@ if ! rg -q '^Firmware: UEFI\r?$' "$log"; then
     echo "kernel did not validate the UEFI boot-info structure; log: $log" >&2
     exit 1
 fi
+if ! rg -q '^AETHER GOP framebuffer handoff: PASS [1-9][0-9]{2,}x[1-9][0-9]{2,} stride=[1-9][0-9]* (RGBX8|BGRX8)\r?$' "$log"; then
+    cat "$log" >&2
+    echo "UEFI GOP framebuffer was not validated and used by the kernel; log: $log" >&2
+    exit 1
+fi
 if ! rg -q '^AETHER AFS user session skipped: no VirtIO block device\r?$' "$log"; then
     cat "$log" >&2
     echo "UEFI boot did not report the missing optional AFS device; log: $log" >&2
@@ -62,7 +67,7 @@ if ! rg -q '^Physical pages managed: [1-9][0-9]*\r?$' "$log" ||
    ! rg -q '^Virtual memory self-test: PASS\r?$' "$log" ||
    ! rg -q '^Address-space isolation self-test: PASS\r?$' "$log" ||
    ! rg -q '^Kernel NX and region lifecycle self-test: PASS\r?$' "$log" ||
-       ! rg -q '^Kernel heap self-test: PASS\r?$' "$log" ||
+   ! rg -q '^Kernel heap self-test: PASS\r?$' "$log" ||
    ! rg -q '^Ring 3 NX, isolation, syscall, and stack-guard self-test: PASS\r?$' "$log" ||
    ! rg -q '^Cooperative task switching and isolated IPC self-test: PASS\r?$' "$log" ||
    ! rg -q '^AETHER CPL3 console write: PASS\r?$' "$log"; then
@@ -71,6 +76,7 @@ if ! rg -q '^Physical pages managed: [1-9][0-9]*\r?$' "$log" ||
     exit 1
 fi
 printf 'UEFI QEMU smoke test passed; serial log: %s\n' "$log"
+python3 "$ROOT/scripts/test-uefi-framebuffer.py"
 
 test_dir="$ROOT/build/uefi-negative"
 mkdir -p "$test_dir"

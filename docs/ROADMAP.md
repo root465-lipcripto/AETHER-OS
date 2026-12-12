@@ -26,10 +26,10 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Obtain, preserve, validate, and report conventional-memory descriptors from the UEFI memory map.
 - [x] Report firmware mode and CPU vendor over serial.
 - [ ] Define stable machine-readable boot failure codes.
-- [ ] Hand off and use the firmware framebuffer.
+- [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
 - Keep a BIOS image only if it remains useful for compatibility and testing.
 
-**Acceptance:** QEMU/OVMF boots the kernel and reports firmware, CPU, and conventional memory; empty, truncated, and altered images are rejected. Repeated clean boots, broader malformed-header cases, and framebuffer handoff still need dedicated checks. BIOS QEMU also rejects an altered embedded kernel before the jump.
+**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v2 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean boots and broader malformed-header cases remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
 
 ## Milestone 2 — CPU foundation
 
@@ -114,7 +114,8 @@ The initial ring-3 serial shell now supports `help`, `version`, root `ls`, `cat 
 ## Milestone 7 — User interaction
 
 - Add more general command parsing to the initial serial shell.
-- Add input, a framebuffer console, and then a 2D compositor and window protocol.
+- [x] Add an initial UEFI GOP boot console with bounded RGBX/BGRX mode validation and VGA fallback for BIOS.
+- Add keyboard input, then a runtime framebuffer console, 2D compositor, and window protocol.
 - Build the file manager, settings, and editor on a documented UI toolkit.
 
 **Acceptance:** core tools work without a browser or network; UI services can restart without corrupting kernel state; keyboard-only operation is supported.

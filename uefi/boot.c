@@ -20,6 +20,9 @@ static struct efi_guid simple_fs_guid = {
 static struct efi_guid file_info_guid = {
     0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
 };
+static struct efi_guid graphics_output_guid = {
+    0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}
+};
 static efi_char16 kernel_path[] = {
     '\\', 'A', 'E', 'T', 'H', 'E', 'R', '\\', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', 0
 };
@@ -168,6 +171,39 @@ static efi_status capture_memory_map(struct efi_boot_services *bs,
     return EFI_ERROR_BIT | 9u;
 }
 
+static void capture_framebuffer(struct efi_boot_services *bs,
+                                struct aether_boot_info *info) {
+    efi_locate_protocol_fn locate_protocol =
+        (efi_locate_protocol_fn)bs->slots[EFI_BS_LOCATE_PROTOCOL];
+    struct efi_graphics_output_protocol *gop = 0;
+    efi_status status = locate_protocol(&graphics_output_guid, 0, (void **)&gop);
+    if ((status & EFI_ERROR_BIT) || !gop || !gop->mode || !gop->mode->info ||
+        gop->mode->size_of_info < sizeof(*gop->mode->info)) {
+        debug_puts("GOP unavailable; continuing without framebuffer\r\n");
+        return;
+    }
+
+    const struct efi_graphics_output_mode_information *mode = gop->mode->info;
+    uint32_t format = 0;
+    if (mode->pixel_format == 0u) format = AETHER_FRAMEBUFFER_PIXEL_RGBX8;
+    if (mode->pixel_format == 1u) format = AETHER_FRAMEBUFFER_PIXEL_BGRX8;
+    if (mode->version != 0u || format == 0u ||
+        mode->horizontal_resolution == 0u || mode->vertical_resolution == 0u ||
+        mode->pixels_per_scanline < mode->horizontal_resolution ||
+        gop->mode->framebuffer_base == 0 || gop->mode->framebuffer_size == 0) {
+        debug_puts("GOP mode unsupported; continuing without framebuffer\r\n");
+        return;
+    }
+
+    info->framebuffer_address = gop->mode->framebuffer_base;
+    info->framebuffer_size = gop->mode->framebuffer_size;
+    info->framebuffer_width = mode->horizontal_resolution;
+    info->framebuffer_height = mode->vertical_resolution;
+    info->framebuffer_pixels_per_scanline = mode->pixels_per_scanline;
+    info->framebuffer_pixel_format = format;
+    debug_puts("GOP framebuffer captured\r\n");
+}
+
 __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_table *st) {
     struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
     efi_get_memory_map_fn get_memory_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
@@ -217,6 +253,7 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     info->kernel_address = kernel_address;
     info->kernel_file_size = kernel_file_size;
     info->kernel_memory_size = kernel_memory_size;
+    capture_framebuffer(bs, info);
 
     (void)output(st, handoff_message);
     status = capture_memory_map(bs, &memory_map, &map_size, &map_key,

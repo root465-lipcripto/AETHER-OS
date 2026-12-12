@@ -4,9 +4,12 @@
 #include <stdint.h>
 
 #define AETHER_BOOT_INFO_MAGIC UINT64_C(0x4145544845524249)
-#define AETHER_BOOT_INFO_VERSION 1u
+#define AETHER_BOOT_INFO_VERSION 2u
 #define AETHER_FIRMWARE_BIOS 1u
 #define AETHER_FIRMWARE_UEFI 2u
+
+#define AETHER_FRAMEBUFFER_PIXEL_RGBX8 1u
+#define AETHER_FRAMEBUFFER_PIXEL_BGRX8 2u
 
 struct aether_boot_info {
     uint64_t magic;
@@ -20,6 +23,12 @@ struct aether_boot_info {
     uint64_t kernel_address;
     uint64_t kernel_file_size;
     uint64_t kernel_memory_size;
+    uint64_t framebuffer_address;
+    uint64_t framebuffer_size;
+    uint32_t framebuffer_width;
+    uint32_t framebuffer_height;
+    uint32_t framebuffer_pixels_per_scanline;
+    uint32_t framebuffer_pixel_format;
 };
 
 #endif
