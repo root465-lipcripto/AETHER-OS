@@ -1,4 +1,4 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test blocking-input-test runtime-console-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test clean
 
 build:
 	./scripts/build.sh
@@ -54,6 +54,12 @@ preemption-test: build
 
 blocking-input-test:
 	./scripts/test-blocking-input.sh
+
+blocking-ipc-test:
+	./scripts/test-blocking-ipc.sh
+
+ipc-service-test:
+	./scripts/test-ipc-service.sh
 
 runtime-console-test: uefi-build
 	python3 ./scripts/test-uefi-runtime-console.py

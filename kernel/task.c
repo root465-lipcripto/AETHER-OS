@@ -13,6 +13,7 @@
 
 #define TASK_COUNT 8u
 #define TASK_CHILD_COUNT_MAX 4u
+#define TASK_IPC_SEND_CAPS_MAX 4u
 #define TASK_KERNEL_STACK_SIZE 8192u
 #define TASK_CODE_PAGES_MAX (AETHER_AEX_MAX_CODE / AETHER_VM_PAGE_SIZE)
 #define TASK_DATA_PAGES_MAX (AETHER_AEX_MAX_DATA_BSS / AETHER_VM_PAGE_SIZE)
@@ -38,11 +39,14 @@ _Static_assert(sizeof(struct aether_task_file_cap) == 64u,
 enum task_state {
     TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_ZOMBIE, TASK_DEAD
 };
-enum task_block_reason { TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE };
+enum task_block_reason {
+    TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC
+};
 
 struct task_mailbox {
     uint8_t bytes[AETHER_SYSCALL_MAX_MESSAGE];
     uint32_t length;
+    uint64_t sender_handle;
     bool full;
 };
 
@@ -58,6 +62,8 @@ struct task_control {
     uint64_t peer_handle;
     uint64_t parent_handle;
     uint64_t child_handles[TASK_CHILD_COUNT_MAX];
+    uint64_t ipc_send_handles[TASK_IPC_SEND_CAPS_MAX];
+    uint32_t ipc_send_cap_count;
     uint64_t waiting_child_handle;
     uint64_t entry;
     uint64_t user_stack;
@@ -101,6 +107,8 @@ static uint64_t aex_first_bad_exit;
 static uint64_t next_aex_handle = UINT64_C(0xa37e00020000);
 static uint64_t next_graphics_handle = UINT64_C(0xa37e00030000);
 static uint64_t next_graphics_order;
+static uint64_t ipc_block_count;
+static uint64_t ipc_wake_count;
 
 static int32_t select_next(void);
 static struct aether_exception_frame *switch_to(int32_t next);
@@ -423,6 +431,8 @@ bool aether_task_prepare(void) {
     prepare_idle_frame();
     current_task = -1;
     task_switches = 0;
+    ipc_block_count = 0;
+    ipc_wake_count = 0;
     passed = false;
     cleanup_succeeded = true;
     aex_loaded_count = 0;
@@ -658,6 +668,31 @@ static int32_t find_free_child_slot(const struct task_control *parent) {
     return -1;
 }
 
+static bool task_can_send_to(const struct task_control *sender,
+                             uint64_t receiver_handle) {
+    if (receiver_handle == sender->peer_handle ||
+        receiver_handle == sender->parent_handle ||
+        find_child_slot(sender, receiver_handle) >= 0) return true;
+    for (uint32_t i = 0; i < sender->ipc_send_cap_count; ++i)
+        if (sender->ipc_send_handles[i] == receiver_handle) return true;
+    return false;
+}
+
+static void task_revoke_ipc_target(uint64_t target_handle) {
+    if (target_handle == 0) return;
+    for (uint32_t task_index = 0; task_index < TASK_COUNT; ++task_index) {
+        struct task_control *task = &tasks[task_index];
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < task->ipc_send_cap_count; ++i) {
+            if (task->ipc_send_handles[i] != target_handle)
+                task->ipc_send_handles[kept++] = task->ipc_send_handles[i];
+        }
+        for (uint32_t i = kept; i < task->ipc_send_cap_count; ++i)
+            task->ipc_send_handles[i] = 0;
+        task->ipc_send_cap_count = kept;
+    }
+}
+
 static int32_t select_next(void) {
     for (uint32_t step = 1; step <= TASK_COUNT; ++step) {
         uint32_t candidate = ((uint32_t)current_task + step) % TASK_COUNT;
@@ -709,10 +744,12 @@ static struct aether_exception_frame *switch_to(int32_t next) {
 }
 
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
+    task_revoke_ipc_target(task->handle);
     if (task->handle != 0) aether_keyboard_discard_owner(task->handle);
     if (task->handle != 0) aether_mouse_discard_owner(task->handle);
     if (!release_graphics_surface(task)) cleanup_succeeded = false;
     task->mailbox.full = false;
+    task->mailbox.sender_handle = 0;
     task->exit_value = exit_value;
     if (task->executable) {
         ++aex_completed_count;
@@ -856,9 +893,7 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_IPC_SEND: {
         int32_t receiver = find_handle(frame->rdi);
         uint64_t length = frame->rdx;
-        if (receiver < 0 || (frame->rdi != current->peer_handle &&
-            frame->rdi != current->parent_handle &&
-            find_child_slot(current, frame->rdi) < 0)) {
+        if (receiver < 0 || !task_can_send_to(current, frame->rdi)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
         } else if (length > AETHER_SYSCALL_MAX_MESSAGE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
@@ -871,28 +906,110 @@ struct aether_exception_frame *aether_task_dispatch(
             const volatile uint8_t *source = (const volatile uint8_t *)(uintptr_t)frame->rsi;
             for (uint64_t i = 0; i < length; ++i) box->bytes[i] = source[i];
             box->length = (uint32_t)length;
+            box->sender_handle = current->handle;
             box->full = true;
+            if (tasks[receiver].state == TASK_BLOCKED &&
+                tasks[receiver].block_reason == TASK_BLOCK_IPC) {
+                tasks[receiver].block_reason = TASK_BLOCK_NONE;
+                tasks[receiver].state = TASK_READY;
+                ++ipc_wake_count;
+            }
             frame->rax = length;
         }
         return frame;
     }
-    case AETHER_SYSCALL_IPC_RECEIVE: {
+    case AETHER_SYSCALL_IPC_RECEIVE:
+    case AETHER_SYSCALL_IPC_RECEIVE_BLOCKING:
+    case AETHER_SYSCALL_IPC_RECEIVE_FROM:
+    case AETHER_SYSCALL_IPC_RECEIVE_BLOCKING_FROM: {
         uint64_t capacity = frame->rsi;
+        bool blocking = syscall_number == AETHER_SYSCALL_IPC_RECEIVE_BLOCKING ||
+                        syscall_number == AETHER_SYSCALL_IPC_RECEIVE_BLOCKING_FROM;
+        bool include_sender = syscall_number == AETHER_SYSCALL_IPC_RECEIVE_FROM ||
+                              syscall_number == AETHER_SYSCALL_IPC_RECEIVE_BLOCKING_FROM;
         if (capacity > AETHER_SYSCALL_MAX_MESSAGE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
         } else if (!user_range(current, frame->rdi, capacity, true)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (include_sender &&
+                   !user_range(current, frame->rdx, sizeof(uint64_t), true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (include_sender && capacity != 0 &&
+                   frame->rdx < frame->rdi + capacity &&
+                   frame->rdi < frame->rdx + sizeof(uint64_t)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
         } else if (!current->mailbox.full) {
-            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            if (!blocking) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            } else if (frame->rip < 2u ||
+                       !user_range(current, frame->rip - 2u, 2u, false)) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            } else {
+                const volatile uint8_t *instruction =
+                    (const volatile uint8_t *)(uintptr_t)(frame->rip - 2u);
+                if (instruction[0] != 0xcdu || instruction[1] != 0x80u) {
+                    frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                    return frame;
+                }
+                current->block_reason = TASK_BLOCK_IPC;
+                current->state = TASK_BLOCKED;
+                ++ipc_block_count;
+                frame->rip -= 2u;
+                return switch_to(select_next());
+            }
         } else if (current->mailbox.length > capacity) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
         } else {
             volatile uint8_t *target = (volatile uint8_t *)(uintptr_t)frame->rdi;
             for (uint32_t i = 0; i < current->mailbox.length; ++i)
                 target[i] = current->mailbox.bytes[i];
+            if (include_sender) {
+                volatile uint8_t *sender_target =
+                    (volatile uint8_t *)(uintptr_t)frame->rdx;
+                const uint8_t *sender_source =
+                    (const uint8_t *)&current->mailbox.sender_handle;
+                for (size_t i = 0; i < sizeof(uint64_t); ++i)
+                    sender_target[i] = sender_source[i];
+            }
             frame->rax = current->mailbox.length;
             current->mailbox.full = false;
             current->mailbox.length = 0;
+            current->mailbox.sender_handle = 0;
+        }
+        return frame;
+    }
+    case AETHER_SYSCALL_IPC_GRANT: {
+        uint64_t sender_handle = frame->rdi;
+        uint64_t receiver_handle = frame->rsi;
+        int32_t sender = find_handle(sender_handle);
+        int32_t receiver = find_handle(receiver_handle);
+        if (sender == receiver || sender < 0 || receiver < 0 ||
+            find_child_slot(current, sender_handle) < 0 ||
+            find_child_slot(current, receiver_handle) < 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+        } else if (tasks[sender].state != TASK_READY &&
+                   tasks[sender].state != TASK_RUNNING &&
+                   tasks[sender].state != TASK_BLOCKED) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+        } else if (tasks[receiver].state != TASK_READY &&
+                   tasks[receiver].state != TASK_RUNNING &&
+                   tasks[receiver].state != TASK_BLOCKED) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+        } else {
+            struct task_control *sender_task = &tasks[sender];
+            bool already_granted = false;
+            for (uint32_t i = 0; i < sender_task->ipc_send_cap_count; ++i)
+                already_granted = already_granted ||
+                    sender_task->ipc_send_handles[i] == receiver_handle;
+            if (already_granted) {
+                frame->rax = 0;
+            } else if (sender_task->ipc_send_cap_count >= TASK_IPC_SEND_CAPS_MAX) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            } else {
+                sender_task->ipc_send_handles[sender_task->ipc_send_cap_count++] =
+                    receiver_handle;
+                frame->rax = 0;
+            }
         }
         return frame;
     }
@@ -1322,6 +1439,8 @@ bool aether_task_session_finished(void) {
     return !prepared && aex_loaded_count != 0 && cleanup_succeeded &&
         aex_completed_count == aex_loaded_count;
 }
+uint64_t aether_task_ipc_block_count(void) { return ipc_block_count; }
+uint64_t aether_task_ipc_wake_count(void) { return ipc_wake_count; }
 bool aether_task_executable_passed(void) {
     return aether_task_session_finished() && aex_spawn_count == 3u && aex_exits_valid;
 }

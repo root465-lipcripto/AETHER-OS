@@ -28,6 +28,8 @@ make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malfo
 make user-session-test # shell input, AFS listing/cat, AEX status/reap/wait/stop, services.cfg, and fallback cases
 make preemption-test # BIOS QEMU CPU-bound parent/child PIT scheduling and zombie reaping
 make blocking-input-test # BIOS QEMU blocked input, idle wake by UART IRQ4, and TASK_STATUS
+make blocking-ipc-test # BIOS QEMU ring-3 IPC receive, sleep, sender wakeup, and message copy
+make ipc-service-test # BIOS QEMU AEX sibling service, explicit IPC grants, and request/reply
 make runtime-console-test # UEFI QEMU shell, multi-surface rendering, PS/2 input, cleanup, and pixels
 make clean
 ```

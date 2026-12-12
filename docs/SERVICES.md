@@ -13,6 +13,12 @@ The file is limited to 256 bytes and init can retain at most four unreaped child
 
 Init starts entries in order before displaying its prompt. Repeated names start separate instances. Each process is created with legacy `TASK_CREATE`, so it receives no AFS read, write, list, or execute rights. A failed entry prints `service entry skipped` and init continues with later entries. A valid entry prints `service started`. `status` prints each retained child index and its `READY`, `RUNNING`, `BLOCKED`, or `EXITED` state. It samples handles one at a time, so output is not an atomic snapshot. `reap` checks those handles and calls `TASK_WAIT` only for children already in `EXITED`, removing their handles and returning immediately for active children. `wait N` blocks for and reaps the child currently shown at index N in `status`, keeping other handles; bare `wait` waits for and reaps every remaining child handle, including services loaded from this file, and prints `no children` when the list is empty. `stop N` terminates and reaps one listed direct child; if it already exited, init reports that state. The same commands apply to services and interactive `start <aex>` children, all of which share the four-handle limit.
 
+## IPC service channels
+
+An AEX manager can create a server and client as direct children, then use `IPC_GRANT` to permit one child to send to its sibling. Each direction needs its own grant. The manager can pass the server's opaque task handle to the client through the existing parent-child IPC channel. The client uses `IPC_SEND`; the server can block in `IPC_RECEIVE_BLOCKING_FROM`, which returns the sender handle alongside the request, and reply through the separately granted reverse direction. Grants do not confer AFS rights and are removed when their target task exits. This path is covered by `make ipc-service-test`.
+
+The mailbox limit is one message of at most 64 bytes. Sender identity is available only through the `*_FROM` receive calls; there is no service-name registry, queued transport, arguments, or environment block yet.
+
 ## Current limits
 
 This is a startup list, not a complete service manager. It does not pass arguments or environment variables, restart failed services, track per-service state after reaping, or retain logs. Diagnostics go to the serial console. If init exits while a child is still running, the kernel detaches that child; there is no shutdown policy yet.

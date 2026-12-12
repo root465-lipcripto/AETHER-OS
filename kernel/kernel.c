@@ -1017,6 +1017,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_puts("AETHER PS2 IRQ12 packets=");
                 serial_put_u64(aether_mouse_packet_count());
                 serial_puts("\n");
+                serial_puts("AETHER IPC blocking receives=");
+                serial_put_u64(aether_task_ipc_block_count());
+                serial_puts(" wakes=");
+                serial_put_u64(aether_task_ipc_wake_count());
+                serial_puts("\n");
                 serial_puts("AETHER AFS user session ended\n");
             }
 #endif

@@ -23,6 +23,8 @@ bool aether_task_active(void);
 bool aether_task_test_passed(void);
 bool aether_task_executable_passed(void);
 bool aether_task_session_finished(void);
+uint64_t aether_task_ipc_block_count(void);
+uint64_t aether_task_ipc_wake_count(void);
 uint64_t aether_task_executable_diagnostic(void);
 uint64_t aether_task_first_bad_exit(void);
 const struct aether_vm_space *aether_task_address_space(void);
