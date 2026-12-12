@@ -244,9 +244,9 @@ def main() -> int:
                     "unexpected UEFI framebuffer dimensions")
             require(len(data) == pixel_offset + width * height * 3,
                     "QEMU framebuffer screenshot is truncated")
-            require(pixel(data, pixel_offset, 332, 209, width, height) == (255, 0, 255),
+            require(pixel(data, pixel_offset, 332, 223, width, height) == (255, 0, 255),
                     "user compositor did not render the moved magenta window pixel")
-            require(pixel(data, pixel_offset, 439, 319, width, height) == (255, 255, 0),
+            require(pixel(data, pixel_offset, 440, 336, width, height) == (255, 255, 0),
                     "user compositor did not render the maximum-window corner pixel")
             require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
@@ -261,10 +261,10 @@ def main() -> int:
                 moved_width, moved_height = map(int, moved_header[1:3])
                 cursor_moved = (
                     pixel(moved_cursor, moved_offset, 320, 200,
-                          moved_width, moved_height) == (12, 19, 31) and
+                          moved_width, moved_height) == (16, 21, 28) and
                     pixel(moved_cursor, moved_offset, 321, 200,
                           moved_width, moved_height) == (0, 0, 0) and
-                    pixel(moved_cursor, moved_offset, 332, 209,
+                    pixel(moved_cursor, moved_offset, 332, 223,
                           moved_width, moved_height) == (255, 0, 255))
                 if cursor_moved:
                     break
@@ -275,14 +275,20 @@ def main() -> int:
             serial.sendall(b"start window-demo\n")
             wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10, 2)
             pointer([{"type": "rel", "data": {"axis": "x", "value": 1}},
-                     {"type": "rel", "data": {"axis": "y", "value": 0}}])
+                     {"type": "rel", "data": {"axis": "y", "value": 5}}])
             time.sleep(0.1)
             pointer([{"type": "btn", "data": {"down": True,
                                                    "button": "left"}}])
             wait_serial(b"AETHER USER WINDOW FOCUS LOST", 5)
             wait_serial(b"AETHER USER WINDOW FOCUS GAINED", 5)
-            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
             wait_serial(b"AETHER USER WINDOW MOUSE LEFT RECEIVED", 5)
+            pointer([{"type": "rel", "data": {"axis": "x", "value": 20}},
+                     {"type": "rel", "data": {"axis": "y", "value": 15}}])
+            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
+            wait_pixel_value(360, 218, (40, 90, 156))
+            wait_pixel_value(363, 221, (242, 245, 249))
+            wait_pixel_value(325, 210, (66, 75, 87))
+            wait_pixel_value(350, 238, (255, 0, 255))
             pointer([{"type": "btn", "data": {"down": False,
                                                    "button": "left"}}])
             time.sleep(0.1)
@@ -303,7 +309,7 @@ def main() -> int:
             time.sleep(0.1)
             key("z")
             wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 8, 2)
-            wait_pixel_value(333, 209, (12, 19, 31))
+            wait_pixel_value(333, 223, (12, 19, 31))
             serial.sendall(b"reap\n")
             wait_serial(b"reaped exited children", 8, 2)
 
@@ -328,7 +334,7 @@ def main() -> int:
                 key("z")
                 wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 8,
                             client_number)
-                wait_pixel_value(333, 209, (12, 19, 31))
+                wait_pixel_value(333, 223, (12, 19, 31))
                 serial.sendall(b"reap\n")
                 wait_serial(b"reaped exited children", 8, client_number)
 

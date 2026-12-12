@@ -7,6 +7,8 @@
 #define AETHER_WINDOW_MAX_COUNT 4u
 #define AETHER_WINDOW_MAX_WIDTH 120u
 #define AETHER_WINDOW_MAX_HEIGHT 120u
+#define AETHER_WINDOW_FRAME_BORDER 1u
+#define AETHER_WINDOW_TITLEBAR_HEIGHT 16u
 #define AETHER_WINDOW_OPEN 1u
 #define AETHER_WINDOW_FILL_RECT 2u
 #define AETHER_WINDOW_MOVE 3u
@@ -19,6 +21,8 @@
 #define AETHER_WINDOW_FOCUS_GAINED 1u
 
 struct aether_window_request {
+    /* OPEN width/height describe client pixels; OPEN/MOVE x/y place the frame.
+       FILL_RECT x/y are local to the client content area. */
     uint32_t operation;
     uint32_t version;
     uint32_t window;

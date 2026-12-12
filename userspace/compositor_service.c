@@ -39,10 +39,31 @@ static uint32_t event_count;
 static int32_t pointer_x = (int32_t)(SCREEN_WIDTH / 2u);
 static int32_t pointer_y = (int32_t)(SCREEN_HEIGHT / 2u);
 static uint8_t pointer_buttons;
+static uint32_t drag_window = NO_WINDOW;
 static const char cursor_shape[CURSOR_HEIGHT][CURSOR_WIDTH + 1u] = {
     "#.......", "##......", "#+#.....", "#++#....", "#+++#...",
     "#++++#..", "#+++++#.", "#++++++#", "#+++##..", "#++#.#..",
 };
+static const uint8_t title_glyphs[6][5] = {
+    {2, 5, 7, 5, 5}, {7, 4, 6, 4, 7}, {7, 2, 2, 2, 2},
+    {5, 5, 7, 5, 5}, {7, 4, 6, 4, 7}, {6, 5, 6, 5, 5},
+};
+
+static uint32_t frame_width(const struct user_window *window) {
+    return window->width + 2u * AETHER_WINDOW_FRAME_BORDER;
+}
+
+static uint32_t frame_height(const struct user_window *window) {
+    return window->height + AETHER_WINDOW_TITLEBAR_HEIGHT +
+           2u * AETHER_WINDOW_FRAME_BORDER;
+}
+
+static bool in_titlebar(const struct user_window *window, int32_t x, int32_t y) {
+    return x >= window->x && x < window->x + (int32_t)frame_width(window) &&
+           y > window->y &&
+           y < window->y + (int32_t)AETHER_WINDOW_TITLEBAR_HEIGHT +
+               (int32_t)AETHER_WINDOW_FRAME_BORDER;
+}
 
 static int64_t send_reply(uint64_t receiver, int64_t status, uint32_t window) {
     struct aether_window_reply reply = {
@@ -78,8 +99,8 @@ static int hit_test(int32_t x, int32_t y) {
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
         const struct user_window *window = &windows[slot];
         if (!window->active || x < window->x || y < window->y ||
-            x >= window->x + (int32_t)window->width ||
-            y >= window->y + (int32_t)window->height) continue;
+            x >= window->x + (int32_t)frame_width(window) ||
+            y >= window->y + (int32_t)frame_height(window)) continue;
         if (found < 0 || window->z_order > highest) {
             found = (int)slot;
             highest = window->z_order;
@@ -120,15 +141,27 @@ static void close_owner_windows(uint64_t owner) {
         int32_t y = window->y;
         uint32_t width = window->width;
         uint32_t height = window->height;
+        if (drag_window == slot) drag_window = NO_WINDOW;
         window->active = 0;
         window->owner = 0;
         window->z_order = 0;
         if (focused_window == slot) lost_focus = true;
         window->focused = false;
         window->focus_dirty = false;
-        (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
+        (void)repaint(x, y, (int64_t)x + width +
+                      2u * AETHER_WINDOW_FRAME_BORDER,
+                      (int64_t)y + height + AETHER_WINDOW_TITLEBAR_HEIGHT +
+                      2u * AETHER_WINDOW_FRAME_BORDER);
     }
-    if (lost_focus) set_focus(topmost_window());
+    if (lost_focus) {
+        set_focus(topmost_window());
+        if (focused_window < AETHER_WINDOW_MAX_COUNT && windows[focused_window].active) {
+            struct user_window *window = &windows[focused_window];
+            (void)repaint(window->x, window->y,
+                (int64_t)window->x + frame_width(window),
+                (int64_t)window->y + frame_height(window));
+        }
+    }
 }
 
 static void close_exited_clients(void) {
@@ -212,23 +245,65 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
     int target = hit_test(pointer_x, pointer_y);
     bool left_pressed = (mouse->buttons & 1u) != 0 &&
                         (pointer_buttons & 1u) == 0;
+    bool left_released = (mouse->buttons & 1u) == 0 &&
+                         (pointer_buttons & 1u) != 0;
     pointer_buttons = mouse->buttons;
     if (left_pressed && target >= 0) {
+        uint32_t previous_focus = focused_window;
         set_focus((uint32_t)target);
         windows[target].z_order = ++next_z_order;
-        int32_t x = windows[target].x;
-        int32_t y = windows[target].y;
-        uint32_t width = windows[target].width;
-        uint32_t height = windows[target].height;
-        (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
+        drag_window = in_titlebar(&windows[target], pointer_x, pointer_y) ?
+                      (uint32_t)target : NO_WINDOW;
+        if (previous_focus < AETHER_WINDOW_MAX_COUNT &&
+            windows[previous_focus].active) {
+            struct user_window *previous = &windows[previous_focus];
+            (void)repaint(previous->x, previous->y,
+                (int64_t)previous->x + frame_width(previous),
+                (int64_t)previous->y + frame_height(previous));
+        }
+        struct user_window *raised = &windows[target];
+        (void)repaint(raised->x, raised->y,
+            (int64_t)raised->x + frame_width(raised),
+            (int64_t)raised->y + frame_height(raised));
     }
+    if (!left_pressed && drag_window < AETHER_WINDOW_MAX_COUNT &&
+        (mouse->buttons & 1u) != 0 &&
+        windows[drag_window].active &&
+        (mouse->delta_x != 0 || mouse->delta_y != 0)) {
+        struct user_window *window = &windows[drag_window];
+        int32_t old_window_x = window->x;
+        int32_t old_window_y = window->y;
+        int32_t max_x = (int32_t)(SCREEN_WIDTH - frame_width(window));
+        int32_t max_y = (int32_t)(SCREEN_HEIGHT - frame_height(window));
+        window->x += mouse->delta_x;
+        window->y += mouse->delta_y;
+        if (window->x < 0) window->x = 0;
+        if (window->y < 0) window->y = 0;
+        if (window->x > max_x) window->x = max_x;
+        if (window->y > max_y) window->y = max_y;
+        int64_t left = old_window_x < window->x ? old_window_x : window->x;
+        int64_t top = old_window_y < window->y ? old_window_y : window->y;
+        int64_t old_right = (int64_t)old_window_x + frame_width(window);
+        int64_t new_right = (int64_t)window->x + frame_width(window);
+        int64_t old_bottom = (int64_t)old_window_y + frame_height(window);
+        int64_t new_bottom = (int64_t)window->y + frame_height(window);
+        int64_t right = old_right > new_right ? old_right : new_right;
+        int64_t bottom = old_bottom > new_bottom ? old_bottom : new_bottom;
+        (void)repaint(left, top, right, bottom);
+        target = (int)drag_window;
+    }
+    if (left_released && drag_window < AETHER_WINDOW_MAX_COUNT &&
+        windows[drag_window].active) target = (int)drag_window;
     (void)repaint(old_x, old_y,
                   (int64_t)old_x + CURSOR_WIDTH,
                   (int64_t)old_y + CURSOR_HEIGHT);
     (void)repaint(pointer_x, pointer_y,
                   (int64_t)pointer_x + CURSOR_WIDTH,
                   (int64_t)pointer_y + CURSOR_HEIGHT);
-    if (target < 0) return;
+    if (target < 0) {
+        if (left_released) drag_window = NO_WINDOW;
+        return;
+    }
     struct aether_window_event event = {
         .type = AETHER_WINDOW_EVENT_MOUSE,
         .version = AETHER_WINDOW_PROTOCOL_VERSION,
@@ -240,6 +315,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         .buttons = mouse->buttons,
     };
     (void)queue_event(windows[target].owner, &event);
+    if (left_released) drag_window = NO_WINDOW;
 }
 
 static uint32_t blend(uint32_t source, uint32_t destination) {
@@ -268,14 +344,55 @@ static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
             for (uint32_t column = 0; column < count; ++column) {
                 int64_t x = chunk_x + column;
                 uint32_t pixel = DESKTOP_COLOR;
-                for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
-                    const struct user_window *window = &windows[slot];
-                    if (!window->active || x < window->x || y < window->y ||
-                        x >= (int64_t)window->x + window->width ||
-                        y >= (int64_t)window->y + window->height) continue;
-                    size_t offset = (size_t)(y - window->y) * window->width +
-                                    (size_t)(x - window->x);
-                    pixel = blend(window->pixels[offset], pixel);
+                uint64_t last_z_order = 0;
+                for (uint32_t layer = 0; layer < AETHER_WINDOW_MAX_COUNT; ++layer) {
+                    uint32_t selected = NO_WINDOW;
+                    uint64_t next_z_order = UINT64_MAX;
+                    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+                        const struct user_window *window = &windows[slot];
+                        if (!window->active || window->z_order <= last_z_order ||
+                            window->z_order >= next_z_order ||
+                            x < window->x || y < window->y ||
+                            x >= (int64_t)window->x + frame_width(window) ||
+                            y >= (int64_t)window->y + frame_height(window)) continue;
+                        selected = slot;
+                        next_z_order = window->z_order;
+                    }
+                    if (selected == NO_WINDOW) break;
+                    const struct user_window *window = &windows[selected];
+                    last_z_order = next_z_order;
+                    uint32_t right_edge = (uint32_t)window->x +
+                                          frame_width(window) - 1u;
+                    uint32_t bottom_edge = (uint32_t)window->y +
+                                           frame_height(window) - 1u;
+                    if (x == window->x || x == right_edge || y == window->y ||
+                        y == bottom_edge) {
+                        pixel = UINT32_C(0xff10151c);
+                    } else if (y <= window->y +
+                               (int32_t)AETHER_WINDOW_TITLEBAR_HEIGHT +
+                               (int32_t)AETHER_WINDOW_FRAME_BORDER) {
+                        pixel = window->focused ? UINT32_C(0xff285a9c) :
+                                                  UINT32_C(0xff424b57);
+                        int64_t glyph_x = x - ((int64_t)window->x + 22);
+                        int64_t glyph_y = y - ((int64_t)window->y + 6);
+                        if (glyph_x >= 0 && glyph_x < 24 &&
+                            glyph_y >= 0 && glyph_y < 5) {
+                            uint32_t character = (uint32_t)glyph_x / 4u;
+                            uint32_t column_in_glyph = (uint32_t)glyph_x % 4u;
+                            if (column_in_glyph < 3u &&
+                                (title_glyphs[character][glyph_y] &
+                                 (1u << (2u - column_in_glyph))) != 0)
+                                pixel = UINT32_C(0xfff2f5f9);
+                        }
+                    } else {
+                        uint32_t client_x = (uint32_t)(x - window->x) -
+                                            AETHER_WINDOW_FRAME_BORDER;
+                        uint32_t client_y = (uint32_t)(y - window->y) -
+                                            AETHER_WINDOW_TITLEBAR_HEIGHT -
+                                            AETHER_WINDOW_FRAME_BORDER;
+                        size_t offset = (size_t)client_y * window->width + client_x;
+                        pixel = blend(window->pixels[offset], pixel);
+                    }
                 }
                 int64_t cursor_column = x - pointer_x;
                 int64_t cursor_row = y - pointer_y;
@@ -307,9 +424,13 @@ static int64_t handle_request(uint64_t sender,
         if (request->width == 0 || request->height == 0 ||
             request->width > AETHER_WINDOW_MAX_WIDTH ||
             request->height > AETHER_WINDOW_MAX_HEIGHT || request->x < 0 ||
-            request->y < 0 || (uint64_t)(uint32_t)request->x + request->width >
-            SCREEN_WIDTH || (uint64_t)(uint32_t)request->y + request->height >
-            SCREEN_HEIGHT) return -(int64_t)AETHER_EINVAL;
+            request->y < 0 ||
+            (uint64_t)(uint32_t)request->x + request->width +
+                2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_WIDTH ||
+            (uint64_t)(uint32_t)request->y + request->height +
+                AETHER_WINDOW_TITLEBAR_HEIGHT +
+                2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_HEIGHT)
+            return -(int64_t)AETHER_EINVAL;
         for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot)
             if (windows[slot].active && windows[slot].owner == sender)
                 return -(int64_t)AETHER_EBUSY;
@@ -329,12 +450,20 @@ static int64_t handle_request(uint64_t sender,
                                      AETHER_WINDOW_MAX_HEIGHT; ++i)
                 window->pixels[i] = 0;
             if (!repaint(window->x, window->y,
-                         (int64_t)window->x + window->width,
-                         (int64_t)window->y + window->height)) {
+                         (int64_t)window->x + frame_width(window),
+                         (int64_t)window->y + frame_height(window))) {
                 window->active = 0;
                 return -5;
             }
             if (focused_window == NO_WINDOW) set_focus(slot);
+            window->focused = focused_window == slot;
+            if (!repaint(window->x, window->y,
+                         (int64_t)window->x + frame_width(window),
+                         (int64_t)window->y + frame_height(window))) {
+                window->active = 0;
+                window->owner = 0;
+                return -5;
+            }
             *window_result = slot;
             return 0;
         }
@@ -361,8 +490,10 @@ static int64_t handle_request(uint64_t sender,
             for (uint32_t column = 0; column < request->width; ++column)
                 window->pixels[start + column] = request->color;
         }
-        int64_t left = (int64_t)window->x + request->x;
-        int64_t top = (int64_t)window->y + request->y;
+        int64_t left = (int64_t)window->x + AETHER_WINDOW_FRAME_BORDER +
+                       request->x;
+        int64_t top = (int64_t)window->y + AETHER_WINDOW_TITLEBAR_HEIGHT +
+                      AETHER_WINDOW_FRAME_BORDER + request->y;
         if (!repaint(left, top, left + request->width, top + request->height))
             return -5;
         return 0;
@@ -370,17 +501,17 @@ static int64_t handle_request(uint64_t sender,
 
     if (request->operation == AETHER_WINDOW_MOVE) {
         if (request->x < 0 || request->y < 0 ||
-            (uint64_t)(uint32_t)request->x + window->width > SCREEN_WIDTH ||
-            (uint64_t)(uint32_t)request->y + window->height > SCREEN_HEIGHT)
+            (uint64_t)(uint32_t)request->x + frame_width(window) > SCREEN_WIDTH ||
+            (uint64_t)(uint32_t)request->y + frame_height(window) > SCREEN_HEIGHT)
             return -(int64_t)AETHER_EINVAL;
         int32_t old_x = window->x;
         int32_t old_y = window->y;
         int64_t left = old_x < request->x ? old_x : request->x;
         int64_t top = old_y < request->y ? old_y : request->y;
-        int64_t old_right = (int64_t)old_x + window->width;
-        int64_t new_right = (int64_t)request->x + window->width;
-        int64_t old_bottom = (int64_t)old_y + window->height;
-        int64_t new_bottom = (int64_t)request->y + window->height;
+        int64_t old_right = (int64_t)old_x + frame_width(window);
+        int64_t new_right = (int64_t)request->x + frame_width(window);
+        int64_t old_bottom = (int64_t)old_y + frame_height(window);
+        int64_t new_bottom = (int64_t)request->y + frame_height(window);
         int64_t right = old_right > new_right ? old_right : new_right;
         int64_t bottom = old_bottom > new_bottom ? old_bottom : new_bottom;
         window->x = request->x;
@@ -400,7 +531,19 @@ static int64_t handle_request(uint64_t sender,
         window->focused = false;
         window->focus_dirty = false;
         if (was_focused) set_focus(topmost_window());
-        return repaint(x, y, (int64_t)x + width, (int64_t)y + height) ? 0 : -5;
+        if (drag_window == request->window) drag_window = NO_WINDOW;
+        if (!repaint(x, y, (int64_t)x + width +
+                     2u * AETHER_WINDOW_FRAME_BORDER,
+                     (int64_t)y + height + AETHER_WINDOW_TITLEBAR_HEIGHT +
+                     2u * AETHER_WINDOW_FRAME_BORDER)) return -5;
+        if (was_focused && focused_window < AETHER_WINDOW_MAX_COUNT &&
+            windows[focused_window].active) {
+            struct user_window *next = &windows[focused_window];
+            return repaint(next->x, next->y,
+                (int64_t)next->x + frame_width(next),
+                (int64_t)next->y + frame_height(next)) ? 0 : -5;
+        }
+        return 0;
     }
     return -(int64_t)AETHER_EINVAL;
 }
