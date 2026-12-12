@@ -5,6 +5,8 @@
 #define SCREEN_HEIGHT 400u
 #define REPAINT_CHUNK 128u
 #define EVENT_QUEUE_CAPACITY 16u
+#define CURSOR_WIDTH 8u
+#define CURSOR_HEIGHT 10u
 #define DESKTOP_COLOR UINT32_C(0xff0c131f)
 #define NO_WINDOW UINT32_MAX
 
@@ -37,6 +39,10 @@ static uint32_t event_count;
 static int32_t pointer_x = (int32_t)(SCREEN_WIDTH / 2u);
 static int32_t pointer_y = (int32_t)(SCREEN_HEIGHT / 2u);
 static uint8_t pointer_buttons;
+static const char cursor_shape[CURSOR_HEIGHT][CURSOR_WIDTH + 1u] = {
+    "#.......", "##......", "#+#.....", "#++#....", "#+++#...",
+    "#++++#..", "#+++++#.", "#++++++#", "#+++##..", "#++#.#..",
+};
 
 static int64_t send_reply(uint64_t receiver, int64_t status, uint32_t window) {
     struct aether_window_reply reply = {
@@ -194,6 +200,8 @@ static void deliver_key(uint8_t key) {
 }
 
 static void deliver_mouse(const struct aether_mouse_event *mouse) {
+    int32_t old_x = pointer_x;
+    int32_t old_y = pointer_y;
     pointer_x += mouse->delta_x;
     pointer_y += mouse->delta_y;
     if (pointer_x < 0) pointer_x = 0;
@@ -214,6 +222,12 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         uint32_t height = windows[target].height;
         (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
     }
+    (void)repaint(old_x, old_y,
+                  (int64_t)old_x + CURSOR_WIDTH,
+                  (int64_t)old_y + CURSOR_HEIGHT);
+    (void)repaint(pointer_x, pointer_y,
+                  (int64_t)pointer_x + CURSOR_WIDTH,
+                  (int64_t)pointer_y + CURSOR_HEIGHT);
     if (target < 0) return;
     struct aether_window_event event = {
         .type = AETHER_WINDOW_EVENT_MOUSE,
@@ -262,6 +276,14 @@ static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom) {
                     size_t offset = (size_t)(y - window->y) * window->width +
                                     (size_t)(x - window->x);
                     pixel = blend(window->pixels[offset], pixel);
+                }
+                int64_t cursor_column = x - pointer_x;
+                int64_t cursor_row = y - pointer_y;
+                if (cursor_column >= 0 && cursor_column < CURSOR_WIDTH &&
+                    cursor_row >= 0 && cursor_row < CURSOR_HEIGHT) {
+                    char shape = cursor_shape[cursor_row][cursor_column];
+                    if (shape == '#') pixel = UINT32_C(0xff000000);
+                    else if (shape == '+') pixel = UINT32_C(0xffffffff);
                 }
                 scanline[column] = pixel;
             }
@@ -400,6 +422,13 @@ int64_t aether_main(void) {
     if (aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) != 0) {
         aether_write("AETHER USER COMPOSITOR PRESENT FAILED\n",
                      sizeof("AETHER USER COMPOSITOR PRESENT FAILED\n") - 1u);
+        return 1;
+    }
+    if (!repaint(pointer_x, pointer_y,
+                 (int64_t)pointer_x + CURSOR_WIDTH,
+                 (int64_t)pointer_y + CURSOR_HEIGHT)) {
+        aether_write("AETHER USER COMPOSITOR CURSOR FAILED\n",
+                     sizeof("AETHER USER COMPOSITOR CURSOR FAILED\n") - 1u);
         return 1;
     }
     aether_write("AETHER USER COMPOSITOR SERVICE READY\n",

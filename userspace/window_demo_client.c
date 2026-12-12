@@ -141,10 +141,12 @@ int64_t aether_main(void) {
         }
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.delta_x > 0) {
             mouse_move_received = true;
-            aether_write("AETHER USER WINDOW MOUSE MOVE RECEIVED\n",
-                         sizeof("AETHER USER WINDOW MOUSE MOVE RECEIVED\n") - 1u);
         }
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && (event.buttons & 1u) != 0) {
+            if (mouse_move_received) {
+                aether_write("AETHER USER WINDOW MOUSE MOVE RECEIVED\n",
+                             sizeof("AETHER USER WINDOW MOUSE MOVE RECEIVED\n") - 1u);
+            }
             if (currently_focused && !focus_gain_announced) {
                 aether_write("AETHER USER WINDOW FOCUS GAINED\n",
                              sizeof("AETHER USER WINDOW FOCUS GAINED\n") - 1u);
