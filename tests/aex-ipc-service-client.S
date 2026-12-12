@@ -29,6 +29,19 @@ _start:
     cmpq %r12, (%rdi)
     jne .Lfail
 
+    /* The granted server is visible, but an unrelated handle is not. */
+    movq $26, %rax
+    movabsq $0x0000000100050000 + (service_handle - data_start), %rdi
+    movq (%rdi), %rdi
+    int $0x80
+    cmpq $1, %rax
+    jne .Lfail
+    movq $26, %rax
+    movabsq $0x000000000000dead, %rdi
+    int $0x80
+    cmpq $-9, %rax
+    jne .Lfail
+
     movq $3, %rax
     movabsq $0x0000000100050000 + (service_handle - data_start), %rdi
     movq (%rdi), %rdi
@@ -55,6 +68,14 @@ _start:
     movq $4, %rcx
     cld
     repe cmpsb
+    jne .Lfail
+
+    /* Server exit revokes its grant before the response receiver resumes. */
+    movq $26, %rax
+    movabsq $0x0000000100050000 + (service_handle - data_start), %rdi
+    movq (%rdi), %rdi
+    int $0x80
+    cmpq $-9, %rax
     jne .Lfail
 
     xorq %rdi, %rdi

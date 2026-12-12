@@ -1013,6 +1013,23 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return frame;
     }
+    case AETHER_SYSCALL_IPC_PEER_ALIVE: {
+        uint64_t peer_handle = frame->rdi;
+        int32_t peer = find_handle(peer_handle);
+        bool explicitly_granted = false;
+        for (uint32_t i = 0; i < current->ipc_send_cap_count; ++i)
+            explicitly_granted = explicitly_granted ||
+                current->ipc_send_handles[i] == peer_handle;
+        if (peer < 0 || !explicitly_granted ||
+            (tasks[peer].state != TASK_READY &&
+             tasks[peer].state != TASK_RUNNING &&
+             tasks[peer].state != TASK_BLOCKED)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+        } else {
+            frame->rax = 1;
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_EXIT:
         task_record_exit(current, frame->rdi);
         return switch_to(select_next());

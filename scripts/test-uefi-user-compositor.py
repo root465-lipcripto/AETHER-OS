@@ -174,9 +174,10 @@ def main() -> int:
             def pointer(events: list[dict]) -> None:
                 qmp_action("input-send-event", {"events": events})
 
-            def wait_serial(marker: bytes, timeout: float) -> None:
+            def wait_serial(marker: bytes, timeout: float,
+                            occurrences: int = 1) -> None:
                 deadline = time.monotonic() + timeout
-                while marker not in output:
+                while output.count(marker) < occurrences:
                     if process.poll() is not None:
                         raise RuntimeError(f"QEMU exited before serial marker {marker!r}")
                     remaining = deadline - time.monotonic()
@@ -223,14 +224,39 @@ def main() -> int:
             require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
 
-            pointer([{"type": "rel", "data": {"axis": "x", "value": 1}},
-                     {"type": "rel", "data": {"axis": "y", "value": 0}}])
-            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
-            pointer([{"type": "btn", "data": {"down": True, "button": "left"}}])
-            wait_serial(b"AETHER USER WINDOW MOUSE LEFT RECEIVED", 5)
-            pointer([{"type": "btn", "data": {"down": False, "button": "left"}}])
-            key("z")
-            wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 5)
+            for client_number in range(1, 5):
+                if client_number != 1:
+                    serial.sendall(b"start window-demo\n")
+                    wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10,
+                                client_number)
+                pointer([{"type": "rel", "data": {"axis": "x", "value": 1}},
+                         {"type": "rel", "data": {"axis": "y", "value": 0}}])
+                wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5,
+                            client_number)
+                pointer([{"type": "btn", "data": {"down": True,
+                                                       "button": "left"}}])
+                wait_serial(b"AETHER USER WINDOW MOUSE LEFT RECEIVED", 5,
+                            client_number)
+                pointer([{"type": "btn", "data": {"down": False,
+                                                       "button": "left"}}])
+                key("z")
+                wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 5,
+                            client_number)
+                serial.sendall(b"reap\n")
+                wait_serial(b"reaped exited children", 8, client_number)
+
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    cleaned = capture(screenshot)
+                    clean_header, clean_offset = ppm_header(cleaned)
+                    clean_width, clean_height = map(int, clean_header[1:3])
+                    if pixel(cleaned, clean_offset, 326, 209,
+                             clean_width, clean_height) == (12, 19, 31):
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError(
+                        "abrupt client exit left its compositor window painted")
 
             serial.sendall(b"stop 1\n")
             wait_serial(b"child stopped", 8)

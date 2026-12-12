@@ -105,6 +105,18 @@ static void close_owner_windows(uint64_t owner) {
     if (focused_window == NO_WINDOW) focused_window = topmost_window();
 }
 
+static void close_exited_clients(void) {
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        const struct user_window *window = &windows[slot];
+        if (!window->active) continue;
+        uint64_t owner = window->owner;
+        if (aether_call1(AETHER_SYS_IPC_PEER_ALIVE, owner) ==
+            -(int64_t)AETHER_EBADF) {
+            close_owner_windows(owner);
+        }
+    }
+}
+
 static void flush_events(void) {
     while (event_count != 0) {
         struct pending_event *pending = &event_queue[event_head];
@@ -368,6 +380,7 @@ int64_t aether_main(void) {
         if (aether_call1(AETHER_SYS_INPUT_MOUSE_READ, (uintptr_t)&mouse) == 1)
             deliver_mouse(&mouse);
 
+        close_exited_clients();
         flush_events();
         (void)aether_call0(AETHER_SYS_YIELD);
     }

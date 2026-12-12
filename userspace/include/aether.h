@@ -23,12 +23,14 @@
 #define AETHER_SYS_INPUT_MOUSE_READ 21u
 #define AETHER_SYS_CONSOLE_READ 9u
 #define AETHER_SYS_IPC_GRANT 25u
+#define AETHER_SYS_IPC_PEER_ALIVE 26u
 
 #define AETHER_EAGAIN 11
 #define AETHER_ENODEV 19
 #define AETHER_EBUSY 16
 #define AETHER_EINVAL 22
 #define AETHER_EACCES 13
+#define AETHER_EBADF 9
 
 struct aether_mouse_event {
     int16_t delta_x;
