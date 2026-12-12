@@ -7,7 +7,7 @@
 #define AETHER_AEX_HEADER_SIZE 64u
 #define AETHER_AEX_MAX_IMAGE (1024u * 1024u)
 #define AETHER_AEX_MAX_CODE (256u * 1024u)
-#define AETHER_AEX_MAX_DATA_BSS (64u * 1024u)
+#define AETHER_AEX_MAX_DATA_BSS (256u * 1024u)
 #define AETHER_AEX_MAX_STACK_PAGES 8u
 
 struct aether_aex_image {

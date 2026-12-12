@@ -72,6 +72,27 @@ int main(void) {
         puts("kernel AEX validator accepted a truncated header");
         return 1;
     }
+    put32(image + 8, sizeof(image));
+    put32(image + 12, 1);
+    put32(image + 16, AETHER_AEX_HEADER_SIZE);
+    put32(image + 20, 17);
+    put32(image + 24, 96);
+    put32(image + 28, 0);
+    put16(image + 36, 2);
+    put16(image + 38, 0);
+    put32(image + 32, AETHER_AEX_MAX_DATA_BSS);
+    reseal(image, sizeof(image));
+    if (!aether_aex_validate(image, sizeof(image), &parsed) ||
+        parsed.bss_size != AETHER_AEX_MAX_DATA_BSS) {
+        puts("kernel AEX validator rejected the maximum data+BSS image");
+        return 1;
+    }
+    put32(image + 32, AETHER_AEX_MAX_DATA_BSS + 1u);
+    reseal(image, sizeof(image));
+    if (aether_aex_validate(image, sizeof(image), &parsed)) {
+        puts("kernel AEX validator accepted oversized data+BSS");
+        return 1;
+    }
     puts("kernel AEX validator tests passed");
     return 0;
 }

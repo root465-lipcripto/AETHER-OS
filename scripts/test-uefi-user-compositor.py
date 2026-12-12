@@ -246,6 +246,8 @@ def main() -> int:
                     "QEMU framebuffer screenshot is truncated")
             require(pixel(data, pixel_offset, 332, 209, width, height) == (255, 0, 255),
                     "user compositor did not render the moved magenta window pixel")
+            require(pixel(data, pixel_offset, 439, 319, width, height) == (255, 255, 0),
+                    "user compositor did not render the maximum-window corner pixel")
             require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
 

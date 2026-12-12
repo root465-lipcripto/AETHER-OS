@@ -89,8 +89,8 @@ int64_t aether_main(void) {
         .window = UINT32_MAX,
         .x = 500,
         .y = 200,
-        .width = 24,
-        .height = 20,
+        .width = AETHER_WINDOW_MAX_WIDTH,
+        .height = AETHER_WINDOW_MAX_HEIGHT,
     };
     struct aether_window_reply reply;
     if (!send_request(&request, &reply)) return 2;
@@ -108,6 +108,14 @@ int64_t aether_main(void) {
     request.x = 320;
     request.y = 200;
     if (!send_request(&request, &reply)) return 4;
+
+    request.operation = AETHER_WINDOW_FILL_RECT;
+    request.x = (int32_t)AETHER_WINDOW_MAX_WIDTH - 1;
+    request.y = (int32_t)AETHER_WINDOW_MAX_HEIGHT - 1;
+    request.width = 1;
+    request.height = 1;
+    request.color = UINT32_C(0xffffff00);
+    if (!send_request(&request, &reply)) return 5;
 
     aether_write("AETHER USER COMPOSITOR WINDOW READY\n",
                  sizeof("AETHER USER COMPOSITOR WINDOW READY\n") - 1u);

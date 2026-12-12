@@ -69,6 +69,15 @@ class AEXTests(unittest.TestCase):
         with self.assertRaises(aex.AEXError):
             aex.validate(bytes(valid))
 
+    def test_data_bss_limit_boundary(self) -> None:
+        report = aex.pack_image(self.output, b"\xc3", b"", 0,
+                                aex.MAX_DATA_BSS, 1)
+        self.assertEqual(report["bss_size"], aex.MAX_DATA_BSS)
+        self.output.unlink()
+        with self.assertRaises(aex.AEXError):
+            aex.pack_image(self.output, b"\xc3", b"", 0,
+                            aex.MAX_DATA_BSS + 1, 1)
+
     @staticmethod
     def reseal(image: bytearray) -> None:
         struct.pack_into("<I", image, aex.CHECKSUM_OFFSET, 0)

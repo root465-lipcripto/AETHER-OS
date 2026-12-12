@@ -21,7 +21,7 @@ All integers are little-endian. The fixed 64-byte header is followed by code, ze
 | 40 | 4 | CRC-32 of the whole image with this field zeroed |
 | 44 | 20 | Reserved (must be zero) |
 
-The loader accepts at most a 1 MiB file, 256 KiB of code, and 64 KiB combined initialized data and BSS. Code, data, and stack receive separate user mappings: code is read-only/executable, data and stack are read/write/NX, and the stack has one unmapped guard page on each side. Physical pages are zeroed before loading; this also supplies BSS and final-page padding. The image is validated in full before a task is made runnable.
+The loader accepts at most a 1 MiB file, 256 KiB of code, and 256 KiB combined initialized data and BSS. Code, data, and stack receive separate user mappings: code is read-only/executable, data and stack are read/write/NX, and the stack has one unmapped guard page on each side. The data and stack mappings occupy separate bounded virtual ranges, so maximum-sized data+BSS cannot overlap the stack guard. Physical pages are zeroed before loading; this also supplies BSS and final-page padding. The image is validated in full before a task is made runnable. Host and kernel validators accept the configured maximum and reject one byte above it.
 
 Host tools can package and inspect a flat code file:
 
