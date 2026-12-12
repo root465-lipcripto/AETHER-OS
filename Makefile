@@ -1,10 +1,10 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test net-packet-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
 
 test: build afs-test aex-test net-packet-test
-	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 129*512; print("image structure smoke check passed")'
+	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 137*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/compositor.c tests/test_compositor.c -o build/test-compositor
@@ -33,6 +33,9 @@ high-memory-test: build uefi-build
 
 virtio-blk-test:
 	./scripts/test-virtio-blk.sh
+
+virtio-net-test:
+	python3 ./scripts/test-virtio-net.py --firmware both
 
 afs-test:
 	python3 tests/test_afs.py

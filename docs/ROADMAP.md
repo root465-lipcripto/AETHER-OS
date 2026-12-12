@@ -141,13 +141,13 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 ## Milestone 8 — Networking and secure updates
 
 - [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
-- Add a network device driver and bounded RX/TX ownership before connecting protocol services.
+- [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, polling completion, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - Add IPv6 incrementally with packet-level tests.
 - Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, `make qemu-test`, and `make uefi-test` exercise Ethernet II/IPv4 parsing, including malformed lengths and checksums, a valid header with options, and fragment metadata. This is packet parsing only: no network adapter, RX/TX path, IPv6, DHCP, DNS, TCP, TLS, or update transport is implemented yet.
+**Acceptance so far:** `make net-packet-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4 packets, IPv4 options and fragment metadata, plus guest TX and host-injected RX through a transitional VirtIO-net device. RX/TX uses bounded queues and polling; interrupts, physical NICs, IPv6, DHCP, DNS, TCP, TLS, and update transport are not implemented yet.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 

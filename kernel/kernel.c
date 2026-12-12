@@ -14,6 +14,7 @@
 #include "keyboard.h"
 #include "mouse.h"
 #include "net_packet.h"
+#include "virtio_net.h"
 #include "framebuffer.h"
 #include "compositor.h"
 
@@ -27,6 +28,9 @@
 #endif
 #ifndef AETHER_TEST_VIRTIO_BLK
 #define AETHER_TEST_VIRTIO_BLK 0
+#endif
+#ifndef AETHER_TEST_VIRTIO_NET
+#define AETHER_TEST_VIRTIO_NET 0
 #endif
 #ifndef AETHER_TEST_AFS_MOUNT
 #define AETHER_TEST_AFS_MOUNT 0
@@ -911,6 +915,30 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Ethernet II and IPv4 packet validation self-test: PASS\n");
+#if AETHER_TEST_VIRTIO_NET == 1
+            if (!aether_virtio_net_init()) {
+                serial_puts("AETHER VIRTIO NET INIT FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AETHER VIRTIO NET RX READY\n");
+            if (!aether_virtio_net_test()) {
+                serial_puts("AETHER VIRTIO NET RX/TX TEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("VirtIO network RX/TX integration test: PASS\n");
+#else
+            if (aether_virtio_net_init()) {
+                uint8_t mac[6];
+                if (aether_virtio_net_mac(mac)) {
+                    serial_puts("VirtIO network interface ready: ");
+                    for (uint32_t i = 0; i < 6u; ++i) {
+                        if (i != 0) serial_putc(':');
+                        serial_put_hex_width(mac[i], 2);
+                    }
+                    serial_puts("\n");
+                }
+            }
+#endif
             if (!ring3_selftest()) {
                 serial_puts("AETHER RING-3 SELFTEST FAILED\n");
                 kernel_halt();

@@ -6,13 +6,15 @@ BUILD="${AETHER_BUILD_DIR:-$ROOT/build}"
 TEST_EXCEPTION="${AETHER_TEST_EXCEPTION:-0}"
 TEST_E820_TRUNCATED="${AETHER_TEST_E820_TRUNCATED:-0}"
 TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
+TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
-PAYLOAD_SECTORS=128
+PAYLOAD_SECTORS=136
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
 KERNEL_PAYLOAD_OFFSET=$STAGE2_CAPACITY
 KERNEL_CAPACITY=$((PAYLOAD_BYTES - KERNEL_PAYLOAD_OFFSET))
+if [[ "$KERNEL_CAPACITY" -gt 65535 ]]; then KERNEL_CAPACITY=65535; fi
 mkdir -p "$BUILD"
 
 for tool in as ld objcopy; do
@@ -45,6 +47,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
     -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
+    -DAETHER_TEST_VIRTIO_NET="$TEST_VIRTIO_NET" \
     -DAETHER_TEST_AFS_MOUNT="$TEST_AFS_MOUNT" \
     -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
     -nostdlib -c "$ROOT/kernel/kernel.c" \
@@ -92,6 +95,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-virtio-blk.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/virtio_net.c" \
+    -o "$BUILD/kernel-virtio-net.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/uart.c" \
     -o "$BUILD/kernel-uart.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -114,7 +121,8 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
-    "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
+    "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
+    "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
@@ -144,8 +152,8 @@ if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then
     exit 1
 fi
 
-# Stage 1 reads one fixed 128-sector payload. Stage 2 reserves 8 sectors and
-# the remaining 120 sectors carry the embedded kernel image.
+# Stage 1 reads one fixed 136-sector payload in three bounded transfers.
+# Stage 2 reserves 8 sectors and the remaining sectors carry the kernel image.
 truncate -s "$PAYLOAD_BYTES" "$BUILD/stage2.bin"
 dd if="$BUILD/stage2.raw" of="$BUILD/stage2.bin" conv=notrunc status=none
 dd if="$BUILD/kernel.bin" of="$BUILD/stage2.bin" bs=1 seek="$KERNEL_PAYLOAD_OFFSET" conv=notrunc status=none
@@ -159,11 +167,11 @@ import sys
 image = Path(sys.argv[1]).read_bytes()
 kernel = Path(sys.argv[2]).read_bytes()
 offset = int(Path(sys.argv[3]).read_text())
-assert len(image) == (1 + 128) * 512, "unexpected image length"
+assert len(image) == (1 + 136) * 512, "unexpected image length"
 assert image[510:512] == b"\x55\xaa", "missing BIOS boot signature"
 assert image[512:512 + offset].rstrip(b"\0") != b"", "stage 2 is empty"
 assert image[512 + offset:512 + offset + len(kernel)] == kernel, "embedded kernel payload mismatch"
-print("Image layout OK: 1 boot sector + 128 payload sectors (stage 2 + embedded kernel)")
+print("Image layout OK: 1 boot sector + 136 payload sectors (stage 2 + embedded kernel)")
 PY
 
 printf 'Built %s (%s bytes; kernel %s bytes)\n' "$image" "$(stat -c %s "$image")" "$kernel_size"
