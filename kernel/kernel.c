@@ -13,6 +13,7 @@
 #include "uart.h"
 #include "keyboard.h"
 #include "mouse.h"
+#include "net_packet.h"
 #include "framebuffer.h"
 #include "compositor.h"
 
@@ -905,6 +906,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("2D compositor clipping and alpha self-test: PASS\n");
+            if (!aether_net_packet_test()) {
+                serial_puts("AETHER NETWORK PACKET SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("Ethernet II and IPv4 packet validation self-test: PASS\n");
             if (!ring3_selftest()) {
                 serial_puts("AETHER RING-3 SELFTEST FAILED\n");
                 kernel_halt();

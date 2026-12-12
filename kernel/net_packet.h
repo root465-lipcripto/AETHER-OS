@@ -1,0 +1,39 @@
+#ifndef AETHER_KERNEL_NET_PACKET_H
+#define AETHER_KERNEL_NET_PACKET_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define AETHER_ETHERNET_HEADER_SIZE 14u
+#define AETHER_ETHERNET_TYPE_IPV4 0x0800u
+
+struct aether_ethernet_frame {
+    const uint8_t *destination;
+    const uint8_t *source;
+    uint16_t type;
+    const uint8_t *payload;
+    size_t payload_length;
+};
+
+struct aether_ipv4_packet {
+    uint8_t source[4];
+    uint8_t destination[4];
+    uint16_t identification;
+    uint16_t fragment_offset;
+    uint8_t ttl;
+    uint8_t protocol;
+    bool dont_fragment;
+    bool more_fragments;
+    const uint8_t *payload;
+    size_t payload_length;
+};
+
+bool aether_ethernet_parse(const void *frame, size_t frame_length,
+                           struct aether_ethernet_frame *frame_out);
+uint16_t aether_internet_checksum(const void *data, size_t length);
+bool aether_ipv4_parse(const struct aether_ethernet_frame *frame,
+                       struct aether_ipv4_packet *packet_out);
+bool aether_net_packet_test(void);
+
+#endif

@@ -91,11 +91,12 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 - [x] Read PCI configuration mechanism #1 and report a bounded inventory without modifying device configuration. BIOS and UEFI smoke tests require at least one enumerated function.
 - [x] Implement a minimal documented legacy VirtIO PCI block path for synchronous 512-byte sector reads/writes and negotiated flush; validate with a disposable QEMU disk and host-side persistence check.
+- [x] Add a bounded Ethernet II and IPv4 packet parser and verify it in host tests and BIOS/UEFI QEMU boot self-tests.
 - Implement modern VirtIO PCI transport, broader queue/feature support, and a network device path.
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
-**Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one synchronous queue. Modern VirtIO transport, network devices, and physical devices remain open.
+**Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one synchronous queue. Ethernet II/IPv4 frame decoding is validated, but network devices and physical devices remain open.
 
 ## Milestone 6 — Storage and system services
 
@@ -139,12 +140,16 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 
 ## Milestone 8 — Networking and secure updates
 
-- Add Ethernet and IPv4/IPv6 incrementally, backed by packet-level tests.
+- [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
+- Add a network device driver and bounded RX/TX ownership before connecting protocol services.
+- Add IPv6 incrementally with packet-level tests.
 - Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
+**Acceptance so far:** `make net-packet-test`, `make qemu-test`, and `make uefi-test` exercise Ethernet II/IPv4 parsing, including malformed lengths and checksums, a valid header with options, and fragment metadata. This is packet parsing only: no network adapter, RX/TX path, IPv6, DHCP, DNS, TCP, TLS, or update transport is implemented yet.
+
+**Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 
 ## Milestone 9 — Browser and broader compatibility
 

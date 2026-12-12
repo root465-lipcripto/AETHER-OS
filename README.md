@@ -16,6 +16,7 @@ The project is being built as a long-running system, with small milestones that 
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
 | VirtIO block | Transitional/legacy PCI block device, one queue, synchronous sector reads/writes, negotiated `FLUSH` support | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
+| Network packet parsing | Bounded Ethernet II and IPv4 parsing, including variable IPv4 header length, total-length and checksum checks, and fragment metadata | Host packet cases and BIOS/UEFI QEMU kernel self-tests pass; no NIC driver or network stack yet |
 | AFS v1 | Host tools; root-file lookup/read and journaled create/replace from ring 3 | BIOS QEMU user-session boot, multi-block read/write, persistence, and recovery checks pass; one root directory |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
@@ -27,7 +28,7 @@ The project is being built as a long-running system, with small milestones that 
 | User shell and startup | COM1 and optional PS/2 input, synchronous `run <aex>`, concurrent `start <aex>`, read-only `start-read <aex>`, child management, and optional [`services.cfg`](docs/SERVICES.md) startup list | BIOS QEMU checks service bounds, default-deny and read-only launches, child state/wait/reap/stop, COM1 IRQ4 and QMP keyboard IRQ1 input, and clean session exit |
 | PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
 | User-space window service | Optional `compositor` service, reusable window and basic text headers, and an AFS file manager launched with read-only rights | `make uefi-compositor-service-test` verifies compositor behavior plus default-deny AFS listing, read-only launch, denied writes, directory display, keyboard selection, and file reads in OVMF/QEMU |
-| Networking and desktop applications | No network stack or integrated desktop yet | Planned |
+| Networking and desktop applications | No network interface driver, transport stack, or integrated desktop yet | Ethernet II/IPv4 parsing is the first tested protocol layer; NIC I/O, IPv6, DHCP, DNS, TCP, and HTTP remain planned |
 
 ![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)
 
@@ -55,6 +56,7 @@ make e820-test # optional BIOS incomplete-map rejection case
 make exception-test # CPU exceptions and read-only page faults on BIOS and UEFI
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO read/write against a disposable QEMU image
+make net-packet-test # Ethernet II and IPv4 host packet-validation cases
 make afs-test # host-side AFS image format and corruption checks
 make aex-test # host and kernel AEX v1 image validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malformed-image rejection

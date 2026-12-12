@@ -71,6 +71,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-compositor.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/net_packet.c" \
+    -o "$BUILD/kernel-net-packet.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
     -nostdlib -c "$ROOT/kernel/task.c" \
     -o "$BUILD/kernel-task.o"
@@ -108,6 +112,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-task-test.o" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
+    "$BUILD/kernel-net-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o"

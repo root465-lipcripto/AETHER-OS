@@ -1,9 +1,9 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test afs-test aex-test net-packet-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
 
-test: build afs-test aex-test
+test: build afs-test aex-test net-packet-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 129*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -42,6 +42,10 @@ aex-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/aex.c tests/test_aex_kernel.c -o build/test-aex-kernel
 	./build/test-aex-kernel
+
+net-packet-test:
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c tests/test_net_packet.c -o build/test-net-packet
+	./build/test-net-packet
 
 afs-mount-test:
 	./scripts/test-afs-mount.sh

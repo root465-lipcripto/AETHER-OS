@@ -22,6 +22,7 @@ make uefi-test  # also requires QEMU and OVMF firmware
 make exception-test # requires QEMU, SeaBIOS, and OVMF; tests both boot paths
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU image
+make net-packet-test # host Ethernet II and IPv4 packet-validation cases
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malformed-image rejection
@@ -43,6 +44,8 @@ make clean
 `make exception-test` builds per-case BIOS and UEFI test artifacts under `build/exception-test/`, separate from normal build outputs. It requires vector 6 (`#UD`) and vector 0 (`#DE`) on both paths, general vector 14 (`#PF`) with CR2 `0x0000008000000000` on both paths, read-only 4 KiB write faults with CR2 `0x000000003f000000` on both paths, and vector 8 (`#DF`) with `DOUBLE FAULT IST=ok` on both paths. The dispatcher prints saved GPRs, RIP, CS, RFLAGS, and CR2 when relevant, then halts. No external IRQ is unmasked.
 
 `make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, flushes, reads it back, and checks the resulting host image bytes. The driver supports PCI ID `1af4:1001`, legacy I/O BAR registers, one queue, and synchronous 512-byte requests. It does not access host partitions, use modern VirtIO PCI capabilities, or handle interrupts. This is emulator evidence only.
+
+`make net-packet-test` compiles the bounded Ethernet II and IPv4 parser with strict host warnings and checks Ethernet header bounds, IPv4 options and addresses, fragment metadata, total lengths, reserved flags, and header checksums. The same parser self-test runs during BIOS and UEFI kernel startup, so `make qemu-test` and `make uefi-test` verify the ring-0 build too. VLAN tag handling, a NIC driver, packet RX/TX, and higher network protocols are not implemented.
 
 `make afs-test` runs host-side format/populate/inspect checks and corruption cases using temporary files. `python3 tools/afs.py format build/example.afs --size-mib 16` creates a new image; `python3 tools/afs.py put build/example.afs notes.txt ./notes.txt` adds a regular file to a validated image; `inspect` and `check` validate its metadata and file extents. `put` mutates the image in place and is not crash-atomic, so use disposable images. The formatter refuses to overwrite existing paths and neither command accepts a block device. See [AFS_V1.md](AFS_V1.md) for the layout and limits.
 
