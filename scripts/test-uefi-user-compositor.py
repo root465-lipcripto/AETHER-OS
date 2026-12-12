@@ -162,6 +162,18 @@ def main() -> int:
             qmp_stream.write(b'{"execute":"qmp_capabilities"}\r\n')
             require("return" in qmp_read(), "QMP capabilities negotiation failed")
 
+            def qmp_action(execute: str, arguments: dict) -> None:
+                command = {"execute": execute, "arguments": arguments}
+                qmp_stream.write(json.dumps(command).encode() + b"\r\n")
+                require("return" in qmp_read(), f"QMP rejected {execute}")
+
+            def key(name: str) -> None:
+                qmp_action("send-key", {"keys": [{"type": "qcode", "data": name}],
+                                        "hold-time": 80})
+
+            def pointer(events: list[dict]) -> None:
+                qmp_action("input-send-event", {"events": events})
+
             def wait_serial(marker: bytes, timeout: float) -> None:
                 deadline = time.monotonic() + timeout
                 while marker not in output:
@@ -206,10 +218,19 @@ def main() -> int:
                     "unexpected UEFI framebuffer dimensions")
             require(len(data) == pixel_offset + width * height * 3,
                     "QEMU framebuffer screenshot is truncated")
-            require(pixel(data, pixel_offset, 340, 301, width, height) == (255, 0, 255),
+            require(pixel(data, pixel_offset, 326, 209, width, height) == (255, 0, 255),
                     "user compositor did not render the moved magenta window pixel")
-            require(pixel(data, pixel_offset, 322, 282, width, height) == (12, 19, 31),
+            require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
                     "window move did not restore the old desktop pixel")
+
+            pointer([{"type": "rel", "data": {"axis": "x", "value": 1}},
+                     {"type": "rel", "data": {"axis": "y", "value": 0}}])
+            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
+            pointer([{"type": "btn", "data": {"down": True, "button": "left"}}])
+            wait_serial(b"AETHER USER WINDOW MOUSE LEFT RECEIVED", 5)
+            pointer([{"type": "btn", "data": {"down": False, "button": "left"}}])
+            key("z")
+            wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 5)
 
             serial.sendall(b"stop 1\n")
             wait_serial(b"child stopped", 8)

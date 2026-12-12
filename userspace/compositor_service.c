@@ -4,7 +4,9 @@
 #define SCREEN_WIDTH 640u
 #define SCREEN_HEIGHT 400u
 #define REPAINT_CHUNK 128u
+#define EVENT_QUEUE_CAPACITY 16u
 #define DESKTOP_COLOR UINT32_C(0xff0c131f)
+#define NO_WINDOW UINT32_MAX
 
 struct user_window {
     uint64_t owner;
@@ -13,21 +15,162 @@ struct user_window {
     uint32_t width;
     uint32_t height;
     uint32_t pixels[AETHER_WINDOW_MAX_WIDTH * AETHER_WINDOW_MAX_HEIGHT];
+    uint64_t z_order;
     uint32_t active;
+};
+
+struct pending_event {
+    uint64_t receiver;
+    struct aether_window_event event;
 };
 
 static struct user_window windows[AETHER_WINDOW_MAX_COUNT];
 static uint32_t scanline[REPAINT_CHUNK];
+static struct pending_event event_queue[EVENT_QUEUE_CAPACITY];
 static uint64_t surface_handle;
+static uint64_t next_z_order;
+static uint32_t focused_window = NO_WINDOW;
+static uint32_t event_head;
+static uint32_t event_count;
+static int32_t pointer_x = (int32_t)(SCREEN_WIDTH / 2u);
+static int32_t pointer_y = (int32_t)(SCREEN_HEIGHT / 2u);
+static uint8_t pointer_buttons;
 
 static int64_t send_reply(uint64_t receiver, int64_t status, uint32_t window) {
     struct aether_window_reply reply = {
+        .type = AETHER_WINDOW_MESSAGE_REPLY,
+        .version = AETHER_WINDOW_PROTOCOL_VERSION,
         .status = status,
         .window = window,
-        .version = AETHER_WINDOW_PROTOCOL_VERSION,
     };
     return aether_call3(AETHER_SYS_IPC_SEND, receiver,
                         (uintptr_t)&reply, sizeof(reply));
+}
+
+static bool repaint(int64_t left, int64_t top, int64_t right, int64_t bottom);
+
+static int hit_test(int32_t x, int32_t y) {
+    int found = -1;
+    uint64_t highest = 0;
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        const struct user_window *window = &windows[slot];
+        if (!window->active || x < window->x || y < window->y ||
+            x >= window->x + (int32_t)window->width ||
+            y >= window->y + (int32_t)window->height) continue;
+        if (found < 0 || window->z_order > highest) {
+            found = (int)slot;
+            highest = window->z_order;
+        }
+    }
+    return found;
+}
+
+static uint32_t topmost_window(void) {
+    uint32_t found = NO_WINDOW;
+    uint64_t highest = 0;
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        if (windows[slot].active &&
+            (found == NO_WINDOW || windows[slot].z_order > highest)) {
+            found = slot;
+            highest = windows[slot].z_order;
+        }
+    }
+    return found;
+}
+
+static bool queue_event(uint64_t receiver,
+                        const struct aether_window_event *event) {
+    if (event_count == EVENT_QUEUE_CAPACITY) return false;
+    uint32_t index = (event_head + event_count) % EVENT_QUEUE_CAPACITY;
+    event_queue[index].receiver = receiver;
+    event_queue[index].event = *event;
+    ++event_count;
+    return true;
+}
+
+static void close_owner_windows(uint64_t owner) {
+    for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
+        struct user_window *window = &windows[slot];
+        if (!window->active || window->owner != owner) continue;
+        int32_t x = window->x;
+        int32_t y = window->y;
+        uint32_t width = window->width;
+        uint32_t height = window->height;
+        window->active = 0;
+        window->owner = 0;
+        window->z_order = 0;
+        if (focused_window == slot) focused_window = NO_WINDOW;
+        (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
+    }
+    if (focused_window == NO_WINDOW) focused_window = topmost_window();
+}
+
+static void flush_events(void) {
+    while (event_count != 0) {
+        struct pending_event *pending = &event_queue[event_head];
+        int64_t result = aether_call3(AETHER_SYS_IPC_SEND, pending->receiver,
+            (uintptr_t)&pending->event, sizeof(pending->event));
+        if (result == (int64_t)sizeof(pending->event)) {
+            event_head = (event_head + 1u) % EVENT_QUEUE_CAPACITY;
+            --event_count;
+        } else if (result == -(int64_t)AETHER_EAGAIN) {
+            return;
+        } else {
+            uint64_t receiver = pending->receiver;
+            event_head = (event_head + 1u) % EVENT_QUEUE_CAPACITY;
+            --event_count;
+            close_owner_windows(receiver);
+        }
+    }
+}
+
+static void deliver_key(uint8_t key) {
+    if (focused_window >= AETHER_WINDOW_MAX_COUNT ||
+        !windows[focused_window].active) return;
+    struct aether_window_event event = {
+        .type = AETHER_WINDOW_EVENT_KEY,
+        .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = focused_window,
+        .code = key,
+        .x = pointer_x,
+        .y = pointer_y,
+    };
+    (void)queue_event(windows[focused_window].owner, &event);
+}
+
+static void deliver_mouse(const struct aether_mouse_event *mouse) {
+    pointer_x += mouse->delta_x;
+    pointer_y += mouse->delta_y;
+    if (pointer_x < 0) pointer_x = 0;
+    if (pointer_y < 0) pointer_y = 0;
+    if (pointer_x >= (int32_t)SCREEN_WIDTH) pointer_x = (int32_t)SCREEN_WIDTH - 1;
+    if (pointer_y >= (int32_t)SCREEN_HEIGHT) pointer_y = (int32_t)SCREEN_HEIGHT - 1;
+
+    int target = hit_test(pointer_x, pointer_y);
+    bool left_pressed = (mouse->buttons & 1u) != 0 &&
+                        (pointer_buttons & 1u) == 0;
+    pointer_buttons = mouse->buttons;
+    if (left_pressed && target >= 0) {
+        focused_window = (uint32_t)target;
+        windows[target].z_order = ++next_z_order;
+        int32_t x = windows[target].x;
+        int32_t y = windows[target].y;
+        uint32_t width = windows[target].width;
+        uint32_t height = windows[target].height;
+        (void)repaint(x, y, (int64_t)x + width, (int64_t)y + height);
+    }
+    if (target < 0) return;
+    struct aether_window_event event = {
+        .type = AETHER_WINDOW_EVENT_MOUSE,
+        .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = (uint32_t)target,
+        .delta_x = mouse->delta_x,
+        .delta_y = mouse->delta_y,
+        .x = pointer_x,
+        .y = pointer_y,
+        .buttons = mouse->buttons,
+    };
+    (void)queue_event(windows[target].owner, &event);
 }
 
 static uint32_t blend(uint32_t source, uint32_t destination) {
@@ -101,6 +244,7 @@ static int64_t handle_request(uint64_t sender,
             window->y = request->y;
             window->width = request->width;
             window->height = request->height;
+            window->z_order = ++next_z_order;
             window->active = 1;
             for (uint32_t i = 0; i < AETHER_WINDOW_MAX_WIDTH *
                                      AETHER_WINDOW_MAX_HEIGHT; ++i)
@@ -111,6 +255,7 @@ static int64_t handle_request(uint64_t sender,
                 window->active = 0;
                 return -5;
             }
+            if (focused_window == NO_WINDOW) focused_window = slot;
             *window_result = slot;
             return 0;
         }
@@ -171,6 +316,10 @@ static int64_t handle_request(uint64_t sender,
         uint32_t height = window->height;
         window->active = 0;
         window->owner = 0;
+        window->z_order = 0;
+        if (focused_window == request->window) {
+            focused_window = topmost_window();
+        }
         return repaint(x, y, (int64_t)x + width, (int64_t)y + height) ? 0 : -5;
     }
     return -(int64_t)AETHER_EINVAL;
@@ -201,17 +350,25 @@ int64_t aether_main(void) {
     uint8_t message[64];
     for (;;) {
         uint64_t sender = 0;
-        int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM,
+        int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_FROM,
             (uintptr_t)message, sizeof(message), (uintptr_t)&sender);
-        if (length < 0) continue;
-        int64_t status = -(int64_t)AETHER_EINVAL;
-        uint32_t window = 0;
-        if ((size_t)length == sizeof(struct aether_window_request)) {
+        if (length == (int64_t)sizeof(struct aether_window_request)) {
+            int64_t status = -(int64_t)AETHER_EINVAL;
+            uint32_t window = 0;
             const struct aether_window_request *request =
                 (const struct aether_window_request *)message;
             if (request->version == AETHER_WINDOW_PROTOCOL_VERSION)
                 status = handle_request(sender, request, &window);
+            (void)send_reply(sender, status, window);
         }
-        (void)send_reply(sender, status, window);
+
+        int64_t key = aether_call0(AETHER_SYS_INPUT_KEY_READ);
+        if (key >= 0 && key <= UINT8_MAX) deliver_key((uint8_t)key);
+        struct aether_mouse_event mouse;
+        if (aether_call1(AETHER_SYS_INPUT_MOUSE_READ, (uintptr_t)&mouse) == 1)
+            deliver_mouse(&mouse);
+
+        flush_events();
+        (void)aether_call0(AETHER_SYS_YIELD);
     }
 }

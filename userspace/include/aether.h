@@ -7,7 +7,9 @@
 
 #define AETHER_SYS_ABI_VERSION 0u
 #define AETHER_SYS_CONSOLE_WRITE 1u
+#define AETHER_SYS_YIELD 2u
 #define AETHER_SYS_IPC_SEND 3u
+#define AETHER_SYS_IPC_RECEIVE_FROM 23u
 #define AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM 24u
 #define AETHER_SYS_TASK_EXIT 5u
 #define AETHER_SYS_TASK_WAIT 11u
@@ -17,6 +19,8 @@
 #define AETHER_SYS_SURFACE_UPDATE 17u
 #define AETHER_SYS_SURFACE_PRESENT 18u
 #define AETHER_SYS_SURFACE_DESTROY 19u
+#define AETHER_SYS_INPUT_KEY_READ 20u
+#define AETHER_SYS_INPUT_MOUSE_READ 21u
 #define AETHER_SYS_CONSOLE_READ 9u
 #define AETHER_SYS_IPC_GRANT 25u
 
@@ -25,6 +29,13 @@
 #define AETHER_EBUSY 16
 #define AETHER_EINVAL 22
 #define AETHER_EACCES 13
+
+struct aether_mouse_event {
+    int16_t delta_x;
+    int16_t delta_y;
+    uint8_t buttons;
+    uint8_t reserved[3];
+};
 
 static inline int64_t aether_syscall6(uint64_t number, uint64_t arg1,
                                       uint64_t arg2, uint64_t arg3,

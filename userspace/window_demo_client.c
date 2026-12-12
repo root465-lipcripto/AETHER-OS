@@ -1,13 +1,49 @@
 #include "include/aether.h"
 #include "include/window_protocol.h"
 
+#define CLIENT_EVENT_CAPACITY 8u
+
+union server_message {
+    uint8_t bytes[64];
+    struct aether_window_reply reply;
+    struct aether_window_event event;
+};
+
 static uint64_t compositor_handle;
+static struct aether_window_event pending_events[CLIENT_EVENT_CAPACITY];
+static uint32_t pending_head;
+static uint32_t pending_count;
+
+static bool queue_event(const struct aether_window_event *event) {
+    if (pending_count == CLIENT_EVENT_CAPACITY) return false;
+    uint32_t index = (pending_head + pending_count) % CLIENT_EVENT_CAPACITY;
+    pending_events[index] = *event;
+    ++pending_count;
+    return true;
+}
 
 static bool receive_reply(struct aether_window_reply *reply) {
-    uint64_t sender = 0;
-    int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM,
-        (uintptr_t)reply, sizeof(*reply), (uintptr_t)&sender);
-    return length == (int64_t)sizeof(*reply) && sender == compositor_handle;
+    for (;;) {
+        union server_message message;
+        uint64_t sender = 0;
+        int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM,
+            (uintptr_t)message.bytes, sizeof(message.bytes), (uintptr_t)&sender);
+        if (sender != compositor_handle) return false;
+        if (length == (int64_t)sizeof(message.reply) &&
+            message.reply.type == AETHER_WINDOW_MESSAGE_REPLY &&
+            message.reply.version == AETHER_WINDOW_PROTOCOL_VERSION) {
+            *reply = message.reply;
+            return true;
+        }
+        if (length == (int64_t)sizeof(message.event) &&
+            message.event.version == AETHER_WINDOW_PROTOCOL_VERSION &&
+            (message.event.type == AETHER_WINDOW_EVENT_KEY ||
+             message.event.type == AETHER_WINDOW_EVENT_MOUSE)) {
+            if (!queue_event(&message.event)) return false;
+            continue;
+        }
+        return false;
+    }
 }
 
 static bool send_request(struct aether_window_request *request,
@@ -15,8 +51,26 @@ static bool send_request(struct aether_window_request *request,
     if (aether_call3(AETHER_SYS_IPC_SEND, compositor_handle,
                      (uintptr_t)request, sizeof(*request)) !=
         (int64_t)sizeof(*request)) return false;
-    return receive_reply(reply) && reply->version == AETHER_WINDOW_PROTOCOL_VERSION &&
-           reply->status == 0;
+    return receive_reply(reply) && reply->status == 0;
+}
+
+static bool receive_event(struct aether_window_event *event) {
+    if (pending_count != 0) {
+        *event = pending_events[pending_head];
+        pending_head = (pending_head + 1u) % CLIENT_EVENT_CAPACITY;
+        --pending_count;
+        return true;
+    }
+    union server_message message;
+    uint64_t sender = 0;
+    int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM,
+        (uintptr_t)message.bytes, sizeof(message.bytes), (uintptr_t)&sender);
+    if (sender != compositor_handle || length != (int64_t)sizeof(message.event) ||
+        message.event.version != AETHER_WINDOW_PROTOCOL_VERSION ||
+        (message.event.type != AETHER_WINDOW_EVENT_KEY &&
+         message.event.type != AETHER_WINDOW_EVENT_MOUSE)) return false;
+    *event = message.event;
+    return true;
 }
 
 int64_t aether_main(void) {
@@ -31,8 +85,8 @@ int64_t aether_main(void) {
         .operation = AETHER_WINDOW_OPEN,
         .version = AETHER_WINDOW_PROTOCOL_VERSION,
         .window = UINT32_MAX,
-        .x = 320,
-        .y = 280,
+        .x = 500,
+        .y = 200,
         .width = 24,
         .height = 20,
     };
@@ -49,11 +103,34 @@ int64_t aether_main(void) {
     if (!send_request(&request, &reply)) return 3;
 
     request.operation = AETHER_WINDOW_MOVE;
-    request.x = 336;
-    request.y = 296;
+    request.x = 320;
+    request.y = 200;
     if (!send_request(&request, &reply)) return 4;
 
     aether_write("AETHER USER COMPOSITOR WINDOW READY\n",
                  sizeof("AETHER USER COMPOSITOR WINDOW READY\n") - 1u);
+
+    bool mouse_move_received = false;
+    bool mouse_click_received = false;
+    bool key_received = false;
+    while (!mouse_move_received || !mouse_click_received || !key_received) {
+        struct aether_window_event event;
+        if (!receive_event(&event)) return 5;
+        if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.delta_x > 0) {
+            mouse_move_received = true;
+            aether_write("AETHER USER WINDOW MOUSE MOVE RECEIVED\n",
+                         sizeof("AETHER USER WINDOW MOUSE MOVE RECEIVED\n") - 1u);
+        }
+        if (event.type == AETHER_WINDOW_EVENT_MOUSE && (event.buttons & 1u) != 0) {
+            mouse_click_received = true;
+            aether_write("AETHER USER WINDOW MOUSE LEFT RECEIVED\n",
+                         sizeof("AETHER USER WINDOW MOUSE LEFT RECEIVED\n") - 1u);
+        }
+        if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'z') {
+            key_received = true;
+            aether_write("AETHER USER WINDOW KEY z RECEIVED\n",
+                         sizeof("AETHER USER WINDOW KEY z RECEIVED\n") - 1u);
+        }
+    }
     return 0;
 }

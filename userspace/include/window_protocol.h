@@ -11,6 +11,9 @@
 #define AETHER_WINDOW_FILL_RECT 2u
 #define AETHER_WINDOW_MOVE 3u
 #define AETHER_WINDOW_CLOSE 4u
+#define AETHER_WINDOW_MESSAGE_REPLY 0x100u
+#define AETHER_WINDOW_EVENT_KEY 0x201u
+#define AETHER_WINDOW_EVENT_MOUSE 0x202u
 
 struct aether_window_request {
     uint32_t operation;
@@ -24,15 +27,31 @@ struct aether_window_request {
 };
 
 struct aether_window_reply {
+    uint32_t type;
+    uint32_t version;
     int64_t status;
     uint32_t window;
     uint32_t reserved;
+};
+
+struct aether_window_event {
+    uint32_t type;
     uint32_t version;
+    uint32_t window; /* Service window slot. */
+    uint32_t code;   /* Translated ASCII for KEY; zero for MOUSE. */
+    int16_t delta_x; /* Relative movement for MOUSE. */
+    int16_t delta_y;
+    int32_t x;       /* Clamped service-surface pointer position. */
+    int32_t y;
+    uint8_t buttons; /* PS/2 left/right/middle bitmask for MOUSE. */
+    uint8_t reserved[3];
 };
 
 _Static_assert(sizeof(struct aether_window_request) == 32u,
                "window request wire size changed");
 _Static_assert(sizeof(struct aether_window_reply) == 24u,
                "window reply wire size changed");
+_Static_assert(sizeof(struct aether_window_event) == 32u,
+               "window event wire size changed");
 
 #endif
