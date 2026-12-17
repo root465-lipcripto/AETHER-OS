@@ -23,6 +23,8 @@ bool aether_afs_file_write(const char *name, const void *data, uint64_t size);
 /* Rename a root entry without replacing an existing destination. */
 int aether_afs_file_rename(const char *source, const char *destination);
 int aether_afs_rename_begin(uint64_t owner, const char *source, const char *destination);
+int aether_afs_file_delete(const char *name);
+int aether_afs_delete_begin(uint64_t owner, const char *name);
 /* One task-owned transaction, serialized against other filesystem operations. */
 bool aether_afs_write_busy(void);
 bool aether_afs_write_owned(uint64_t owner);

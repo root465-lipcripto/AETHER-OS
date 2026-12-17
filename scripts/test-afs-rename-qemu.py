@@ -17,7 +17,7 @@ guest_command = runpy.run_path(str(ROOT / "scripts/test-virtio-recovery.py"))["g
 read_file = runpy.run_path(str(ROOT / "scripts/test-storage-writes.py"))["read_file"]
 
 
-def boot(work, disk, firmware, marker, build=None):
+def boot(work, disk, firmware, marker, build=None, failure=b"AETHER RENAME FAILED"):
     command = guest_command(firmware, "rename", build or ROOT / "build", work)
     command += ["-drive", f"if=none,id=afs,format=raw,file={disk}",
                 "-device", "virtio-blk-pci,drive=afs,disable-legacy=on"]
@@ -34,7 +34,7 @@ def boot(work, disk, firmware, marker, build=None):
                         if not part:
                             raise RuntimeError(output[-4000:])
                         output.extend(part)
-                    if b"AETHER RENAME FAILED" in output:
+                    if failure in output:
                         raise AssertionError(output[-4000:])
                     if marker in output:
                         return
@@ -89,6 +89,8 @@ def shell_test(work, firmware):
                     (b"rename source.txt occupied.txt\n", b"rename failed"),
                     (b"rename source.txt moved.txt\n", b"file renamed"),
                     (b"cat moved.txt\n", b"payload"),
+                    (b"rm moved.txt\n", b"file deleted"),
+                    (b"rm moved.txt\n", b"delete failed"),
                 ):
                     process.stdin.write(line)
                     process.stdin.flush()
@@ -102,7 +104,12 @@ def shell_test(work, firmware):
                 process.kill()
                 process.wait()
     afs.inspect_image(disk)
-    assert read_file(disk, "moved.txt") == b"payload"
+    try:
+        read_file(disk, "moved.txt")
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("deleted shell file remains on disk")
 
 
 def main():

@@ -20,10 +20,10 @@ static struct aether_preview_page preview_page;
 static uint64_t preview_offsets[PREVIEW_HISTORY];
 static size_t preview_depth;
 static bool preview_open, preview_binary, preview_more, preview_error, left_down;
-static bool renaming;
+static bool renaming, deleting;
 static char rename_name[FILE_MANAGER_NAME_SIZE];
 static size_t rename_length;
-static const char *rename_error;
+static const char *dialog_error;
 static uint32_t file_count, selected_file, first_visible, window_slot;
 static struct aether_window_client client;
 static struct aether_window_reply reply;
@@ -84,11 +84,11 @@ static bool draw_frame(void) {
     if (!fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, FILE_MANAGER_WINDOW_HEIGHT, UINT32_C(0xff101923)) ||
         !fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, 20, UINT32_C(0xff20344d)) ||
         !text(6, 6, "AETHER FILES", UINT32_C(0xffffffff)) ||
-        !text(136, 6, renaming ? "RENAME FILE" :
+        !text(136, 6, deleting ? "DELETE FILE" : renaming ? "RENAME FILE" :
               (preview_open ? (preview_binary ? "HEX PREVIEW" : "TEXT PREVIEW") : "PREVIEW"),
               UINT32_C(0xffffffff)) ||
-        !text(6, 26, "J K RET R Q", UINT32_C(0xff8fa3b8)) ||
-        !text(136, 26, renaming ? "TYPE NEW NAME" :
+        !text(6, 26, "J K RET R D Q", UINT32_C(0xff8fa3b8)) ||
+        !text(136, 26, deleting ? "CONFIRM DELETE" : renaming ? "TYPE NEW NAME" :
               (preview_error ? "READ FAILED - RET TO RETRY" : "N NEXT  P PREV"),
               UINT32_C(0xff8fa3b8)) ||
         !fill(128, 20, 1, 85, UINT32_C(0xff20344d))) return false;
@@ -108,7 +108,17 @@ static bool draw_frame(void) {
             return false;
     }
     if (!file_count && !text(8, 44, "EMPTY", UINT32_C(0xff8fa3b8))) return false;
-    if (renaming) {
+    if (deleting) {
+        char shown[38];
+        size_t length = text_length(names[selected_file]);
+        size_t first = length > 36u ? 36u : length;
+        for (size_t i = 0; i < first; ++i) shown[i] = names[selected_file][i];
+        shown[first] = 0;
+        if (!text(136, 42, shown, UINT32_C(0xffffffff)) ||
+            !text(136, 51, names[selected_file] + first, UINT32_C(0xffffffff)) ||
+            !text(136, 66, dialog_error ? dialog_error : "CANNOT BE UNDONE",
+                  UINT32_C(0xffe2a498))) return false;
+    } else if (renaming) {
         char shown[38];
         size_t start = rename_length > 35u ? rename_length - 35u : 0;
         size_t length = rename_length - start;
@@ -116,7 +126,7 @@ static bool draw_frame(void) {
         shown[length++] = '_';
         shown[length] = 0;
         if (!text(136, 42, shown, UINT32_C(0xffffffff)) ||
-            !text(136, 57, rename_error ? rename_error : "BACKSPACE TO EDIT",
+            !text(136, 57, dialog_error ? dialog_error : "BACKSPACE TO EDIT",
                   UINT32_C(0xff8fa3b8))) return false;
     } else if (preview_open) {
         if (!draw_offset()) return false;
@@ -127,9 +137,9 @@ static bool draw_frame(void) {
             !text(136, 39, "EMPTY FILE", UINT32_C(0xff8fa3b8))) return false;
     } else if (!text(136, 39, "ENTER TO OPEN", UINT32_C(0xff8fa3b8))) return false;
     return fill(0, 105, FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d)) &&
-        text(6, 109, renaming ? "ESC CANCEL" : "Q CLOSE", UINT32_C(0xffffffff)) &&
-        text(136, 109, renaming ? "ENTER SAVE" : "P PREV", UINT32_C(0xffffffff)) &&
-        text(200, 109, renaming ? "" : "N NEXT", UINT32_C(0xffffffff)) &&
+        text(6, 109, (renaming || deleting) ? "ESC CANCEL" : "Q CLOSE", UINT32_C(0xffffffff)) &&
+        text(136, 109, deleting ? "ENTER DELETE" : renaming ? "ENTER SAVE" : "P PREV", UINT32_C(0xffffffff)) &&
+        text(200, 109, (renaming || deleting) ? "" : "N NEXT", UINT32_C(0xffffffff)) &&
         aether_window_client_present(&client, window_slot, &reply);
 }
 
@@ -231,7 +241,7 @@ static bool begin_rename(void) {
     if (!file_count) return true;
     rename_length = text_length(names[selected_file]);
     for (size_t i = 0; i <= rename_length; ++i) rename_name[i] = names[selected_file][i];
-    rename_error = 0;
+    dialog_error = 0;
     renaming = true;
     log_file("AETHER FILE MANAGER RENAME STARTED ", names[selected_file]);
     return draw_frame();
@@ -239,14 +249,14 @@ static bool begin_rename(void) {
 
 static bool save_rename(void) {
     if (!rename_length) {
-        rename_error = "NAME IS EMPTY";
+        dialog_error = "NAME IS EMPTY";
         return draw_frame();
     }
     const char *source = names[selected_file];
     int64_t result = aether_syscall6(AETHER_SYS_AFS_RENAME, (uintptr_t)source,
         text_length(source), (uintptr_t)rename_name, rename_length, 0, 0);
     if (result < 0) {
-        rename_error = result == -AETHER_EEXIST ? "NAME ALREADY EXISTS" :
+        dialog_error = result == -AETHER_EEXIST ? "NAME ALREADY EXISTS" :
             result == -AETHER_EACCES ? "PERMISSION DENIED" : "RENAME FAILED";
         aether_write("AETHER FILE MANAGER RENAME FAILED\n",
                      sizeof("AETHER FILE MANAGER RENAME FAILED\n") - 1u);
@@ -290,8 +300,50 @@ static bool rename_key(uint32_t key) {
         rename_name[rename_length++] = (char)key;
         rename_name[rename_length] = 0;
     } else return true;
-    rename_error = 0;
+    dialog_error = 0;
     return draw_frame();
+}
+
+static bool begin_delete(void) {
+    if (!file_count) return true;
+    deleting = true;
+    dialog_error = 0;
+    log_file("AETHER FILE MANAGER DELETE STARTED ", names[selected_file]);
+    return draw_frame();
+}
+
+static bool confirm_delete(void) {
+    const char *name = names[selected_file];
+    int64_t result = aether_call2(AETHER_SYS_AFS_DELETE, (uintptr_t)name, text_length(name));
+    if (result < 0) {
+        dialog_error = result == -AETHER_EACCES ? "PERMISSION DENIED" : "DELETE FAILED";
+        aether_write("AETHER FILE MANAGER DELETE FAILED\n",
+                     sizeof("AETHER FILE MANAGER DELETE FAILED\n") - 1u);
+        return draw_frame();
+    }
+    log_file("AETHER FILE MANAGER DELETED ", name);
+    deleting = preview_open = preview_error = false;
+    preview_depth = 0;
+    if (!load_directory()) return false;
+    if (!file_count) selected_file = first_visible = 0;
+    else {
+        if (selected_file >= file_count) selected_file = file_count - 1u;
+        if (first_visible > selected_file) first_visible = selected_file;
+        if (selected_file >= first_visible + FILE_MANAGER_VISIBLE_ROWS)
+            first_visible = selected_file - FILE_MANAGER_VISIBLE_ROWS + 1u;
+    }
+    return draw_frame();
+}
+
+static bool delete_key(uint32_t key) {
+    if (key == 27u) {
+        deleting = false;
+        aether_write("AETHER FILE MANAGER DELETE CANCELLED\n",
+                     sizeof("AETHER FILE MANAGER DELETE CANCELLED\n") - 1u);
+        return draw_frame();
+    }
+    if (key == '\r' || key == '\n') return confirm_delete();
+    return true;
 }
 
 int64_t aether_main(void) {
@@ -309,6 +361,10 @@ int64_t aether_main(void) {
         if (!aether_window_client_event(&client, &event)) return 3;
         if (event.type == AETHER_WINDOW_EVENT_KEY) {
             uint32_t key = event.code;
+            if (deleting) {
+                if (!delete_key(key)) return 13;
+                continue;
+            }
             if (renaming) {
                 if (!rename_key(key)) return 12;
                 continue;
@@ -322,6 +378,8 @@ int64_t aether_main(void) {
                 if (!open_preview()) return 6;
             } else if (key == 'r') {
                 if (!begin_rename()) return 12;
+            } else if (key == 'd') {
+                if (!begin_delete()) return 13;
             } else if (key == 'n' || key == 'p') {
                 if (!page_preview(key == 'n')) return 10;
             } else if (key == 'q') {
@@ -344,12 +402,12 @@ int64_t aether_main(void) {
             if (!pressed) continue;
             int32_t local_x = (int16_t)(event.code & 0xffffu);
             int32_t local_y = (int16_t)(event.code >> 16);
-            if (renaming) {
+            if (renaming || deleting) {
                 if (local_y >= 105 && local_y < 120 && local_x < 128) {
-                    renaming = false;
+                    renaming = deleting = false;
                     if (!draw_frame()) return 12;
                 } else if (local_y >= 105 && local_y < 120 && local_x >= 136 && local_x < 196) {
-                    if (!save_rename()) return 12;
+                    if (!(deleting ? confirm_delete() : save_rename())) return 12;
                 }
                 continue;
             }

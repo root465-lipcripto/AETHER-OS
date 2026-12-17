@@ -29,6 +29,7 @@ def main():
         payload = work / "fixture"
         payload.write_bytes(b"rename dialog payload")
         afs.put_file(disk, "rename-test.txé", payload)
+        afs.put_file(disk, "delete-test.txt", payload)
         shutil.copyfile(variables, work / "vars.fd")
         command = [qemu, "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
                    "-m", "256M", "-display", "none", "-monitor", "none",
@@ -95,6 +96,15 @@ def main():
                         wait(b"AETHER FILE MANAGER RENAMED rename-test.tx")
                         key("ret")
                         wait(b"AETHER FILE MANAGER OPENED rename-test.tx")
+                        key("j")
+                        key("d")
+                        wait(b"AETHER FILE MANAGER DELETE STARTED delete-test.txt")
+                        key("esc")
+                        wait(b"AETHER FILE MANAGER DELETE CANCELLED")
+                        key("d")
+                        wait(b"AETHER FILE MANAGER DELETE STARTED delete-test.txt", 2)
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER DELETED delete-test.txt")
                         key("q")
                         wait(b"AETHER FILE MANAGER CLOSED")
             finally:
@@ -106,7 +116,13 @@ def main():
                     process.wait()
         afs.inspect_image(disk)
         assert read_file(disk, "rename-test.tx") == payload.read_bytes()
-        print("Files rename dialog, collision, cancel, preview and disk contents passed", flush=True)
+        try:
+            read_file(disk, "delete-test.txt")
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("deleted file remains on disk")
+        print("Files rename and delete dialogs, cancellation and disk contents passed", flush=True)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Files browses the root directory of the mounted AFS volume. Open it from the
 desktop with F1 or by clicking the Files icon. The desktop grants read and
-rename access to the application.
+rename and delete access to the application.
 
 ## Controls
 
@@ -17,6 +17,10 @@ to save or Escape to cancel. The buttons at the bottom
 of the dialog also save or cancel. Existing names are rejected and the
 dialog remains open so the name can be corrected.
 
+Press D on a selected file to open the deletion confirmation. Enter confirms
+and Escape cancels. The buttons at the bottom support the same actions.
+Deletion releases the file's blocks for reuse and cannot be undone in Files.
+
 The preview reads up to 512 bytes at a time and formats seven rows per page.
 ASCII text wraps at 38 columns and preserves line breaks. Tabs appear as one
 space. The small desktop font displays letters in uppercase and unsupported
@@ -26,11 +30,11 @@ in hexadecimal. The last 128 page offsets are retained for backward
 navigation.
 
 Files cannot write file contents. Use the editor to create or modify a text
-file. Directory creation and deletion are not available in this view.
+file. Directory creation is not available in this view.
 Launching Files through `start-read` grants read-only access, so renaming
 through that path returns a permission error.
-AFS currently has no protected system filenames. Renaming a boot or service
-image can prevent the next startup from loading it.
+AFS currently has no protected system filenames. Renaming or deleting a boot
+or service image can prevent the next startup from loading it.
 
 ## Verification
 
@@ -40,4 +44,5 @@ opens a binary and a text file in QEMU, checks the displayed text pixels,
 and verifies that paging forward and backward restores the same image.
 `make files-rename-qemu-test` opens Files from the desktop, checks collision
 handling and cancellation, renames a disposable file, opens its preview,
-and verifies the contents on the host. The test uses UEFI/QEMU.
+and checks deletion confirmation and cancellation. The host verifies the
+resulting volume. The test uses UEFI/QEMU.

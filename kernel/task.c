@@ -1254,7 +1254,7 @@ static struct aether_exception_frame *storage_write_resume(struct task_control *
 
 static bool syscall_uses_afs(uint64_t number) {
     return number == AETHER_SYSCALL_AFS_READ || number == AETHER_SYSCALL_AFS_WRITE ||
-        number == AETHER_SYSCALL_AFS_RENAME ||
+        number == AETHER_SYSCALL_AFS_RENAME || number == AETHER_SYSCALL_AFS_DELETE ||
         number == AETHER_SYSCALL_AFS_LIST || number == AETHER_SYSCALL_TASK_CREATE ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
@@ -1288,6 +1288,7 @@ struct aether_exception_frame *aether_task_dispatch(
         bool other_writer = aether_afs_write_busy() && !aether_afs_write_owned(current->handle);
         bool needs_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE ||
                             syscall_number == AETHER_SYSCALL_AFS_RENAME ||
+                            syscall_number == AETHER_SYSCALL_AFS_DELETE ||
                             syscall_loads_aex(syscall_number);
         bool need_driver = needs_driver &&
             !aether_afs_write_owned(current->handle) &&
@@ -1912,6 +1913,29 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         frame->rax = bytes;
         return frame;
+    }
+    case AETHER_SYSCALL_AFS_DELETE: {
+        if (current->storage.active && current->storage.writing)
+            return storage_write_resume(current, frame);
+        if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_DELETE)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
+        int64_t result = copy_user_filename(current, frame->rdi, frame->rsi, name);
+        if (!result && !task_has_afs_right(current, name, AETHER_TASK_RIGHT_AFS_DELETE))
+            result = -(int64_t)AETHER_SYSERR_EACCES;
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        if (!user_interrupts_enabled) {
+            frame->rax = (uint64_t)(int64_t)aether_afs_file_delete(name);
+            return frame;
+        }
+        result = aether_afs_delete_begin(current->handle, name);
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        current->storage = (struct storage_operation){
+            .active = true, .writing = true, .total = 0, .deadline = clock_ticks + 1000u
+        };
+        return storage_write_resume(current, frame);
     }
     case AETHER_SYSCALL_AFS_RENAME: {
         if (current->storage.active && current->storage.writing)

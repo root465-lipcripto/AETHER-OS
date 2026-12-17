@@ -205,7 +205,7 @@ struct afs_write_plan {
     char name[57];
     uint64_t size, needed, new_start;
     uint32_t name_length, entry_count, entry_offset, inode_id;
-    bool is_new, rename;
+    bool is_new, rename, deletion;
 };
 
 #define AFS_ASYNC_WRITE_MAX 65536u
@@ -312,11 +312,58 @@ static bool prepare_write(const char *name, const void *data, uint64_t size,
     plan->inode_id = inode_id;
     plan->is_new = is_new;
     plan->rename = false;
+    plan->deletion = false;
     for (uint32_t i = 0; i <= name_length; ++i) plan->name[i] = name[i];
     return true;
 }
 
+static bool stage_allocation_metadata(uint32_t count, uint32_t *count_out) {
+    uint32_t bitmap_crc_state = UINT32_MAX;
+    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index) {
+        uint8_t *bitmap_block = transaction_bitmap + block_index * AFS_BLOCK_SIZE;
+        bitmap_crc_state = crc_update(bitmap_crc_state, bitmap_block, AFS_BLOCK_SIZE,
+                                      UINT32_MAX, UINT32_MAX);
+    }
+    uint32_t bitmap_crc = ~bitmap_crc_state;
+    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index)
+        if (!bytes_equal(transaction_bitmap + block_index * AFS_BLOCK_SIZE,
+                         allocation_bitmap + block_index * AFS_BLOCK_SIZE, AFS_BLOCK_SIZE))
+            stage_block(count++, 1u + block_index,
+                        transaction_bitmap + block_index * AFS_BLOCK_SIZE);
+    uint8_t updated_super[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) updated_super[i] = superblock[i];
+    set32(updated_super + 108, bitmap_crc);
+    set32(updated_super + AFS_CRC_SUPER_OFFSET, 0);
+    set32(updated_super + AFS_CRC_SUPER_OFFSET,
+          crc32(updated_super, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET, AFS_CRC_SUPER_OFFSET + 4u));
+    stage_block(count++, 0, updated_super);
+    stage_block(count++, mounted_backup, updated_super);
+    if (!validate_metadata(count)) return false;
+    *count_out = count;
+    return true;
+}
+
 static bool stage_metadata(const struct afs_write_plan *plan, uint32_t *count_out) {
+    if (plan->deletion) {
+        ++filesystem_generation;
+        uint64_t inode_offset = (uint64_t)(plan->inode_id - 1u) * AFS_INODE_SIZE;
+        uint64_t inode_block = mounted_inode_start + inode_offset / AFS_BLOCK_SIZE;
+        for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
+            scratch[i] = cached_inodes[inode_offset / AFS_BLOCK_SIZE * AFS_BLOCK_SIZE + i];
+        for (uint32_t i = 0; i < AFS_INODE_SIZE; ++i)
+            scratch[inode_offset % AFS_BLOCK_SIZE + i] = 0;
+        stage_block(0, inode_block, scratch);
+        for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) scratch[i] = cached_directory[i];
+        uint32_t last = 64u + (plan->entry_count - 1u) * 64u;
+        for (uint32_t i = plan->entry_offset; i < last; ++i) scratch[i] = scratch[i + 64u];
+        for (uint32_t i = 0; i < 64u; ++i) scratch[last + i] = 0;
+        set32(scratch + 8, plan->entry_count - 1u);
+        set32(scratch + AFS_CRC_DIR_OFFSET, 0);
+        set32(scratch + AFS_CRC_DIR_OFFSET,
+              crc32(scratch, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u));
+        stage_block(1, mounted_root_dir, scratch);
+        return stage_allocation_metadata(2, count_out);
+    }
     if (plan->rename) {
         ++filesystem_generation;
         for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) scratch[i] = cached_directory[i];
@@ -372,29 +419,7 @@ static bool stage_metadata(const struct afs_write_plan *plan, uint32_t *count_ou
         stage_block(count++, mounted_root_dir, scratch);
     }
 
-    uint32_t bitmap_crc_state = UINT32_MAX;
-    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index) {
-        uint8_t *bitmap_block = transaction_bitmap + block_index * AFS_BLOCK_SIZE;
-        bitmap_crc_state = crc_update(bitmap_crc_state, bitmap_block, AFS_BLOCK_SIZE,
-                                      UINT32_MAX, UINT32_MAX);
-    }
-    uint32_t bitmap_crc = ~bitmap_crc_state;
-    for (uint64_t block_index = 0; block_index < mounted_bitmap_blocks; ++block_index)
-        if (!bytes_equal(transaction_bitmap + block_index * AFS_BLOCK_SIZE,
-                         allocation_bitmap + block_index * AFS_BLOCK_SIZE, AFS_BLOCK_SIZE))
-            stage_block(count++, 1u + block_index,
-                        transaction_bitmap + block_index * AFS_BLOCK_SIZE);
-    uint8_t updated_super[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
-    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) updated_super[i] = superblock[i];
-    set32(updated_super + 108, bitmap_crc);
-    set32(updated_super + AFS_CRC_SUPER_OFFSET, 0);
-    set32(updated_super + AFS_CRC_SUPER_OFFSET,
-          crc32(updated_super, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET, AFS_CRC_SUPER_OFFSET + 4u));
-    stage_block(count++, 0, updated_super);
-    stage_block(count++, mounted_backup, updated_super);
-    if (!validate_metadata(count)) return false;
-    *count_out = count;
-    return true;
+    return stage_allocation_metadata(count, count_out);
 }
 
 static void publish_metadata(uint32_t count) {
@@ -466,6 +491,7 @@ static int prepare_rename(const char *source, const char *destination,
     plan->name_length = lengths[1];
     plan->is_new = false;
     plan->rename = true;
+    plan->deletion = false;
     for (uint32_t i = 0; i <= lengths[1]; ++i) plan->name[i] = destination[i];
     return 0;
 }
@@ -474,6 +500,50 @@ int aether_afs_file_rename(const char *source, const char *destination) {
     struct afs_write_plan plan;
     if (write_operation.owner) return -5;
     int result = prepare_rename(source, destination, &plan);
+    if (result) return result;
+    return finish_write(&plan) ? 0 : -5;
+}
+
+static int prepare_delete(const char *name, struct afs_write_plan *plan) {
+    if (!mounted || !mounted_journaled || !aether_block_flush_supported()) return -5;
+    if (!name) return -22;
+    uint32_t length = 0;
+    while (length <= 56u && name[length]) {
+        if (name[length] == '/') return -22;
+        ++length;
+    }
+    if (!length || length > 56u || (length == 1 && name[0] == '.') ||
+        (length == 2 && name[0] == '.' && name[1] == '.')) return -22;
+    if (!bytes_equal(cached_directory, directory_magic, sizeof(directory_magic)) ||
+        crc32(cached_directory, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u) !=
+            get32(cached_directory + AFS_CRC_DIR_OFFSET)) return -5;
+    uint32_t count = get32(cached_directory + 8);
+    if (count < 2 || count > 63) return -5;
+    for (uint32_t i = 2; i < count; ++i) {
+        uint32_t at = 64u + i * 64u;
+        if (cached_directory[at + 5u] != length ||
+            !bytes_equal(cached_directory + at + 8u, (const uint8_t *)name, length)) continue;
+        uint32_t inode_id = get32(cached_directory + at);
+        uint64_t size, start, blocks;
+        if (!load_file_inode(inode_id, &size, &start, &blocks)) return -5;
+        for (uint64_t b = 0; b < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++b)
+            transaction_bitmap[b] = allocation_bitmap[b];
+        for (uint64_t b = 0; b < blocks; ++b) set_bit(transaction_bitmap, start + b, false);
+        plan->size = plan->needed = plan->new_start = 0;
+        plan->entry_offset = at;
+        plan->entry_count = count;
+        plan->inode_id = inode_id;
+        plan->is_new = plan->rename = false;
+        plan->deletion = true;
+        return 0;
+    }
+    return -2;
+}
+
+int aether_afs_file_delete(const char *name) {
+    struct afs_write_plan plan;
+    if (write_operation.owner) return -5;
+    int result = prepare_delete(name, &plan);
     if (result) return result;
     return finish_write(&plan) ? 0 : -5;
 }
@@ -517,6 +587,18 @@ bool aether_afs_write_begin(uint64_t owner, const char *name, const void *data, 
 int aether_afs_rename_begin(uint64_t owner, const char *source, const char *destination) {
     if (!owner || owner == AFS_RECOVERY_OWNER || write_operation.owner) return -5;
     int result = prepare_rename(source, destination, &write_operation.plan);
+    if (result) return result;
+    write_operation.owner = owner;
+    write_operation.progress = 0;
+    write_operation.chunk = write_operation.count = write_operation.index = 0;
+    write_operation.phase = WRITE_DATA;
+    write_operation.submitted = write_operation.journal_started = write_operation.detached = false;
+    return 0;
+}
+
+int aether_afs_delete_begin(uint64_t owner, const char *name) {
+    if (!owner || owner == AFS_RECOVERY_OWNER || write_operation.owner) return -5;
+    int result = prepare_delete(name, &write_operation.plan);
     if (result) return result;
     write_operation.owner = owner;
     write_operation.progress = 0;

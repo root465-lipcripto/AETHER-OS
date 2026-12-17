@@ -443,3 +443,11 @@ afs-rename-fault-test:
 .PHONY: files-rename-qemu-test
 files-rename-qemu-test: desktop-image
 	python3 scripts/test-files-rename-qemu.py
+
+.PHONY: afs-delete-qemu-test afs-delete-fault-test
+afs-delete-qemu-test: build uefi-build
+	python3 scripts/test-afs-delete-qemu.py
+
+afs-delete-fault-test:
+	mkdir -p build
+	python3 scripts/test-afs-delete-qemu.py --fault

@@ -76,6 +76,14 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Llist
+    cmpq $4, %r14
+    jb .Lcheck_rename
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    cmpw $0x6d72, (%rdi) /* rm */
+    jne .Lcheck_rename
+    cmpb $32, 2(%rdi)
+    je .Ldelete
+.Lcheck_rename:
     cmpq $8, %r14
     jb .Lcheck_exit
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
@@ -183,6 +191,25 @@ _start:
 .Lrename_failed:
     movabsq $0x0000000100050000 + (rename_error - data_start), %rdi
     movq $(rename_error_end - rename_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
+
+.Ldelete:
+    movq $47, %rax
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    addq $3, %rdi
+    movq %r14, %rsi
+    subq $3, %rsi
+    int $0x80
+    testq %rax, %rax
+    js .Ldelete_failed
+    movabsq $0x0000000100050000 + (delete_ok - data_start), %rdi
+    movq $(delete_ok_end - delete_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Ldelete_failed:
+    movabsq $0x0000000100050000 + (delete_error - data_start), %rdi
+    movq $(delete_error_end - delete_error), %rsi
     call .Lwrite
     jmp .Lprompt
 
@@ -495,13 +522,13 @@ _start:
     int $0x80
     jmp .Lstart_created
 .Lstart_files:
-    /* Files can rename entries, but cannot create or write file contents. */
+    /* Files can rename and delete entries, but cannot write file contents. */
     movq $13, %rax
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     addq $11, %rdi
     movq %r14, %rsi
     subq $11, %rsi
-    movq $17, %rdx
+    movq $49, %rdx
     int $0x80
     jmp .Lstart_created
 .Lstart_supervisor:
@@ -1262,6 +1289,12 @@ rename_ok_end:
 rename_error:
 .ascii "rename failed\n"
 rename_error_end:
+delete_ok:
+.ascii "file deleted\n"
+delete_ok_end:
+delete_error:
+.ascii "delete failed\n"
+delete_error_end:
 cat_error:
 .ascii "cat failed\n"
 cat_error_end:
@@ -1281,7 +1314,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls cat FILE rename OLD NEW run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE rename OLD NEW rm FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "

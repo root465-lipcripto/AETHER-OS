@@ -77,15 +77,33 @@ int main(int argc, char **argv) {
     assert(aether_afs_file_rename("newfile", "renamed-file") == 0);
     assert(!aether_afs_file_lookup("newfile", &missing));
     check_file("renamed-file", "third");
+    before_writes = writes;
+    assert(aether_afs_file_delete("missing") == -2);
+    assert(aether_afs_file_delete("../bad") == -22);
+    assert(aether_afs_file_delete("") == -22);
+    assert(writes == before_writes);
+    struct aether_afs_file old_file, replacement;
+    uint64_t old_extent, new_extent, generation;
+    assert(aether_afs_file_lookup("file35", &old_file));
+    assert(aether_afs_read_extent(&old_file, &old_extent, &generation));
+    assert(aether_afs_file_delete("file35") == 0); /* second inode-table block */
+    assert(aether_afs_file_delete("file00") == 0); /* empty, first directory entry */
+    assert(aether_afs_file_delete("renamed-file") == 0); /* last entry */
+    assert(!aether_afs_file_lookup("file35", &missing));
+    assert(aether_afs_file_write("reused", "again", 5));
+    assert(aether_afs_file_lookup("reused", &replacement));
+    assert(aether_afs_read_extent(&replacement, &new_extent, &generation));
+    assert(old_extent == new_extent);
+    check_file("reused", "again");
     assert(aether_afs_mount());
-    check_file("file35", "first");
+    assert(!aether_afs_file_lookup("file35", &missing));
     check_file("file34", "second");
-    check_file("renamed-file", "third");
+    check_file("reused", "again");
     fail_read = 1;
     assert(!aether_afs_mount() && !aether_afs_is_mounted());
     fail_read = 0;
     assert(aether_afs_mount());
-    check_file("renamed-file", "third");
+    check_file("reused", "again");
     assert(fclose(disk) == 0);
     puts("AFS metadata cache, multi-block inode updates and remount passed");
     return 0;
