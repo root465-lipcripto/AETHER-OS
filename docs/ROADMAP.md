@@ -162,7 +162,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - [x] Retain released TIME-WAIT connections in a separate bounded table.
-- Extend TCP with adaptive congestion control, out-of-order buffering, more options and conformance testing.
+- [x] Buffer out-of-order TCP data and FINs within the receive window.
+- Extend TCP with adaptive congestion control, more options and conformance testing.
 - Implement DHCP and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.

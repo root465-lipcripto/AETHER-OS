@@ -21,9 +21,12 @@ struct aether_tcp_stream {
     uint32_t rto, srtt, rttvar;
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint16_t peer_window, peer_mss, flight_length, tx_length, tx_offset, rx_start, rx_length;
+    uint16_t reorder_head;
+    uint32_t fin_sequence;
     uint8_t flight_flags, retries;
-    bool flight, sent, ack_pending, close_requested, have_rtt;
+    bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     uint8_t tx[AETHER_TCP_TX_CAPACITY], rx[AETHER_TCP_RX_CAPACITY];
+    uint8_t reorder[AETHER_TCP_RX_CAPACITY], present[(AETHER_TCP_RX_CAPACITY + 7u) / 8u];
 };
 /* The caller supplies the initial sequence number. */
 void aether_tcp_open(struct aether_tcp_stream *stream, uint32_t initial_sequence);

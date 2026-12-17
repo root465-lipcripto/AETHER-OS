@@ -10,6 +10,47 @@ static struct aether_tcp_segment input(uint32_t seq, uint32_t ack, uint8_t flags
     p.length = data ? strlen(data) : 0;
     return p;
 }
+static void established(struct aether_tcp_stream *s, uint32_t remote) {
+    struct aether_tcp_segment out, p = input(remote - 1, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    aether_tcp_open(s, 100);
+    assert(aether_tcp_poll(s, 0, &out));
+    aether_tcp_input(s, &p, 1);
+    assert(s->state == AETHER_TCP_ESTABLISHED && aether_tcp_poll(s, 1, &out));
+}
+static void test_reorder(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    uint8_t data[AETHER_TCP_RX_CAPACITY], payload[AETHER_TCP_RX_CAPACITY];
+    uint32_t base = UINT32_MAX - 3;
+    established(&s, base);
+    p = input(base + 4, 101, AETHER_TCP_ACK, "efgh"); aether_tcp_input(&s, &p, 2);
+    assert(!s.rx_length && aether_tcp_poll(&s, 2, &out) && out.acknowledgement == base);
+    p = input(base + 6, 101, AETHER_TCP_ACK, "GHij"); aether_tcp_input(&s, &p, 3);
+    p = input(base + 10, 101, AETHER_TCP_ACK | AETHER_TCP_FIN, 0); aether_tcp_input(&s, &p, 4);
+    assert(s.fin_pending && s.state == AETHER_TCP_ESTABLISHED);
+    p = input(base + 2, 101, AETHER_TCP_ACK, "cdef"); aether_tcp_input(&s, &p, 5);
+    p = input(base, 101, AETHER_TCP_ACK, "ab"); aether_tcp_input(&s, &p, 6);
+    assert(s.state == AETHER_TCP_CLOSE_WAIT && s.rcv_nxt == base + 11 && !s.fin_pending);
+    assert(aether_tcp_read(&s, data, sizeof(data)) == 10 && !memcmp(data, "abcdefghij", 10));
+
+    established(&s, 1000);
+    for (unsigned i = 0; i < sizeof(payload); ++i) payload[i] = (uint8_t)(i % 251);
+    p = input(2000, 101, AETHER_TCP_ACK, 0); p.payload = payload + 1000; p.length = 1048;
+    aether_tcp_input(&s, &p, 2);
+    p = input(1000, 101, AETHER_TCP_ACK, 0); p.payload = payload; p.length = 1000;
+    aether_tcp_input(&s, &p, 3);
+    assert(s.rx_length == sizeof(data) && s.rcv_nxt == 3048);
+    assert(aether_tcp_poll(&s, 3, &out) && out.window == 0);
+    p = input(3048, 101, AETHER_TCP_ACK, "x"); aether_tcp_input(&s, &p, 4);
+    assert(s.rcv_nxt == 3048);
+    assert(aether_tcp_read(&s, data, 1000) == 1000 && !memcmp(data, payload, 1000));
+    p = input(3048, 101, AETHER_TCP_ACK, 0); p.payload = payload; p.length = 1000;
+    aether_tcp_input(&s, &p, 5);
+    assert(aether_tcp_read(&s, data, sizeof(data)) == sizeof(data));
+    assert(!memcmp(data, payload + 1000, 1048) && !memcmp(data + 1048, payload, 1000));
+    p = input(s.rcv_nxt - 2, 101, AETHER_TCP_ACK, "xxok"); aether_tcp_input(&s, &p, 6);
+    assert(aether_tcp_read(&s, data, sizeof(data)) == 2 && !memcmp(data, "ok", 2));
+}
 int main(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment out, p;
@@ -34,7 +75,7 @@ int main(void) {
     assert(aether_tcp_poll(&s, 324, &out) && out.sequence == 3 && out.length == 4);
     p.acknowledgement = 7; aether_tcp_input(&s, &p, 325);
     assert(!s.tx_length);
-    p = input(102, 7, AETHER_TCP_ACK, "bad");
+    p = input(5000, 7, AETHER_TCP_ACK, "bad");
     aether_tcp_input(&s, &p, 326);
     assert(!s.rx_length && aether_tcp_poll(&s, 326, &out) && out.acknowledgement == 101);
     p = input(101, 7, AETHER_TCP_ACK | AETHER_TCP_PSH, "hello");
@@ -89,6 +130,7 @@ int main(void) {
     assert(s.state == AETHER_TCP_FIN_WAIT_2);
     aether_tcp_expire(&s, 104 + AETHER_TCP_FIN_WAIT_2_TICKS);
     assert(s.state == AETHER_TCP_FAILED);
+    test_reorder();
 
     aether_tcp_open(&s, 9);
     assert(aether_tcp_poll(&s, 0, &out));

@@ -345,7 +345,7 @@ connections or listeners, one per task, with a 1024-byte send buffer and a
 on its bound port. The application can release it and create another listener.
 
 The stream state machine handles active and passive handshakes, sequence
-number wraparound, in-order data, partial acknowledgements, receive-window
+number wraparound, bounded out-of-order reassembly, partial acknowledgements, receive-window
 updates, zero-window probes, retransmission with exponential backoff, and
 orderly close. The retransmission timer uses measured round-trip times when
 a segment has not been retransmitted. FIN-WAIT-2 expires after 60 seconds,
@@ -386,8 +386,11 @@ temporary AFS image and starts it with the network right. Applications need
 the same IPC grants used by the existing network clients.
 [The TCP client](../tests/tcp_client.c) demonstrates the request sequence.
 
-The transport permits one outstanding data segment per connection. It does
-not buffer out-of-order data or implement adaptive congestion-window growth,
+The receiver stores up to 2048 bytes within the advertised window, using a
+bitmap to track gaps. Overlapping retransmissions preserve the first accepted
+bytes. A FIN received ahead of a gap is applied when preceding bytes arrive.
+The sender permits one outstanding data segment per connection. It does
+not yet implement adaptive congestion-window growth,
 fast retransmit, window scaling, SACK, timestamps, ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and

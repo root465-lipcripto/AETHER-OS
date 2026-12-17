@@ -229,3 +229,15 @@ UEFI QEMU tests cover split length prefixes, replies larger than the UDP limit,
 invalid lengths, mismatched transaction IDs, repeated active closes and
 duplicate FIN acknowledgement. TCP still has bounded stream and TIME-WAIT
 capacity, and the resolver is not reentrant within one process.
+
+## 2026-12-16 — TCP receive reassembly
+
+TCP streams retain out-of-order data within the 2048-byte receive window.
+A bitmap tracks received bytes, and the first accepted bytes win on overlap.
+FIN is held until all preceding bytes arrive. Duplicate data is trimmed and
+the cumulative ACK reports the next missing sequence number.
+
+Host tests cover sequence wrap, overlapping segments, an early FIN, a full
+window, window reopening and duplicate prefixes. BIOS and UEFI QEMU tests
+deliver the tail of a response before its beginning and verify application
+delivery. The sender still permits one outstanding segment.

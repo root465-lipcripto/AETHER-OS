@@ -516,7 +516,16 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     retry = until(data=True)
     if retry != first:
         raise RuntimeError("TCP retransmission changed the segment")
-    send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"world")
+    # Deliver the tail first. The guest must acknowledge the gap without
+    # exposing the tail to the application, then deliver the assembled data.
+    send(8080, 40000, peer_seq + 3, syn[2] + 6, 0x18, b"rld")
+    for _ in range(16):
+        gap_ack = until(0x10)
+        if gap_ack[:2] == (40000, 8080) and gap_ack[3] == peer_seq + 1:
+            break
+    else:
+        raise RuntimeError("missing TCP gap acknowledgement")
+    send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"wo")
     fin = until(1)
     if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
         raise RuntimeError("invalid TCP FIN")

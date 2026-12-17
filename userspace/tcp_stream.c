@@ -15,6 +15,8 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->sent_at = s->time_wait_since = s->state_since = s->last_probe = 0;
     s->peer_window = 65535; s->peer_mss = AETHER_TCP_IPV6_MSS;
     s->flight_length = s->tx_length = s->tx_offset = s->rx_start = s->rx_length = 0;
+    s->reorder_head = 0; s->fin_sequence = 0; s->fin_pending = false;
+    for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
     s->flight_flags = s->retries = 0;
     s->flight = s->sent = s->ack_pending = s->close_requested = s->have_rtt = false;
 }
@@ -76,6 +78,57 @@ static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_se
     s->peer_window = p->window;
     s->peer_mss = p->mss ? p->mss : AETHER_TCP_IPV6_MSS;
 }
+static bool present(const struct aether_tcp_stream *s, unsigned index) {
+    return (s->present[index / 8] & (1u << (index % 8))) != 0;
+}
+static void set_present(struct aether_tcp_stream *s, unsigned index, bool value) {
+    uint8_t mask = (uint8_t)(1u << (index % 8));
+    if (value) s->present[index / 8] |= mask;
+    else s->present[index / 8] &= (uint8_t)~mask;
+}
+static void receive_fin(struct aether_tcp_stream *s, uint64_t now) {
+    if (s->state == AETHER_TCP_ESTABLISHED) s->state = AETHER_TCP_CLOSE_WAIT;
+    else if (s->state == AETHER_TCP_FIN_WAIT_1) s->state = AETHER_TCP_CLOSING;
+    else if (s->state == AETHER_TCP_FIN_WAIT_2) time_wait(s, now);
+    else return;
+    ++s->rcv_nxt; s->fin_pending = false;
+    for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
+}
+/* Store only bytes inside the advertised receive window. The bitmap maps
+   sequence offsets from rcv_nxt onto a ring, so overlapping retransmissions
+   cannot overwrite bytes already accepted. */
+static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_segment *p,
+                         int32_t offset, uint64_t now) {
+    unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
+    int64_t fin_offset = (int64_t)offset + (int64_t)p->length;
+    if ((p->flags & AETHER_TCP_FIN) && !s->fin_pending && fin_offset >= 0 &&
+        (uint64_t)fin_offset < window) {
+        s->fin_pending = true; s->fin_sequence = s->rcv_nxt + (uint32_t)fin_offset;
+    }
+    for (size_t i = 0; i < p->length; ++i) {
+        int64_t at = (int64_t)offset + (int64_t)i;
+        if (at < 0) continue;
+        if ((uint64_t)at >= window || (s->fin_pending &&
+            (uint32_t)at >= s->fin_sequence - s->rcv_nxt)) break;
+        unsigned index = (s->reorder_head + (unsigned)at) % AETHER_TCP_RX_CAPACITY;
+        if (!present(s, index)) { s->reorder[index] = p->payload[i]; set_present(s, index, true); }
+    }
+    while (s->rx_length < AETHER_TCP_RX_CAPACITY) {
+        if (s->fin_pending && s->fin_sequence == s->rcv_nxt) {
+            receive_fin(s, now); break;
+        }
+        unsigned index = s->reorder_head;
+        if (!present(s, index)) break;
+        if ((unsigned)s->rx_start + s->rx_length == AETHER_TCP_RX_CAPACITY) {
+            copy(s->rx, s->rx + s->rx_start, s->rx_length); s->rx_start = 0;
+        }
+        s->rx[s->rx_start + s->rx_length++] = s->reorder[index];
+        set_present(s, index, false);
+        s->reorder_head = (uint16_t)((index + 1) % AETHER_TCP_RX_CAPACITY);
+        ++s->rcv_nxt;
+    }
+    s->ack_pending = true;
+}
 void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segment *p, uint64_t now) {
     if (!s || !p || s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED ||
         (p->flags & AETHER_TCP_URG)) return;
@@ -119,37 +172,31 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
         }
         return;
     }
-    if (p->sequence != s->rcv_nxt) {
+    if (p->length > AETHER_TCP_MAX_PAYLOAD || (p->length && !p->payload)) return;
+    int32_t offset = (int32_t)(p->sequence - s->rcv_nxt);
+    unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
+    size_t span = p->length + ((p->flags & AETHER_TCP_FIN) != 0);
+    bool acceptable = span ? window && (int64_t)offset < window && (int64_t)offset + (int64_t)span > 0 :
+                             offset == 0 || (offset > 0 && (uint32_t)offset < window);
+    if (!acceptable) {
         if (!(p->flags & AETHER_TCP_RST)) s->ack_pending = true;
         return;
     }
-    if (p->flags & AETHER_TCP_RST) { s->state = AETHER_TCP_FAILED; return; }
+    if (p->flags & AETHER_TCP_RST) {
+        if (!offset) s->state = AETHER_TCP_FAILED;
+        else s->ack_pending = true;
+        return;
+    }
     if (p->flags & AETHER_TCP_SYN) { s->ack_pending = true; return; }
     if (!(p->flags & AETHER_TCP_ACK) || after(p->acknowledgement, s->snd_nxt)) {
         s->ack_pending = true; return;
     }
     s->peer_window = p->window;
     acknowledge(s, p->acknowledgement, now);
-    if (s->state == AETHER_TCP_CLOSED) return;
-    size_t free = AETHER_TCP_RX_CAPACITY - s->rx_length;
-    if (p->length > free || (p->length && !p->payload)) { s->ack_pending = true; return; }
-    if (p->length) {
-        if (s->state == AETHER_TCP_CLOSE_WAIT || s->state == AETHER_TCP_LAST_ACK ||
-            s->state == AETHER_TCP_CLOSING) { s->ack_pending = true; return; }
-        if ((size_t)s->rx_start + s->rx_length + p->length > AETHER_TCP_RX_CAPACITY) {
-            copy(s->rx, s->rx + s->rx_start, s->rx_length); s->rx_start = 0;
-        }
-        copy(s->rx + s->rx_start + s->rx_length, p->payload, p->length);
-        s->rx_length += (uint16_t)p->length; s->rcv_nxt += (uint32_t)p->length;
-        s->ack_pending = true;
-    }
-    if (p->flags & AETHER_TCP_FIN) {
-        if (s->state == AETHER_TCP_ESTABLISHED) s->state = AETHER_TCP_CLOSE_WAIT;
-        else if (s->state == AETHER_TCP_FIN_WAIT_1) s->state = AETHER_TCP_CLOSING;
-        else if (s->state == AETHER_TCP_FIN_WAIT_2) time_wait(s, now);
-        else { s->ack_pending = true; return; }
-        ++s->rcv_nxt; s->ack_pending = true;
-    }
+    if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_TIME_WAIT) return;
+    if (span && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_FIN_WAIT_1 ||
+                 s->state == AETHER_TCP_FIN_WAIT_2)) receive_data(s, p, offset, now);
+    else if (span) s->ack_pending = true;
 }
 size_t aether_tcp_write(struct aether_tcp_stream *s, const uint8_t *data, size_t length) {
     if (!s || !data || !length || s->close_requested || s->tx_length ||
