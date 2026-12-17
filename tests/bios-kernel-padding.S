@@ -1,3 +1,3 @@
-/* Test-only code padding puts the image header beyond the first 64 KiB. */
+/* Test-only padding crosses the old BIOS slot and several 64 KiB segments. */
 .section .text.test_padding,"ax",@progbits
-.space 16384, 0x90
+.space PADDING_BYTES, 0x90

@@ -5,7 +5,7 @@
 ```text
 BIOS firmware
   -> 512-byte AetherBoot stage 1 (LBA 0)
-  -> fixed 200-sector payload (LBAs 1–200, loaded at 0x8000)
+  -> fixed 512-sector payload (LBAs 1–512, loaded at 0x8000)
        -> stage-2 code at payload offset 0 (physical 0x8000)
        -> flat kernel at payload offset 4096 (physical 0x9000)
   -> 32-bit protected mode
@@ -13,7 +13,7 @@ BIOS firmware
   -> kernel entry at 0x100000
 ```
 
-The first stage loads the 200-sector payload with three 64-sector BIOS EDD requests and one 8-sector request. Stage 2 checks the versioned kernel image header, exact file and memory bounds, FNV-1a corruption hash, and CPUID long-mode, PAE, and 2 MiB-page support. It collects up to 64 E820 records and copies the flat kernel to 1 MiB. The fixed payload reserves 4 KiB for stage-2 code and provides a 96 KiB kernel slot. The hash loop advances the real-mode segment at each 64 KiB boundary and uses a 32-bit byte count. Kernel-owned page tables retain the initial identity map. The BIOS path has QEMU evidence. Physical hardware remains untested.
+The first stage loads the 512-sector payload with eight 64-sector BIOS EDD requests. Each transfer stays within a 64 KiB boundary. The payload ends at 0x48000, below the stage-2 stack at 0x70000. Stage 2 checks the versioned kernel image header, exact file and memory bounds, FNV-1a corruption hash, and CPUID long-mode, PAE, and 2 MiB-page support. It collects up to 64 E820 records and copies the flat kernel to 1 MiB. The fixed payload reserves 4 KiB for stage-2 code and provides a 252 KiB kernel slot. The hash loop advances the real-mode segment at each 64 KiB boundary and uses a 32-bit byte count. Kernel-owned page tables retain the initial identity map. The BIOS path has QEMU evidence. Physical hardware remains untested.
 
 ## CPU descriptor and exception foundation
 
@@ -54,8 +54,8 @@ The kernel is linked at 1 MiB for the BIOS path, but its code and constant data 
 ## Invariants for the first boot path
 
 - Stage 1 must remain exactly 512 bytes and end in the `0xAA55` BIOS signature.
-- The fixed payload occupies exactly 136 sectors after the boot sector and is read in two 64-sector EDD requests plus one 8-sector request.
-- Stage-2 code is limited to its first 4 KiB. The embedded kernel has a 96 KiB slot, and the build checks that the embedded bytes match `kernel.bin`.
+- The fixed payload occupies 512 sectors after the boot sector and is read in eight 64-sector EDD requests.
+- Stage-2 code is limited to its first 4 KiB. The embedded kernel has a 252 KiB slot, and the build checks that the embedded bytes match `kernel.bin`.
 - Stage 2's temporary page tables identity-map the low 1 GiB with 2 MiB pages; the kernel replaces them with a 4 GiB map after validating its live structures fit in that range. Bootstrap code, data, stack, VGA memory, kernel, boot information, firmware map, and kernel-owned page tables must remain below 4 GiB.
 - The boot drive number comes from firmware (`DL`) and stage 1 restores it before transferring control.
 - Only CPUs reporting long mode, PAE, and 2 MiB page support may enter the current long-mode path.

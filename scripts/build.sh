@@ -11,8 +11,9 @@ TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
 TEST_TLB="${AETHER_TEST_TLB:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
+TEST_BIOS_PADDING_BYTES="${AETHER_TEST_BIOS_PADDING_BYTES:-131072}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
-PAYLOAD_SECTORS=200
+PAYLOAD_SECTORS=512
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
 KERNEL_PAYLOAD_OFFSET=$STAGE2_CAPACITY
@@ -27,7 +28,7 @@ for tool in as ld objcopy; do
 done
 command -v gcc >/dev/null 2>&1 || { echo "missing required tool: gcc" >&2; exit 1; }
 
-as --32 -o "$BUILD/boot.o" "$ROOT/boot/boot.S"
+as --32 --defsym PAYLOAD_SECTORS="$PAYLOAD_SECTORS" -o "$BUILD/boot.o" "$ROOT/boot/boot.S"
 ld -m elf_i386 -T "$ROOT/boot/boot.ld" --oformat binary -o "$BUILD/boot.bin" "$BUILD/boot.o"
 boot_size=$(stat -c %s "$BUILD/boot.bin")
 if [[ "$boot_size" -ne 512 ]]; then
@@ -42,7 +43,14 @@ as --64 -o "$BUILD/kernel-user-test.o" "$ROOT/kernel/user_test.S"
 as --64 -o "$BUILD/kernel-task-test.o" "$ROOT/kernel/task_test.S"
 padding_object=()
 if [[ "$TEST_BIOS_PADDING" == 1 ]]; then
-    as --64 -o "$BUILD/kernel-bios-padding.o" "$ROOT/tests/bios-kernel-padding.S"
+    if [[ ! "$TEST_BIOS_PADDING_BYTES" =~ ^[1-9][0-9]{0,5}$ ]] ||
+       (( TEST_BIOS_PADDING_BYTES < 4096 || TEST_BIOS_PADDING_BYTES > 245760 ||
+          TEST_BIOS_PADDING_BYTES % 4096 != 0 )); then
+        echo "AETHER_TEST_BIOS_PADDING_BYTES must be a page multiple from 4096 to 245760" >&2
+        exit 1
+    fi
+    as --64 --defsym PADDING_BYTES="$TEST_BIOS_PADDING_BYTES" \
+        -o "$BUILD/kernel-bios-padding.o" "$ROOT/tests/bios-kernel-padding.S"
     padding_object+=("$BUILD/kernel-bios-padding.o")
 elif [[ "$TEST_BIOS_PADDING" != 0 ]]; then
     echo "AETHER_TEST_BIOS_PADDING must be 0 or 1" >&2; exit 1
@@ -206,8 +214,8 @@ if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then
     exit 1
 fi
 
-# Stage 1 reads the fixed payload in four bounded transfers.
-# Stage 2 reserves 8 sectors and the remaining sectors carry the kernel image.
+# Stage 1 reads the payload in bounded 64-sector transfers.
+# Stage 2 reserves 8 sectors and the remainder carries the kernel image.
 truncate -s "$PAYLOAD_BYTES" "$BUILD/stage2.bin"
 dd if="$BUILD/stage2.raw" of="$BUILD/stage2.bin" conv=notrunc status=none
 dd if="$BUILD/kernel.bin" of="$BUILD/stage2.bin" bs=1 seek="$KERNEL_PAYLOAD_OFFSET" conv=notrunc status=none

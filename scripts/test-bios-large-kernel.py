@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify BIOS header access and hashing across a 64 KiB boundary."""
+"""Verify BIOS boot and hashing beyond the old 96 KiB kernel slot."""
 
 import os
 import subprocess
@@ -42,21 +42,34 @@ def observe(image: Path, marker: bytes, name: str, debug: bool = False) -> None:
 
 def main() -> None:
     BUILD.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "AETHER_BUILD_DIR": str(BUILD), "AETHER_TEST_BIOS_PADDING": "1"}
+    env = {**os.environ, "AETHER_BUILD_DIR": str(BUILD), "AETHER_TEST_BIOS_PADDING": "0"}
+    subprocess.run([str(ROOT / "scripts/build.sh")], cwd=ROOT, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+    _, base_size, _ = map(int, (BUILD / "kernel-layout.txt").read_text().split())
+    # Leave room for alignment changes while exercising the last BIOS chunks.
+    padding = max(4096, ((252 * 1024 - 8192 - base_size) // 4096) * 4096)
+    env.update(AETHER_TEST_BIOS_PADDING="1", AETHER_TEST_BIOS_PADDING_BYTES=str(padding))
     subprocess.run([str(ROOT / "scripts/build.sh")], cwd=ROOT, env=env, check=True)
     header_offset, kernel_size, _ = map(int, (BUILD / "kernel-layout.txt").read_text().split())
     payload_offset = int((BUILD / "kernel-payload-offset.txt").read_text())
-    if header_offset <= 65535 or kernel_size <= header_offset + 56:
-        raise RuntimeError("test kernel header did not cross 64 KiB")
+    if header_offset <= 65535 or kernel_size <= 235 * 1024:
+        raise RuntimeError("test kernel did not approach the expanded BIOS slot limit")
     image = BUILD / "AETHER.img"
     observe(image, b"AETHER OS BOOT OK", "valid")
     corrupted = bytearray(image.read_bytes())
-    # Alter a byte in the second segment before the header, leaving the header intact.
-    corrupted[512 + payload_offset + 65536 + 32] ^= 1
+    # Alter a byte beyond the old slot, leaving the header intact.
+    damage_offset = 131072 + 32
+    if header_offset <= damage_offset < header_offset + 56:
+        damage_offset = header_offset + 56
+    corrupted[512 + payload_offset + damage_offset] ^= 1
     damaged = BUILD / "AETHER-corrupt.img"
     damaged.write_bytes(corrupted)
     observe(damaged, b"AetherBoot: kernel image invalid or damaged", "corrupt", debug=True)
-    print("BIOS kernel header and corruption hash passed across the 64 KiB boundary")
+    corrupted = bytearray(image.read_bytes())
+    corrupted[512 + payload_offset + kernel_size - 1] ^= 1
+    damaged.write_bytes(corrupted)
+    observe(damaged, b"AetherBoot: kernel image invalid or damaged", "corrupt-end", debug=True)
+    print(f"BIOS boot and corruption rejection passed with {kernel_size} kernel bytes")
 
 
 if __name__ == "__main__":
