@@ -11,6 +11,8 @@ TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
 TEST_TLB="${AETHER_TEST_TLB:-0}"
 TEST_STORAGE_WAIT="${AETHER_TEST_STORAGE_WAIT:-0}"
+TEST_JOURNAL_FAIL="${AETHER_TEST_JOURNAL_FAIL:-0}"
+TEST_JOURNAL_HOLD="${AETHER_TEST_JOURNAL_HOLD:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
 TEST_BIOS_PADDING_BYTES="${AETHER_TEST_BIOS_PADDING_BYTES:-131072}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
@@ -75,6 +77,11 @@ fi
 if [[ "$TEST_STORAGE_WAIT" != 0 && "$TEST_STORAGE_WAIT" != 1 && "$TEST_STORAGE_WAIT" != 2 ]]; then
     echo "AETHER_TEST_STORAGE_WAIT must be 0, 1 or 2" >&2; exit 1
 fi
+for value in "$TEST_JOURNAL_FAIL" "$TEST_JOURNAL_HOLD"; do
+    if [[ ! "$value" =~ ^([0-9]|1[0-2])$ ]]; then
+        echo "Journal test phases must be between 0 and 12" >&2; exit 1
+    fi
+done
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
@@ -150,7 +157,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
-    -DAETHER_TEST_STORAGE_WAIT="$TEST_STORAGE_WAIT" -c "$ROOT/kernel/virtio_blk.c" \
+    -DAETHER_TEST_STORAGE_WAIT="$TEST_STORAGE_WAIT" -DAETHER_TEST_JOURNAL_HOLD="$TEST_JOURNAL_HOLD" -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -170,7 +177,8 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-mouse.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
+    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_JOURNAL_FAIL="$TEST_JOURNAL_FAIL" \
+    -DAETHER_TEST_JOURNAL_HOLD="$TEST_JOURNAL_HOLD" -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
 for source in acpi acpi_platform lapic ioapic ioapic_platform smp kernel_lock tlb rtc rtc_platform; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \

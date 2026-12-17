@@ -112,7 +112,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 ## Milestone 6 — Storage and system services
 
-- [x] Suspend individual tasks during ring-3 data writes and the initial flush, with serialized AFS transactions and cancellation before journal publication.
+- [x] Suspend individual tasks during AFS data and journal writes and flushes. Preserve ordered publication and complete a prepared transaction after its caller exits.
 - [x] Specify AFS v1 on-disk layout before kernel writes; document that it is an initial, not yet frozen format.
 - [x] Implement host-side image formatting, inspection, and corruption tests before kernel writes are enabled.
 - [x] Mount and validate root metadata read-only from a VirtIO disk; verify malformed-image rejection in QEMU.

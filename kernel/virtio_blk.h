@@ -27,6 +27,11 @@ int aether_virtio_blk_async_write(uint64_t owner, uint64_t sector,
                                   const void *data, size_t count);
 int aether_virtio_blk_async_flush(uint64_t owner);
 int aether_virtio_blk_async_finish(uint64_t owner);
+/* Transfer an outstanding request to a kernel recovery owner under the lock. */
+bool aether_virtio_blk_async_reassign(uint64_t owner, uint64_t new_owner);
+#if AETHER_TEST_JOURNAL_HOLD != 0
+void aether_virtio_blk_test_hold(unsigned ticks);
+#endif
 bool aether_virtio_blk_async_available(uint64_t owner);
 void aether_virtio_blk_async_cancel(uint64_t owner);
 void aether_virtio_blk_poll(void);

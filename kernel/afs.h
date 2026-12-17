@@ -26,6 +26,8 @@ bool aether_afs_write_owned(uint64_t owner);
 bool aether_afs_write_begin(uint64_t owner, const char *name, const void *data, uint64_t size);
 int aether_afs_write_step(uint64_t owner);
 void aether_afs_write_cancel(uint64_t owner);
+void aether_afs_write_pump(uint64_t ticks);
+bool aether_afs_recover_if_needed(void);
 bool aether_afs_list(char *buffer, uint32_t capacity, uint32_t *bytes_out);
 bool aether_afs_file_selftest(void);
 

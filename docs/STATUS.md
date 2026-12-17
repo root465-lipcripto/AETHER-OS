@@ -564,3 +564,19 @@ It checks normal writes through the 64 KiB limit, truncation, delayed
 completion, competing writers and readers, cancellation, injected I/O
 failure and retry. The host validates the resulting AFS images and file
 contents. Physical storage and power interruption remain untested.
+
+## 2026-12-17 — Task-local AFS journal publication
+
+Journal payloads, prepared headers, home metadata and clean headers now use
+task-local I/O waits with ordered flushes. If the caller exits after the
+prepared header may have reached storage, the kernel finishes the transaction.
+An error during publication requires a remount and journal recovery before
+the next filesystem operation. A failed write can have committed.
+
+The journal test suite passed 48 injected phase failures, 16 caller cancellations
+during publication, two damaged-primary recovery cases, eight abrupt QEMU
+process terminations and two last-task-exit cases across the tested BIOS and
+UEFI configurations. The resulting images and file contents were checked on
+the host. QEMU termination models an emulator crash. Physical power loss and
+real AMD hardware remain untested. Metadata lookup and staging reads still
+wait under the kernel lock.

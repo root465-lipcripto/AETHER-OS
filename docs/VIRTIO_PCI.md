@@ -32,7 +32,7 @@ kernel-owned cache. AFS requests the next block within a file's extent.
 Writes and flushes invalidate the cache after completing any outstanding
 request. A failed speculative read is discarded, so a later foreground read
 can issue its own request. A timeout or malformed completion still stops the
-device. Kernel-only requests and journal publication wait for completion while holding
+device. Kernel-only requests and metadata lookup reads wait for completion while holding
 the kernel lock. Read-only and FLUSH features are negotiated.
 AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
@@ -49,9 +49,9 @@ The network wait syscall blocks a task until an RX notification, IPC, or
 its deadline. It checks the used ring while holding the kernel lock before
 blocking, so a packet already in the queue is immediately visible. The IRQ
 handler wakes waiters and acknowledges the local APIC. Network TX and
-kernel-only block requests and journal publication still poll for completion.
+kernel-only block requests still poll for completion.
 Ring-3 reads block only their calling task while a data block is in flight.
-Ring-3 data writes and their initial flush also use the owned asynchronous slot.
+Ring-3 data writes, journal publication and their flushes use the owned asynchronous slot.
 AFS serializes transactions and blocks competing filesystem operations until
 publication or cancellation. The driver has one owned slot for reads, writes
 and flushes. Mergeable buffers, offloads, multiple queue pairs and legacy INTx
@@ -114,4 +114,4 @@ disposable AFS images and verifies the written file bytes on the host.
 
 The error test build injects one failed asynchronous read and verifies that the caller receives an I/O error and a subsequent read succeeds. It runs with BIOS and UEFI, with and without MSI-X.
 
-`make storage-writes-qemu-test` exercises task-local data writes, serialized competing operations, cancellation before publication, error recovery and host-side image validation. Journal publication remains synchronous.
+`make storage-writes-qemu-test` exercises task-local data writes, serialized competing operations, cancellation before publication, error recovery and host-side image validation. The journal phase tests additionally cover uncertain completion and detached publication.

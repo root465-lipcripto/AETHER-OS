@@ -52,7 +52,7 @@ static size_t cached_count;
 static uint32_t pending_length;
 static uint16_t pending_index;
 static unsigned pending_ticks;
-#if AETHER_TEST_STORAGE_WAIT == 1
+#if AETHER_TEST_STORAGE_WAIT == 1 || AETHER_TEST_JOURNAL_HOLD != 0
 static unsigned test_hold_ticks;
 #endif
 #if AETHER_TEST_VIRTIO_BLK == 2
@@ -436,7 +436,7 @@ int aether_virtio_blk_async_start(uint64_t owner, uint64_t sector, size_t count)
     async_done = async_ok = false;
     async_bytes = count * 512u;
     if (cached && sector == cached_sector && count == cached_count
-#if AETHER_TEST_STORAGE_WAIT == 1
+#if AETHER_TEST_STORAGE_WAIT == 1 || AETHER_TEST_JOURNAL_HOLD != 0
         && false
 #endif
         ) {
@@ -500,6 +500,18 @@ int aether_virtio_blk_async_flush(uint64_t owner) {
     return 1;
 }
 
+#if AETHER_TEST_JOURNAL_HOLD != 0
+void aether_virtio_blk_test_hold(unsigned ticks) {
+    if (pending_async) test_hold_ticks = ticks;
+}
+#endif
+
+bool aether_virtio_blk_async_reassign(uint64_t owner, uint64_t new_owner) {
+    if (!owner || !new_owner || (async_owner && async_owner != owner)) return false;
+    if (async_owner == owner) async_owner = new_owner;
+    return true;
+}
+
 int aether_virtio_blk_async_finish(uint64_t owner) {
     if (!owner || owner != async_owner || async_read) return -1;
     if (!async_done) return 0;
@@ -527,7 +539,7 @@ bool aether_virtio_blk_async_available(uint64_t owner) {
 }
 
 void aether_virtio_blk_poll(void) {
-#if AETHER_TEST_STORAGE_WAIT == 1
+#if AETHER_TEST_STORAGE_WAIT == 1 || AETHER_TEST_JOURNAL_HOLD != 0
     if (pending_async && test_hold_ticks) {
         --test_hold_ticks;
         return;
@@ -565,7 +577,7 @@ bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
 
 bool aether_virtio_blk_handle_irq(void) {
     if (!ready || !irq_active || !pending || *used_index() == pending_index) return false;
-#if AETHER_TEST_STORAGE_WAIT == 1
+#if AETHER_TEST_STORAGE_WAIT == 1 || AETHER_TEST_JOURNAL_HOLD != 0
     if (pending_async && test_hold_ticks) return false;
 #endif
     if (!collect_request() && pending) (void)stop_device();

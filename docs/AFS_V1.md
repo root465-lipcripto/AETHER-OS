@@ -40,4 +40,32 @@ make afs-mount-test
 
 `format` creates a new image exclusively and refuses existing paths, including symlinks. Host `put` validates the image, rejects symlinks, devices, duplicate names, and insufficient contiguous space, then updates a file and its metadata in place; it is not crash-atomic, so use a disposable copy. `inspect` and `check` validate both superblocks, journal headers, metadata checksums, directory entries, inode fields, and extent bounds/allocation. `make afs-mount-test` checks BIOS QEMU reads, AEX loading/execution, kernel file creation and replacement across separate boots, host-side data/metadata validation, malformed-image rejection, and recovery from a prepared redo record. The kernel supports images up to 4 GiB; host tools support up to 1 TiB.
 
-Ring-3 syscall ABI v1 exposes bounded root-file reads and create/replace writes when AFS is mounted. Each call transfers at most 64 KiB; writes use the kernel's copy-on-write journal and require negotiated VirtIO `FLUSH`. AFS operation rights are per task. The trusted initial task has global root read/write/execute authority and can delegate global subsets or up to eight filename-scoped capabilities to children; scoped capabilities do not permit directory listing. AFS v1 has root-level filenames only and files use one contiguous extent. Filesystem metadata and writes are serialized by the kernel lock across CPUs. Ring-3 file reads can block their calling task while data blocks are in flight. The driver can read the next block ahead, with MSI-X completion or timer polling on devices without MSI-X. A filesystem generation change while a read is suspended returns `-EAGAIN`, even for an unrelated write. The destination may contain a prefix. Ring-3 writes copy the source into kernel-owned storage and wait task-locally for data-block writes and the first flush. One write transaction owns the filesystem while other AFS operations and executable loads wait. Cancellation before metadata publication leaves the old file intact. Directory and inode lookups, journal publication and its flushes, and kernel-only I/O remain synchronous. The QEMU prepared-record recovery test and VirtIO flush path pass, but physical-disk and real power-loss behavior have not been tested. This remains a development format, not a general-purpose storage system.
+Ring-3 syscall ABI v1 exposes bounded root-file reads and create/replace writes when AFS is mounted. Each call transfers at most 64 KiB; writes use the kernel's copy-on-write journal and require negotiated VirtIO `FLUSH`. AFS operation rights are per task. The trusted initial task has global root read/write/execute authority and can delegate global subsets or up to eight filename-scoped capabilities to children; scoped capabilities do not permit directory listing. AFS v1 has root-level filenames only and files use one contiguous extent. Filesystem metadata and writes are serialized by the kernel lock across CPUs. Ring-3 file reads can block their calling task while data blocks are in flight. The driver can read the next block ahead, with MSI-X completion or timer polling on devices without MSI-X. A filesystem generation change while a read is suspended returns `-EAGAIN`, even for an unrelated write. The destination may contain a prefix. Ring-3 writes copy the source into kernel-owned storage and wait task-locally for data-block writes and the first flush. One write transaction owns the filesystem while other AFS operations and executable loads wait. Journal payloads, prepared headers, home metadata and clean headers are written with task-local waits and ordered flushes. Cancellation before the prepared header is submitted leaves the old file intact. After that point, the kernel completes the transaction independently of the caller. An I/O error can leave the outcome uncertain. The next filesystem operation remounts and replays the journal before proceeding. Directory and inode lookups, metadata staging reads and kernel-only I/O remain synchronous. The QEMU prepared-record recovery test and VirtIO flush path pass, but physical-disk and real power-loss behavior have not been tested. This remains a development format, not a general-purpose storage system.
+
+## Transaction scheduling and recovery
+
+The write path first writes and flushes new data blocks. It then stages the
+metadata, writes and flushes the redo payloads, writes and flushes a prepared
+header, writes and flushes the home blocks, and clears each header with a flush
+after each write. In-memory allocation state is published only after the final
+flush. Other filesystem operations wait while the transaction owns AFS.
+
+If the caller exits before the prepared header is submitted, the kernel
+cancels the write. Newly written blocks remain unallocated. Once the prepared
+header may have reached the device, the kernel retains the transaction and
+finishes it using the timer. An error during publication makes AFS unavailable
+until the next operation successfully remounts and replays the journal. A
+failed or interrupted syscall can therefore have committed its changes.
+
+A damaged primary superblock can be recovered from the backup when a valid
+prepared journal record is present and replay restores the primary. A damaged
+primary with a clean journal is still rejected. Physical power-loss behavior
+remains unverified.
+
+Run `make journal-async-qemu-test` to inject a failure after each write or
+flush phase, exercise caller termination during publication, and boot with a
+damaged primary and a prepared redo record. It also terminates QEMU at
+selected on-disk journal states and checks that the kernel finishes a detached
+transaction when the last user task exits. The test checks the resulting
+files and validates the AFS image on the host. QEMU process termination does
+not establish physical power-loss durability.

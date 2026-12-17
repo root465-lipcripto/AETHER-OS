@@ -302,6 +302,8 @@ static void prepare_idle_frame(void) {
 }
 
 static bool task_blocks_remain(void) {
+    /* A detached journal transaction still needs the bootstrap timer. */
+    if (aether_afs_write_busy()) return true;
     for (uint32_t i = 0; i < TASK_COUNT; ++i)
         if (tasks[i].state == TASK_BLOCKED || tasks[i].state == TASK_RUNNING ||
             tasks[i].state == TASK_READY) return true;
@@ -667,7 +669,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
         return -(int64_t)AETHER_SYSERR_EIO;
     }
     clear_bytes(task, sizeof(*task));
-    if (next_aex_handle == UINT64_MAX) {
+    if (next_aex_handle >= UINT64_MAX - 1u) {
         (void)aether_heap_free(bytes);
         return -(int64_t)AETHER_SYSERR_EAGAIN;
     }
@@ -854,6 +856,7 @@ struct aether_exception_frame *aether_task_timer_tick(
     if (prepared && timer && aether_smp_cpu_index() == 0) {
         /* Devices without MSI-X are checked here without busy waiting. */
         aether_virtio_blk_poll();
+        aether_afs_write_pump(clock_ticks);
         aether_task_storage_ready();
     }
     if (prepared && frame && (frame->cs & 3u) == 3u) record_user_cpu();
@@ -952,7 +955,7 @@ static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
     uint32_t slot = 2;
     while (slot < TASK_COUNT && tasks[slot].state != TASK_UNUSED &&
            tasks[slot].state != TASK_DEAD) ++slot;
-    if (child_slot < 0 || slot == TASK_COUNT || next_aex_handle == UINT64_MAX)
+    if (child_slot < 0 || slot == TASK_COUNT || next_aex_handle >= UINT64_MAX - 1u)
         return -(int64_t)AETHER_SYSERR_EAGAIN;
     struct task_control *thread = &tasks[slot];
     if (thread->state == TASK_DEAD && !cleanup_task(thread)) {
@@ -1237,6 +1240,8 @@ static struct aether_exception_frame *storage_write_resume(struct task_control *
     int result = aether_afs_write_step(task->handle);
     if (result < 0) return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
     if (result > 0) return storage_finish(task, frame, task->storage.total);
+    /* Each completed request starts a new device timeout. */
+    task->storage.deadline = clock_ticks + 1000u;
     return storage_block(task, frame, AETHER_SYSCALL_AFS_WRITE);
 }
 
@@ -1281,6 +1286,12 @@ struct aether_exception_frame *aether_task_dispatch(
             return storage_block(current, frame, syscall_number);
         }
         current->fs_wait = current->fs_wait_driver = false;
+        if (!aether_afs_recover_if_needed()) {
+            if (current->storage.active)
+                return storage_finish(current, frame, -(int64_t)AETHER_SYSERR_EIO);
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
     }
     switch (syscall_number) {
     case AETHER_SYSCALL_TLS_GET:

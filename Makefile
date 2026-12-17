@@ -375,3 +375,7 @@ tls-qemu-test: build uefi-build
 .PHONY: storage-writes-qemu-test
 storage-writes-qemu-test:
 	python3 scripts/test-storage-writes.py
+
+.PHONY: journal-async-qemu-test
+journal-async-qemu-test:
+	python3 scripts/test-journal-async.py

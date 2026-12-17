@@ -131,4 +131,4 @@ See [Synchronization](SYNCHRONIZATION.md) for futex and mutex semantics.
 
 ## Storage scheduling
 
-A ring-3 `AFS_WRITE` copies the source into kernel-owned memory before waiting. Data-block writes and the first flush suspend only the caller. Other AFS calls and executable loads wait until the transaction finishes. The journal publication phase still runs synchronously under the kernel lock. Terminating a writer before publication discards its transaction and leaves the previous file visible. A failed journal publication can unmount the volume until it is recovered on a later mount.
+A ring-3 `AFS_WRITE` copies the source into kernel-owned memory before waiting. Data-block writes, journal writes and flushes suspend only the caller. Other AFS calls and executable loads wait until the transaction finishes. Terminating a writer before the prepared header is submitted discards the transaction. After submission the kernel finishes publication independently. An I/O failure during publication can leave the write committed. The next filesystem call attempts journal recovery before proceeding.

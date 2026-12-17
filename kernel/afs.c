@@ -23,6 +23,7 @@ static uint8_t directory_copy[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t allocation_bitmap[AFS_MAX_BITMAP_BLOCKS * AFS_BLOCK_SIZE];
 static uint8_t transaction_bitmap[AFS_MAX_BITMAP_BLOCKS * AFS_BLOCK_SIZE];
 static uint8_t journal_payloads[38][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+static uint8_t journal_headers[2][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static bool mounted;
 static uint64_t mounted_blocks;
 static uint64_t mounted_inode_start;
@@ -126,7 +127,7 @@ static bool metadata_target(uint64_t block) {
                                          AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE);
 }
 
-static bool commit_metadata(uint32_t count) {
+static bool validate_metadata(uint32_t count) {
     if (!mounted || !mounted_journaled || !aether_virtio_blk_flush_supported() ||
         count == 0 || count > 38u) return false;
     for (uint32_t i = 0; i < count; ++i) {
@@ -134,6 +135,11 @@ static bool commit_metadata(uint32_t count) {
         for (uint32_t j = 0; j < i; ++j)
             if (journal_targets[i] == journal_targets[j]) return false;
     }
+    return true;
+}
+
+static bool commit_metadata(uint32_t count) {
+    if (!validate_metadata(count)) return false;
     for (uint32_t i = 0; i < count; ++i)
         if (!write_fs_block(mounted_journal_start + 2u + i, journal_payloads[i]))
             return false;
@@ -198,10 +204,20 @@ struct afs_write_plan {
 };
 
 #define AFS_ASYNC_WRITE_MAX 65536u
+/* Task handles reserve UINT64_MAX for an abandoned transaction. */
+#define AFS_RECOVERY_OWNER UINT64_MAX
+enum write_phase {
+    WRITE_DATA, WRITE_DATA_FLUSH, WRITE_JOURNAL, WRITE_JOURNAL_FLUSH,
+    WRITE_PREPARE, WRITE_PREPARE_FLUSH, WRITE_TARGET, WRITE_TARGET_FLUSH,
+    WRITE_CLEAR_OTHER, WRITE_CLEAR_OTHER_FLUSH, WRITE_CLEAR_SLOT, WRITE_CLEAR_SLOT_FLUSH
+};
+static bool recovery_needed;
 static struct {
     uint64_t owner, progress;
-    uint32_t chunk;
-    bool submitted, flushing;
+    uint32_t chunk, count, index;
+    uint64_t sequence, deadline;
+    enum write_phase phase;
+    bool submitted, journal_started, detached;
     struct afs_write_plan plan;
     uint8_t data[AFS_ASYNC_WRITE_MAX];
     uint8_t block[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
@@ -297,7 +313,7 @@ static bool prepare_write(const char *name, const void *data, uint64_t size,
     return true;
 }
 
-static bool finish_write(const struct afs_write_plan *plan) {
+static bool stage_metadata(const struct afs_write_plan *plan, uint32_t *count_out) {
     const char *name = plan->name;
     uint64_t size = plan->size, needed = plan->needed, new_start = plan->new_start;
     uint32_t name_length = plan->name_length, entry_count = plan->entry_count;
@@ -354,10 +370,22 @@ static bool finish_write(const struct afs_write_plan *plan) {
           crc32(updated_super, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET, AFS_CRC_SUPER_OFFSET + 4u));
     stage_block(count++, 0, updated_super);
     stage_block(count++, mounted_backup, updated_super);
-    if (!commit_metadata(count)) return false;
+    if (!validate_metadata(count)) return false;
+    *count_out = count;
+    return true;
+}
+
+static void publish_metadata(uint32_t count) {
     for (uint64_t i = 0; i < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++i)
         allocation_bitmap[i] = transaction_bitmap[i];
-    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) superblock[i] = updated_super[i];
+    for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
+        superblock[i] = journal_payloads[count - 2u][i];
+}
+
+static bool finish_write(const struct afs_write_plan *plan) {
+    uint32_t count;
+    if (!stage_metadata(plan, &count) || !commit_metadata(count)) return false;
+    publish_metadata(count);
     return true;
 }
 
@@ -384,67 +412,196 @@ bool aether_afs_write_owned(uint64_t owner) {
 }
 
 bool aether_afs_write_begin(uint64_t owner, const char *name, const void *data, uint64_t size) {
-    if (!owner || write_operation.owner || size > AFS_ASYNC_WRITE_MAX ||
+    if (!owner || owner == AFS_RECOVERY_OWNER || write_operation.owner ||
+        size > AFS_ASYNC_WRITE_MAX ||
         !prepare_write(name, data, size, &write_operation.plan)) return false;
     for (uint64_t i = 0; i < size; ++i)
         write_operation.data[i] = ((const uint8_t *)data)[i];
     write_operation.owner = owner;
     write_operation.progress = 0;
-    write_operation.chunk = 0;
-    write_operation.submitted = write_operation.flushing = false;
+    write_operation.chunk = write_operation.count = write_operation.index = 0;
+    write_operation.phase = WRITE_DATA;
+    write_operation.submitted = write_operation.journal_started = write_operation.detached = false;
     return true;
 }
 
-void aether_afs_write_cancel(uint64_t owner) {
-    if (!aether_afs_write_owned(owner)) return;
-    /* Until finish_write starts, only unallocated data blocks have been
-       touched. No metadata or journal entry needs to be rolled back. */
+static void abort_write(uint64_t owner) {
     aether_virtio_blk_async_cancel(owner);
+    if (write_operation.journal_started) {
+        /* A prepared header may have reached disk. Replay the journal before
+           accepting another operation, even if the device reported failure. */
+        mounted = false;
+        recovery_needed = true;
+    }
     write_operation.owner = 0;
+    write_operation.detached = false;
 }
 
-/* Return 0 while a device request is outstanding, 1 on success, -1 on
-   failure. Metadata and journal publication remain serialized under the lock. */
+void aether_afs_write_cancel(uint64_t owner) {
+    if (!aether_afs_write_owned(owner) || write_operation.detached) return;
+    if (write_operation.journal_started &&
+        aether_virtio_blk_async_reassign(owner, AFS_RECOVERY_OWNER)) {
+        /* Once publication starts, finish it independently of the caller.
+           The timer drives the transaction until completion or an I/O error. */
+        write_operation.owner = AFS_RECOVERY_OWNER;
+        write_operation.detached = true;
+        write_operation.deadline = 0;
+        return;
+    }
+    abort_write(owner);
+}
+
+static void advance_write(void) {
+    switch (write_operation.phase) {
+    case WRITE_DATA:
+        write_operation.progress += write_operation.chunk;
+        if (write_operation.progress == write_operation.plan.size)
+            write_operation.phase = WRITE_DATA_FLUSH;
+        break;
+    case WRITE_DATA_FLUSH:
+        write_operation.phase = WRITE_JOURNAL;
+        write_operation.index = 0;
+        break;
+    case WRITE_JOURNAL:
+        if (++write_operation.index == write_operation.count) {
+            write_operation.index = 0;
+            write_operation.phase = WRITE_JOURNAL_FLUSH;
+        }
+        break;
+    case WRITE_JOURNAL_FLUSH: write_operation.phase = WRITE_PREPARE; break;
+    case WRITE_PREPARE: write_operation.phase = WRITE_PREPARE_FLUSH; break;
+    case WRITE_PREPARE_FLUSH:
+        write_operation.phase = WRITE_TARGET;
+        write_operation.index = 0;
+        break;
+    case WRITE_TARGET:
+        if (++write_operation.index == write_operation.count) {
+            write_operation.index = 0;
+            write_operation.phase = WRITE_TARGET_FLUSH;
+        }
+        break;
+    case WRITE_TARGET_FLUSH: write_operation.phase = WRITE_CLEAR_OTHER; break;
+    case WRITE_CLEAR_OTHER: write_operation.phase = WRITE_CLEAR_OTHER_FLUSH; break;
+    case WRITE_CLEAR_OTHER_FLUSH: write_operation.phase = WRITE_CLEAR_SLOT; break;
+    case WRITE_CLEAR_SLOT: write_operation.phase = WRITE_CLEAR_SLOT_FLUSH; break;
+    case WRITE_CLEAR_SLOT_FLUSH: break;
+    }
+}
+
+/* Submit one request per step. Journal barriers have the same ordering as
+   commit_metadata: payloads, prepared header, targets, then both clean headers. */
 int aether_afs_write_step(uint64_t owner) {
     if (!aether_afs_write_owned(owner)) return -1;
     if (write_operation.submitted) {
         int result = aether_virtio_blk_async_finish(owner);
         if (result == 0) return 0;
         if (result < 0) goto failed;
-        write_operation.submitted = false;
-        if (write_operation.flushing) {
-            bool ok = finish_write(&write_operation.plan);
-            write_operation.owner = 0;
-            return ok ? 1 : -1;
+#if AETHER_TEST_JOURNAL_FAIL != 0
+        /* Simulate an uncertain completion after the device has performed
+           the selected operation. Inject only once per boot. */
+        static bool injected;
+        if (!injected && (unsigned)write_operation.phase + 1u == AETHER_TEST_JOURNAL_FAIL &&
+            write_operation.index == 0) {
+            injected = true;
+            goto failed;
         }
-        write_operation.progress += write_operation.chunk;
+#endif
+        write_operation.submitted = false;
+        if (write_operation.phase == WRITE_CLEAR_SLOT_FLUSH) {
+            journal_sequence = write_operation.sequence;
+            publish_metadata(write_operation.count);
+            write_operation.owner = 0;
+            return 1;
+        }
+        if (write_operation.phase == WRITE_DATA_FLUSH) {
+            if (!stage_metadata(&write_operation.plan, &write_operation.count)) goto failed;
+            write_operation.sequence = journal_sequence + 1u;
+        }
+        advance_write();
     }
-    int result;
-    if (write_operation.progress < write_operation.plan.size) {
+    uint64_t block = 0;
+    const uint8_t *payload = write_operation.block;
+    bool flush = false;
+    switch (write_operation.phase) {
+    case WRITE_DATA: {
         uint64_t left = write_operation.plan.size - write_operation.progress;
+        if (!left) {
+            write_operation.phase = WRITE_DATA_FLUSH;
+            flush = true;
+            break;
+        }
         write_operation.chunk = left < AFS_BLOCK_SIZE ? (uint32_t)left : AFS_BLOCK_SIZE;
         for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
             write_operation.block[i] = i < write_operation.chunk ?
                 write_operation.data[write_operation.progress + i] : 0;
-        uint64_t block = write_operation.plan.new_start +
-                         write_operation.progress / AFS_BLOCK_SIZE;
-        result = aether_virtio_blk_async_write(owner, block * AFS_SECTORS_PER_BLOCK,
-                                               write_operation.block, AFS_SECTORS_PER_BLOCK);
-    } else {
-        write_operation.flushing = true;
-        result = aether_virtio_blk_async_flush(owner);
+        block = write_operation.plan.new_start + write_operation.progress / AFS_BLOCK_SIZE;
+        break;
     }
+    case WRITE_DATA_FLUSH:
+    case WRITE_JOURNAL_FLUSH:
+    case WRITE_PREPARE_FLUSH:
+    case WRITE_TARGET_FLUSH:
+    case WRITE_CLEAR_OTHER_FLUSH:
+    case WRITE_CLEAR_SLOT_FLUSH:
+        flush = true;
+        break;
+    case WRITE_JOURNAL:
+        block = mounted_journal_start + 2u + write_operation.index;
+        payload = journal_payloads[write_operation.index];
+        break;
+    case WRITE_PREPARE:
+        block = mounted_journal_start + (write_operation.sequence & 1u);
+        journal_header(write_operation.block, 1, write_operation.count, write_operation.sequence);
+        write_operation.journal_started = true;
+        break;
+    case WRITE_TARGET:
+        block = journal_targets[write_operation.index];
+        payload = journal_payloads[write_operation.index];
+        break;
+    case WRITE_CLEAR_OTHER:
+    case WRITE_CLEAR_SLOT:
+        block = mounted_journal_start + ((write_operation.sequence & 1u) ^
+                                          (write_operation.phase == WRITE_CLEAR_OTHER ? 1u : 0u));
+        journal_header(write_operation.block, 0, 0, write_operation.sequence);
+        break;
+    }
+    int result = flush ? aether_virtio_blk_async_flush(owner) :
+        aether_virtio_blk_async_write(owner, block * AFS_SECTORS_PER_BLOCK,
+                                      payload, AFS_SECTORS_PER_BLOCK);
     if (result < 0) goto failed;
     write_operation.submitted = result > 0;
+#if AETHER_TEST_JOURNAL_HOLD != 0
+    if (result > 0 && (unsigned)write_operation.phase + 1u == AETHER_TEST_JOURNAL_HOLD &&
+        write_operation.index == 0)
+        aether_virtio_blk_test_hold(200);
+#endif
     return 0;
 failed:
-    aether_afs_write_cancel(owner);
+    abort_write(owner);
     return -1;
 }
 
+void aether_afs_write_pump(uint64_t ticks) {
+    if (!write_operation.detached || write_operation.owner != AFS_RECOVERY_OWNER) return;
+    if (!write_operation.deadline) write_operation.deadline = ticks + 1000u;
+    if ((int64_t)(ticks - write_operation.deadline) >= 0) {
+        abort_write(AFS_RECOVERY_OWNER);
+        write_operation.detached = false;
+        return;
+    }
+    if (!aether_virtio_blk_async_available(AFS_RECOVERY_OWNER)) return;
+    int result = aether_afs_write_step(AFS_RECOVERY_OWNER);
+    write_operation.deadline = ticks + 1000u;
+    if (result != 0) write_operation.detached = false;
+}
+
+bool aether_afs_recover_if_needed(void) {
+    if (!recovery_needed) return true;
+    return !write_operation.owner && aether_afs_mount();
+}
+
 static bool recover_journal(void) {
-    uint8_t first[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
-    uint8_t second[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    uint8_t *first = journal_headers[0], *second = journal_headers[1];
     bool first_ok = read_fs_block(mounted_journal_start, first) && journal_header_valid(first);
     bool second_ok = read_fs_block(mounted_journal_start + 1u, second) &&
         journal_header_valid(second);
@@ -528,7 +685,13 @@ bool aether_afs_mount(void) {
     if (device_sectors < 256u * AFS_SECTORS_PER_BLOCK ||
         device_sectors % AFS_SECTORS_PER_BLOCK != 0) return false;
     mounted_blocks = device_sectors / AFS_SECTORS_PER_BLOCK;
-    if (!read_fs_block(0, superblock)) goto fail;
+    bool damaged_primary = !read_fs_block(0, superblock) ||
+        !bytes_equal(superblock, super_magic, sizeof(super_magic)) ||
+        crc32(superblock, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET,
+              AFS_CRC_SUPER_OFFSET + 4u) != get32(superblock + AFS_CRC_SUPER_OFFSET);
+    /* A prepared transaction can tear the primary superblock. The backup
+       supplies the layout needed to find and replay that transaction. */
+    if (damaged_primary && !read_fs_block(mounted_blocks - 1u, superblock)) goto fail;
     if (!bytes_equal(superblock, super_magic, sizeof(super_magic)) ||
         get16(superblock + 8) != 1 || get16(superblock + 10) != 128 ||
         get32(superblock + 12) != AFS_BLOCK_SIZE ||
@@ -576,7 +739,21 @@ bool aether_afs_mount(void) {
     mounted_backup = backup;
     mounted_bitmap_blocks = bitmap_blocks;
     mounted_journaled = features == 1u;
+    if (damaged_primary) {
+        if (!mounted_journaled) goto fail;
+        bool prepared = false;
+        for (uint64_t slot = 0; slot < 2; ++slot)
+            if (read_fs_block(journal_start + slot, scratch) &&
+                journal_header_valid(scratch) && get32(scratch + 12) == 1u)
+                prepared = true;
+        if (!prepared) goto fail;
+    }
     if (mounted_journaled && (!recover_journal() || !read_fs_block(0, superblock)))
+        goto fail;
+    if (damaged_primary &&
+        (!bytes_equal(superblock, super_magic, sizeof(super_magic)) ||
+         crc32(superblock, AFS_BLOCK_SIZE, AFS_CRC_SUPER_OFFSET,
+               AFS_CRC_SUPER_OFFSET + 4u) != get32(superblock + AFS_CRC_SUPER_OFFSET)))
         goto fail;
     if (!read_fs_block(backup, scratch) ||
         !bytes_equal(superblock, scratch, AFS_BLOCK_SIZE) ||
@@ -610,6 +787,7 @@ bool aether_afs_mount(void) {
         scratch[136] != '.' || scratch[137] != '.') goto fail;
 
     mounted = true;
+    recovery_needed = false;
     return true;
 fail:
     mounted_blocks = 0;
