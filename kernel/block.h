@@ -8,6 +8,7 @@
 bool aether_block_init(void);
 bool aether_block_recover(void);
 const char *aether_block_name(void);
+bool aether_block_layout_rejected(void);
 uint64_t aether_block_sector_count(void);
 bool aether_block_flush_supported(void);
 bool aether_block_read_sectors(uint64_t sector, void *data, size_t count);

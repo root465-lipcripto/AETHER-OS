@@ -393,3 +393,13 @@ storage-writes-qemu-test:
 .PHONY: journal-async-qemu-test
 journal-async-qemu-test:
 	python3 scripts/test-journal-async.py
+
+.PHONY: gpt-test gpt-qemu-test
+test: gpt-test
+gpt-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Ikernel kernel/gpt.c -o build/libaether-gpt-test.so
+	python3 tests/test_gpt.py
+
+gpt-qemu-test: uefi-build gpt-test
+	python3 scripts/test-gpt-qemu.py

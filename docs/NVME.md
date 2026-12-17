@@ -7,8 +7,8 @@ Commands use kernel-owned, physically contiguous DMA pages. The driver
 supports read, write and flush through the common block interface used by AFS.
 
 The block layer selects VirtIO first when available, then NVMe. It currently
-selects one device and one namespace. AFS expects the whole device to contain
-an AFS image. The firmware boot image is still loaded separately through the
+selects one device and one namespace. AFS can use a raw image or a validated
+[GPT partition](GPT.md). The firmware boot image is still loaded separately through the
 BIOS or UEFI boot path.
 
 ## Supported configuration
@@ -27,7 +27,7 @@ BIOS or UEFI boot path.
 
 The driver assumes DMA addresses are physical addresses reachable by the
 controller. IOMMU configuration, hot removal, power management, multipath,
-multiple namespace selection, partition tables and physical-device testing
+multiple namespace selection and physical-device testing
 remain open. Never attach a disk containing valuable data to a development
 build. A valid AFS journal may be replayed during mounting.
 

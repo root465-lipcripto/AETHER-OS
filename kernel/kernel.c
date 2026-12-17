@@ -1335,7 +1335,9 @@ void kernel_main(struct aether_boot_info *boot_info) {
 #endif
 #if AETHER_TEST_AFS_MOUNT == 0 && (AETHER_TEST_VIRTIO_BLK == 0 || AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4)
             bool block_ready = aether_block_init();
-            if (!block_ready && aether_nvme_error()[0]) {
+            if (!block_ready && aether_block_layout_rejected()) {
+                serial_puts("AETHER block volume layout rejected\n");
+            } else if (!block_ready && aether_nvme_error()[0]) {
                 serial_puts("AETHER NVMe initialization failed: ");
                 serial_puts(aether_nvme_error()); serial_puts("\n");
             }

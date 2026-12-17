@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Create a new GPT image containing an AFS image and an optional data partition."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import struct
+import uuid
+import zlib
+
+import afs
+
+AFS_TYPE = uuid.UUID("2126eaea-99d3-4046-88db-6d907e4c5c6d")
+DATA_TYPE = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
+ENTRIES = 128
+ENTRY_SIZE = 128
+
+
+def crc(data):
+    return zlib.crc32(data) & 0xffffffff
+
+
+def header(logical, current, alternate, first, last, disk_id, entries_lba, table_crc):
+    data = bytearray(logical)
+    struct.pack_into("<8sIIIIQQQQ16sQIII", data, 0, b"EFI PART", 0x10000, 92, 0, 0,
+                     current, alternate, first, last, disk_id.bytes_le, entries_lba,
+                     ENTRIES, ENTRY_SIZE, table_crc)
+    struct.pack_into("<I", data, 16, crc(data[:92]))
+    return data
+
+
+def create_image(source: Path, output: Path, logical=512, other=None):
+    if logical not in (512, 4096):
+        raise ValueError("logical size must be 512 or 4096")
+    if not source.is_file():
+        raise ValueError("AFS source must be a regular file")
+    afs.inspect_image(source)
+    size = source.stat().st_size
+    if size % 4096:
+        raise ValueError("AFS size must be a multiple of 4096")
+    if other is not None and (not other.is_file() or not other.stat().st_size):
+        raise ValueError("other partition must be a nonempty regular file")
+    table_blocks = ENTRIES * ENTRY_SIZE // logical
+    first = 2 + table_blocks
+    start = 1024 * 1024 // logical
+    end = start + size // logical - 1
+    partitions = [(AFS_TYPE, start, end, "AETHER AFS", source)]
+    if other is not None:
+        other_start = ((end + 1 + start - 1) // start) * start
+        other_end = other_start + (other.stat().st_size + logical - 1) // logical - 1
+        partitions.append((DATA_TYPE, other_start, other_end, "Data", other))
+        end = other_end
+    backup_table = end + 1
+    last_lba = backup_table + table_blocks
+    table = bytearray(ENTRIES * ENTRY_SIZE)
+    for index, (kind, begin, finish, name, _) in enumerate(partitions):
+        struct.pack_into("<16s16sQQQ72s", table, index * ENTRY_SIZE, kind.bytes_le,
+                         uuid.uuid4().bytes_le, begin, finish, 0, name.encode("utf-16-le"))
+    disk_id = uuid.uuid4()
+    pmbr = bytearray(logical)
+    struct.pack_into("<B3sB3sII", pmbr, 446, 0, b"\x00\x02\x00", 0xee,
+                     b"\xff\xff\xff", 1, min(last_lba, 0xffffffff))
+    pmbr[510:512] = b"\x55\xaa"
+    with output.open("xb") as image:
+        image.truncate((last_lba + 1) * logical)
+        def put(lba, data):
+            image.seek(lba * logical)
+            image.write(data)
+        put(0, pmbr)
+        put(1, header(logical, 1, last_lba, first, end, disk_id, 2, crc(table)))
+        put(2, table)
+        put(backup_table, table)
+        put(last_lba, header(logical, last_lba, 1, first, end, disk_id, backup_table, crc(table)))
+        for _, begin, _, _, path in partitions:
+            image.seek(begin * logical)
+            with path.open("rb") as part:
+                shutil.copyfileobj(part, image)
+        image.flush()
+        os.fsync(image.fileno())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="existing AFS image")
+    parser.add_argument("output", type=Path, help="new image file, must not exist")
+    parser.add_argument("--logical-size", type=int, choices=(512, 4096), default=512)
+    parser.add_argument("--other", type=Path, help="optional file for a separate data partition")
+    args = parser.parse_args()
+    create_image(args.source, args.output, args.logical_size, args.other)
+    print(f"Created {args.output}")
+
+
+if __name__ == "__main__":
+    main()
