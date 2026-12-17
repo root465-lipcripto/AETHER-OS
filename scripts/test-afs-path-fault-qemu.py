@@ -23,7 +23,7 @@ def main():
             subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
                            env=dict(os.environ, AETHER_BUILD_DIR=str(build),
                                     AETHER_TEST_JOURNAL_FAIL=str(phase)))
-            for operation in range(1, 5):
+            for operation in range(1, 6):
                 source = work / f"fault-{phase}-{operation}.c"
                 source.write_text(f'#define AETHER_PATH_FAULT_PHASE {phase}\n'
                                   f'#define AETHER_PATH_OPERATION {operation}\n'
@@ -38,6 +38,10 @@ def main():
                     afs.make_dir(disk, "docs")
                     afs.make_dir(disk, "other")
                     afs.put_file(disk, "docs/source", payload)
+                    if operation == 5:
+                        afs.make_dir(disk, "docs/tree")
+                        afs.make_dir(disk, "docs/tree/sub")
+                        afs.put_file(disk, "docs/tree/sub/item", payload)
                     for _ in range(2):
                         boot(work, disk, firmware, b"AETHER PATH FAULT PASS", build,
                              b"AETHER PATH FAULT FAILED")

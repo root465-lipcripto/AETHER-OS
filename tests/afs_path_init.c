@@ -37,6 +37,8 @@ static int failed_at(unsigned line) {
     return 1;
 }
 #define failed() failed_at(__LINE__)
+#define PATH(s) s, sizeof(s) - 1u
+#define DEEP "d/d/d/d/d/d/d/d/d/d/d/d/d/d"
 int aether_main(void) {
     static const char root[] = "init.aex\ndeny.aex\ndocs/\nplain.txt\n";
     if (list_path("/", 1) < (int64_t)(sizeof(root) - 1) || !equal(root, sizeof(root) - 1)) return failed();
@@ -49,6 +51,7 @@ int aether_main(void) {
         read_path("plain.txt/child", 15, 0, 0) != -20 ||
         read_path("docs/../plain.txt", 17, 0, 0) != -AETHER_EINVAL ||
         read_path("docs//nested", 12, 0, 0) != -AETHER_EINVAL ||
+        read_path("docs/bad\nname", 13, 0, 0) != -AETHER_EINVAL ||
         read_path("docs/missing", 12, 0, 0) != -AETHER_ENOENT ||
         read_path((const char *)1, 5, 0, 0) != -AETHER_EFAULT ||
         read_path("x", AETHER_AFS_PATH_MAX + 1, 0, 0) != -AETHER_E2BIG)
@@ -90,6 +93,22 @@ int aether_main(void) {
         mkdir_path("created/empty", 13) != 0 ||
         rename_path("created/empty", 13, "created/renamed", 15) != 0 ||
         delete_path("created/renamed", 15) != 0) return failed();
+    if (mkdir_path(PATH("created/tree")) != 0) return failed();
+    if (mkdir_path(PATH("created/tree/inner")) != 0) return failed();
+    if (write_path(PATH("created/tree/inner/item"), 17) != 17) return failed();
+    if (rename_path(PATH("created/tree"), PATH(DEEP "/tree")) != -AETHER_EINVAL) return failed();
+    if (mkdir_path(PATH("created/empty")) != 0 ||
+        rename_path(PATH("created/empty"), PATH(DEEP "/empty")) != 0 ||
+        rename_path(PATH(DEEP "/empty"), PATH("created/empty")) != 0 ||
+        delete_path(PATH("created/empty")) != 0) return failed();
+    if (rename_path(PATH("created/tree"), PATH("docs/nested/tree")) != 0) return failed();
+    if (read_path(PATH("docs/nested/tree/inner/item"), 0, 17) != 17) return failed();
+    if (rename_path(PATH("docs/nested/tree"), PATH("docs/nested/tree/inner/loop")) != -AETHER_EINVAL)
+        return failed();
+    if (rename_path(PATH("docs/nested/tree"), PATH("created/tree")) != 0) return failed();
+    if (delete_path(PATH("created/tree/inner/item")) != 0) return failed();
+    if (delete_path(PATH("created/tree/inner")) != 0) return failed();
+    if (delete_path(PATH("created/tree")) != 0) return failed();
     /* Legacy root operations must coexist with directory inodes. */
     if (aether_syscall6(AETHER_SYS_AFS_WRITE, (uintptr_t)"new.txt", 7,
                         (uintptr_t)"new", 3, 0, 0) != 3 ||

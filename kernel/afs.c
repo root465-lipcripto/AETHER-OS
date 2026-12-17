@@ -24,7 +24,13 @@ static uint8_t superblock[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t scratch[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t directory_copy[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t path_directory[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
-static uint8_t mutation_directories[2][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+static uint8_t mutation_directories[3][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+/* The filesystem lock serializes subtree validation during directory moves. */
+static struct {
+    uint64_t block;
+    uint32_t id, parent, depth;
+} directory_walk[AFS_MAX_INODES];
+static uint8_t directory_seen[(AFS_MAX_INODES + 7u) / 8u];
 /* Rebuilt on mount and updated only after a successful journal publication. */
 static uint8_t cached_directory[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t cached_inodes[AFS_MAX_INODES * AFS_INODE_SIZE] __attribute__((aligned(16)));
@@ -209,6 +215,7 @@ struct afs_write_plan {
     char name[57];
     uint64_t size, needed, new_start, file_size;
     uint32_t name_length, entry_count, entry_offset, inode_id, parent_inode, second_parent;
+    uint32_t moved_directory;
     bool is_new, rename, deletion, mkdir, path_write, path_mutation;
 };
 
@@ -383,6 +390,12 @@ static bool stage_metadata(const struct afs_write_plan *plan, uint32_t *count_ou
                 set32(inode + AFS_CRC_INODE_OFFSET,
                       crc32(inode, AFS_INODE_SIZE, AFS_CRC_INODE_OFFSET, AFS_CRC_INODE_OFFSET + 4u));
             }
+        }
+        if (plan->moved_directory) {
+            uint8_t *inode = stage_inode_update(plan->moved_directory, &count);
+            set64(inode + 48, plan->new_start + written);
+            set32(inode + AFS_CRC_INODE_OFFSET,
+                  crc32(inode, AFS_INODE_SIZE, AFS_CRC_INODE_OFFSET, AFS_CRC_INODE_OFFSET + 4u));
         }
         return stage_allocation_metadata(count, count_out, true);
     }
@@ -934,6 +947,45 @@ static void seal_directory(uint8_t *directory) {
           crc32(directory, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u));
 }
 
+/* Check the entire subtree before changing its parent. This rejects cycles,
+   duplicate inodes and moves that would exceed the path depth limit. */
+static int validate_directory_move(uint32_t id, uint32_t parent, uint64_t block,
+                                   uint32_t destination_parent, uint32_t new_depth) {
+    if (id == destination_parent) return -22;
+    for (uint32_t i = 0; i < sizeof(directory_seen); ++i) directory_seen[i] = 0;
+    directory_seen[(id - 1u) / 8u] |= (uint8_t)(1u << ((id - 1u) & 7u));
+    uint32_t pending = 1;
+    directory_walk[0].id = id; directory_walk[0].parent = parent;
+    directory_walk[0].block = block; directory_walk[0].depth = new_depth;
+    while (pending) {
+        --pending;
+        uint32_t current = directory_walk[pending].id;
+        uint32_t current_parent = directory_walk[pending].parent;
+        uint32_t depth = directory_walk[pending].depth;
+        uint64_t current_block = directory_walk[pending].block;
+        if (!read_path_directory(current, current_parent, current_block)) return -5;
+        uint32_t count = get32(path_directory + 8);
+        for (uint32_t i = 2; i < count; ++i) {
+            uint32_t at = 64u + i * 64u, child = get32(path_directory + at);
+            if (child == destination_parent) return -22;
+            if (depth >= AFS_MAX_PATH_DEPTH) return -22;
+            uint32_t index = child - 1u;
+            if (directory_seen[index / 8u] & (1u << (index & 7u))) return -5;
+            directory_seen[index / 8u] |= (uint8_t)(1u << (index & 7u));
+            uint64_t child_block, size, blocks;
+            if (path_directory[at + 4u] == 2) {
+                if (pending >= AFS_MAX_INODES || !load_directory_inode(child, &child_block))
+                    return -5;
+                directory_walk[pending].id = child;
+                directory_walk[pending].parent = current;
+                directory_walk[pending].block = child_block;
+                directory_walk[pending++].depth = depth + 1u;
+            } else if (!load_file_inode(child, &size, &child_block, &blocks)) return -5;
+        }
+    }
+    return 0;
+}
+
 static int prepare_path_mutation(const char *source, const char *destination,
                                  struct afs_write_plan *plan) {
     if (!mounted || !mounted_journaled || !aether_block_flush_supported()) return -5;
@@ -955,16 +1007,28 @@ static int prepare_path_mutation(const char *source, const char *destination,
         blocks = 1;
     } else if (!load_file_inode(inode, &size, &extent, &blocks)) return -5;
 
+    bool move_directory = false;
     if (destination) {
         result = path_parent(destination, &second, &dest_block, &dest_name, &dest_length);
         if (result) return result;
         if (directory_entry(path_directory, dest_name, dest_length) >= 0) return -17;
         if (second != parent) {
-            /* Moving a directory also changes its parent entry and depth. */
-            if (kind == 2) return -18;
             if (get32(path_directory + 8) >= 63u) return -28;
             for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
                 mutation_directories[1][i] = path_directory[i];
+            if (kind == 2) {
+                uint32_t depth = 1;
+                const char *cursor = destination + (*destination == '/' ? 1 : 0);
+                for (; *cursor; ++cursor) if (*cursor == '/') ++depth;
+                result = validate_directory_move(inode, parent, extent, second, depth);
+                if (result) return result;
+                if (!read_path_directory(inode, parent, extent)) return -5;
+                for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
+                    mutation_directories[2][i] = path_directory[i];
+                set32(mutation_directories[2] + 128, second);
+                seal_directory(mutation_directories[2]);
+                move_directory = true;
+            }
         }
     }
     uint8_t *from = mutation_directories[0];
@@ -992,7 +1056,8 @@ static int prepare_path_mutation(const char *source, const char *destination,
     if (second) seal_directory(mutation_directories[1]);
     for (uint64_t i = 0; i < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++i)
         transaction_bitmap[i] = allocation_bitmap[i];
-    uint64_t needed = (parent != 1 ? 1u : 0u) + (second && second != 1 ? 1u : 0u), start = 0;
+    uint64_t needed = (parent != 1 ? 1u : 0u) + (second && second != 1 ? 1u : 0u) +
+                      (move_directory ? 1u : 0u), start = 0;
     if (needed) {
         for (uint64_t b = mounted_file_data_start; b <= mounted_backup - needed; ++b) {
             uint64_t n = 0;
@@ -1005,6 +1070,7 @@ static int prepare_path_mutation(const char *source, const char *destination,
     }
     if (parent != 1) set_bit(transaction_bitmap, block, false);
     if (second && second != 1) set_bit(transaction_bitmap, dest_block, false);
+    if (move_directory) set_bit(transaction_bitmap, extent, false);
     if (!destination)
         for (uint64_t i = 0; i < blocks; ++i) set_bit(transaction_bitmap, extent + i, false);
     uint32_t written = 0;
@@ -1016,9 +1082,15 @@ static int prepare_path_mutation(const char *source, const char *destination,
     if (second && second != 1) {
         for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
             write_operation.data[written * AFS_BLOCK_SIZE + i] = mutation_directories[1][i];
+        ++written;
+    }
+    if (move_directory) {
+        for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i)
+            write_operation.data[written * AFS_BLOCK_SIZE + i] = mutation_directories[2][i];
     }
     plan->size = needed * AFS_BLOCK_SIZE; plan->new_start = start;
     plan->inode_id = inode; plan->parent_inode = parent; plan->second_parent = second;
+    plan->moved_directory = move_directory ? inode : 0;
     plan->path_mutation = true; plan->deletion = !destination;
     plan->mkdir = plan->rename = plan->path_write = false;
     return 0;
@@ -1671,6 +1743,9 @@ int aether_afs_path_list(const char *path, char *buffer, uint32_t capacity, uint
     for (uint32_t i = 2; i < count; ++i) {
         uint32_t at = 64u + i * 64u, child = get32(path_directory + at);
         uint64_t size, start, blocks;
+        for (uint32_t j = 0; j < path_directory[at + 5u]; ++j)
+            if (path_directory[at + 8u + j] < 32u || path_directory[at + 8u + j] == 127u)
+                return -5;
         if (path_directory[at + 4u] == 2) {
             if (!load_directory_inode(child, &start)) return -5;
             ++needed;

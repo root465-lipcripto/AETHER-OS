@@ -462,7 +462,8 @@ def path_components(name: str) -> list[bytes]:
     except UnicodeEncodeError as exc:
         raise AFSError("path must be valid UTF-8") from exc
     if (not 1 <= len(encoded) <= MAX_PATH_DEPTH or
-            any(not part or len(part) > 56 or part in (b".", b"..") or b"\0" in part
+            any(not part or len(part) > 56 or part in (b".", b"..") or
+                any(byte < 32 or byte == 127 for byte in part)
                 for part in encoded)):
         raise AFSError("path must contain 1..16 valid root-relative components")
     return encoded

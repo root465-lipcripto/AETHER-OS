@@ -164,7 +164,7 @@ A ring-3 `AFS_WRITE` copies the source into kernel-owned memory before waiting. 
 
 Calls 48–53 accept root-relative or absolute paths up to 912 bytes. Each
 component is 1–56 bytes, with at most 16 components. `/` names the root for
-listing. Empty components, trailing slashes, NUL, `.` and `..` are invalid.
+listing. Empty components, trailing slashes, ASCII control bytes, `.` and `..` are invalid.
 Listing returns newline-delimited names, with a trailing slash on directory
 names. The destination capacity is at most 4096 bytes. Read and write
 transfers are limited to 64 KiB per call.
@@ -172,9 +172,9 @@ transfers are limited to 64 KiB per call.
 Path read and list require global READ. Directory creation and file writes
 require global WRITE. Rename requires global RENAME or WRITE. Delete requires
 global DELETE. Filename-scoped capabilities do not grant path access.
-Rename rejects an existing destination and can move regular files between
-directories. Directory renames are limited to the same parent and return
-`-EXDEV` when a different parent is requested. Delete accepts empty
+Rename rejects an existing destination and can move files and directories
+between parents. Directory moves reject cycles and paths exceeding the
+16-component limit with `-EINVAL`. Delete accepts empty
 directories and returns `-ENOTEMPTY` for a nonempty directory. Reading a
 directory returns `-EISDIR` and traversing through a file returns
 `-ENOTDIR`. An I/O error after journal preparation can leave the outcome

@@ -160,7 +160,8 @@ class AFSToolTests(unittest.TestCase):
         report = json.loads(self.run_tool("inspect", str(self.image)).stdout)
         self.assertEqual((report["directory_count"], report["file_count"], report["features"]), (2, 2, 3))
         before = self.image.read_bytes()
-        for name in ("docs", "docs/nested", "docs/../bad", "docs//bad", "missing/file",
+        for name in ("docs", "docs/nested", "docs/../bad", "docs//bad", "docs/bad\nname",
+                     "docs/bad\tname", "missing/file",
                      "root.txt/file", "docs/nested/note.txt", "/"):
             self.run_tool("mkdir", str(self.image), name, expected=1)
             self.assertEqual(self.image.read_bytes(), before)

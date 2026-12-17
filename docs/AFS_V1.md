@@ -110,16 +110,17 @@ remains untested.
 
 The path interface accepts absolute paths and paths relative to the volume
 root. The root is `/`. Other paths contain 1–16 components of 1–56 bytes
-each. Empty components, trailing slashes, NUL, `.` and `..` are rejected.
+each. Empty components, trailing slashes, ASCII control bytes, `.` and
+`..` are rejected by the path interface and host writer.
 Host tools encode names as UTF-8. The kernel treats names as bytes.
 
 `AFS_PATH_LIST` returns one name per line and appends `/` to directory
 names. `AFS_PATH_READ` reads a regular file. `AFS_MKDIR` creates one
 directory whose parent already exists. `AFS_PATH_WRITE` creates or
-replaces a regular file. `AFS_PATH_RENAME` renames entries within a
-directory and moves regular files between directories without replacing an
-existing destination. Moving a directory to a different parent returns
-`-EXDEV`. `AFS_PATH_DELETE` removes files and empty directories and
+replaces a regular file. `AFS_PATH_RENAME` renames or moves entries between
+directories without replacing an existing destination. A directory move
+validates its subtree, updates its parent entry, and rejects cycles and paths
+exceeding the depth limit. `AFS_PATH_DELETE` removes files and empty directories and
 returns `-ENOTEMPTY` for a nonempty directory. Deleted blocks are not
 securely erased.
 
@@ -149,7 +150,7 @@ reads under the kernel lock.
 replacement, moves, deletion, permission denial and remount under BIOS and
 UEFI. `make afs-path-fault-qemu-test` injects failures before preparation
 and while applying the first home block for directory creation, file
-creation, cross-directory rename and deletion. It verifies retry or replay
+creation, cross-directory file and directory moves, and deletion. It verifies retry or replay
 and validates the volume after reboot. Physical power-loss behavior remains
 unverified.
 

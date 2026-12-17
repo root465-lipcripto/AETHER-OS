@@ -31,9 +31,13 @@ def main():
             afs.make_dir(disk, "docs/nested")
             afs.put_file(disk, "docs/nested/note.txt", nested)
             afs.put_file(disk, "plain.txt", plain)
+            deep = ""
+            for _ in range(14):
+                deep = deep + "/d" if deep else "d"
+                afs.make_dir(disk, deep)
             boot(work, disk, firmware, b"AETHER PATH PASS", failure=b"AETHER PATH FAILED")
             report = afs.inspect_image(disk)
-            assert report["directory_count"] == 5 and report["file_count"] == 5
+            assert report["directory_count"] == 19 and report["file_count"] == 5
             boot(work, disk, firmware, b"AETHER PATH PASS", failure=b"AETHER PATH FAILED")
             afs.inspect_image(disk)
             print(f"{firmware}: nested reads, listing, rights and root writes passed", flush=True)

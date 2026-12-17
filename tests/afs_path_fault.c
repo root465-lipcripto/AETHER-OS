@@ -19,6 +19,9 @@ static int64_t mutate(void) {
 #elif AETHER_PATH_OPERATION == 3
     return aether_syscall6(AETHER_SYS_AFS_PATH_RENAME, (uintptr_t)"docs/source", 11,
                            (uintptr_t)"other/moved", 11, 0, 0);
+#elif AETHER_PATH_OPERATION == 5
+    return aether_syscall6(AETHER_SYS_AFS_PATH_RENAME, (uintptr_t)"docs/tree", 9,
+                           (uintptr_t)"other/tree", 10, 0, 0);
 #else
     return aether_call2(AETHER_SYS_AFS_PATH_DELETE, (uintptr_t)"docs/source", 11);
 #endif
@@ -31,6 +34,9 @@ static int completed(void) {
 #elif AETHER_PATH_OPERATION == 3
     return read_path("other/moved", 11) == 7 && buffer[0] == 'p' &&
            read_path("docs/source", 11) == -AETHER_ENOENT;
+#elif AETHER_PATH_OPERATION == 5
+    return read_path("other/tree/sub/item", 19) == 7 && buffer[0] == 'p' &&
+           list_path("docs/tree", 9) == -AETHER_ENOENT;
 #else
     return read_path("docs/source", 11) == -AETHER_ENOENT;
 #endif

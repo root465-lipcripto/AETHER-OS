@@ -357,7 +357,7 @@ static int64_t copy_user_filename(struct task_control *task, uint64_t address,
         return -(int64_t)AETHER_SYSERR_EFAULT;
     const volatile char *source = (const volatile char *)(uintptr_t)address;
     for (uint64_t i = 0; i < length; ++i) {
-        if (source[i] == '\0' || source[i] == '/')
+        if ((uint8_t)source[i] < 32u || (uint8_t)source[i] == 127u || source[i] == '/')
             return -(int64_t)AETHER_SYSERR_EINVAL;
         output[i] = source[i];
     }
@@ -375,7 +375,8 @@ static int64_t copy_user_afs_path(struct task_control *task, uint64_t address,
     if (!user_range(task, address, length, false)) return -(int64_t)AETHER_SYSERR_EFAULT;
     const volatile char *source = (const volatile char *)(uintptr_t)address;
     for (uint64_t i = 0; i < length; ++i) {
-        if (!source[i]) return -(int64_t)AETHER_SYSERR_EINVAL;
+        if ((uint8_t)source[i] < 32u || (uint8_t)source[i] == 127u)
+            return -(int64_t)AETHER_SYSERR_EINVAL;
         output[i] = source[i];
     }
     output[length] = 0;
