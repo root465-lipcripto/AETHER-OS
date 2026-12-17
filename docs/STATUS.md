@@ -580,3 +580,16 @@ UEFI configurations. The resulting images and file contents were checked on
 the host. QEMU termination models an emulator crash. Physical power loss and
 real AMD hardware remain untested. Metadata lookup and staging reads still
 wait under the kernel lock.
+
+## 2026-12-17 — Resident AFS directory and inode metadata
+
+Mount now loads the bounded root directory and inode table into kernel memory.
+Lookups, listing, extent validation and write staging use these copies without
+issuing metadata reads. Journal completion publishes updated copies together
+with the allocation bitmap. Recovery rebuilds the cache from disk.
+
+The counted file-backed device test covers updates across inode-table blocks,
+cache visibility and remount. QEMU regression results are recorded in the
+storage and journal test suites. The cache reserves up to 512 KiB for inodes
+and 4 KiB for the directory. Mount and recovery still wait for device I/O.
+The mounted disk requires exclusive ownership.

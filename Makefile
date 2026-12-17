@@ -86,6 +86,7 @@ virtio-net-test:
 
 afs-test:
 	python3 tests/test_afs.py
+	python3 scripts/test-afs-metadata-cache.py
 
 .PHONY: editor-test
 .PHONY: desktop-test

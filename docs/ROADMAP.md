@@ -112,6 +112,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 ## Milestone 6 — Storage and system services
 
+- [x] Cache the bounded root directory and inode table after mount. Publish cache changes only after journal completion and rebuild after recovery.
 - [x] Suspend individual tasks during AFS data and journal writes and flushes. Preserve ordered publication and complete a prepared transaction after its caller exits.
 - [x] Specify AFS v1 on-disk layout before kernel writes; document that it is an initial, not yet frozen format.
 - [x] Implement host-side image formatting, inspection, and corruption tests before kernel writes are enabled.

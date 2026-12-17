@@ -1,0 +1,82 @@
+#include "afs.h"
+#include "virtio_blk.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static FILE *disk;
+static uint64_t sectors, reads, writes;
+static int fail_read;
+
+uint64_t aether_virtio_blk_sector_count(void) { return sectors; }
+bool aether_virtio_blk_flush_supported(void) { return true; }
+bool aether_virtio_blk_flush(void) { return true; }
+bool aether_virtio_blk_recover(void) { return true; }
+
+bool aether_virtio_blk_read_sectors(uint64_t sector, void *buffer, size_t count) {
+    ++reads;
+    if (fail_read || sector > sectors || count > sectors - sector) return false;
+    return fseek(disk, (long)(sector * 512), SEEK_SET) == 0 &&
+        fread(buffer, 512, count, disk) == count;
+}
+bool aether_virtio_blk_write_sectors(uint64_t sector, const void *buffer, size_t count) {
+    ++writes;
+    if (sector > sectors || count > sectors - sector) return false;
+    return fseek(disk, (long)(sector * 512), SEEK_SET) == 0 &&
+        fwrite(buffer, 512, count, disk) == count;
+}
+bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
+    (void)sector; (void)count;
+    return false;
+}
+
+static void check_file(const char *name, const char *expected) {
+    struct aether_afs_file file;
+    uint64_t before = reads, extent, generation;
+    assert(aether_afs_file_lookup(name, &file));
+    assert(aether_afs_read_extent(&file, &extent, &generation));
+    assert(reads == before);
+    char data[64] = {0};
+    uint32_t actual = 0;
+    assert(aether_afs_file_read(&file, 0, data, sizeof(data), &actual));
+    assert(actual == strlen(expected) && memcmp(data, expected, actual) == 0);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    disk = fopen(argv[1], "r+b");
+    assert(disk && fseek(disk, 0, SEEK_END) == 0);
+    long size = ftell(disk);
+    assert(size > 0 && size % 512 == 0);
+    sectors = (uint64_t)size / 512;
+    assert(aether_afs_mount());
+    uint64_t before = reads;
+    char listing[4096];
+    uint32_t length;
+    struct aether_afs_file missing;
+    assert(aether_afs_list(listing, sizeof(listing), &length) && length > 0);
+    assert(!aether_afs_file_lookup("missing", &missing));
+    check_file("file00", "");
+    check_file("file35", "");
+    assert(reads == before);
+    /* Inode 37 is in the second inode-table block. */
+    assert(aether_afs_file_write("file35", "first", 5));
+    assert(aether_afs_file_write("file34", "second", 6));
+    assert(aether_afs_file_write("newfile", "third", 5));
+    assert(reads == before && writes > 0);
+    check_file("file35", "first");
+    check_file("file34", "second");
+    check_file("newfile", "third");
+    assert(aether_afs_mount());
+    check_file("file35", "first");
+    check_file("file34", "second");
+    check_file("newfile", "third");
+    fail_read = 1;
+    assert(!aether_afs_mount() && !aether_afs_is_mounted());
+    fail_read = 0;
+    assert(aether_afs_mount());
+    check_file("newfile", "third");
+    assert(fclose(disk) == 0);
+    puts("AFS metadata cache, multi-block inode updates and remount passed");
+    return 0;
+}

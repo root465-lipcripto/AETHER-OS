@@ -32,8 +32,10 @@ kernel-owned cache. AFS requests the next block within a file's extent.
 Writes and flushes invalidate the cache after completing any outstanding
 request. A failed speculative read is discarded, so a later foreground read
 can issue its own request. A timeout or malformed completion still stops the
-device. Kernel-only requests and metadata lookup reads wait for completion while holding
-the kernel lock. Read-only and FLUSH features are negotiated.
+device. AFS caches its directory and inode table at mount, so ordinary
+metadata lookups and write staging do not issue device requests. Mount,
+recovery and kernel-only data requests still wait while holding the kernel
+lock. Read-only and FLUSH features are negotiated.
 AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
 and legacy 10-byte header are handled separately. Modern network devices can
