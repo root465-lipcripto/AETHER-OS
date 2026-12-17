@@ -58,7 +58,8 @@ device.
 ## Controls
 
 - `g` opens the address field. Enter submits and Escape cancels.
-- Enter an AFS root filename, `file:index.html`, or an `http://` URL.
+- Enter an AFS root filename, `file:index.html`, an `http://` URL or an
+  `https://` URL.
 - Click a link to follow it. Local links use root filenames. HTTP links support
   absolute, scheme-relative and relative references, query strings and fragments.
 - `b` goes back, `f` goes forward, and `r` reloads.
@@ -66,10 +67,15 @@ device.
 - `q` closes the browser.
 
 HTTP supports hostnames resolved through the system's advertised IPv6 DNS
-servers and bracketed IPv6 literals, with an optional port. The default port
-is 80. HTTPS, redirects, authentication and compressed responses are not
-implemented. Use HTTP only for content that does not require confidentiality
-or authenticated origin.
+servers and bracketed IPv6 literals, with an optional port. The default ports
+are 80 for HTTP and 443 for HTTPS. HTTPS currently accepts DNS names only.
+It requires a supported `tls-roots.atb` file in AFS, a valid system clock and
+the kernel random source. See [TLS protocol components](TLS_PROTOCOL.md) for
+the restricted certificate profile and provisioning instructions. HTTPS fails
+closed when authentication fails. No public roots are installed by default.
+Redirects, HTTP authentication and compressed responses are not implemented.
+Use HTTP only for content that does not require confidentiality or
+authenticated origin.
 
 ## Rendering scope
 
@@ -100,6 +106,9 @@ documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6
 DNS peer, fetches an HTTP page, checks framebuffer colors, resizes the window
 and closes the browser. Physical AMD hardware remains unverified.
+
+`make https-browser-qemu-test` repeats the graphical flow with a live TLS
+peer and a temporary, explicitly provisioned test CA.
 
 The HTML processing model and default element presentation were informed by
 the [HTML parsing standard](https://html.spec.whatwg.org/multipage/parsing.html)

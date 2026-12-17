@@ -245,21 +245,99 @@ bool aether_tls13_client_finish(struct aether_tls13_client *c,
     aether_crypto_clear(message,sizeof(message)); aether_crypto_clear(hash,sizeof(hash));
     if (!ok) return fail(c);
     aether_crypto_clear(c->client_handshake,32); aether_crypto_clear(c->server_handshake,32);
-    aether_crypto_clear(c->main_secret,32); aether_crypto_clear(c->client_application,32);
-    aether_crypto_clear(c->server_application,32); aether_crypto_clear(c->message,sizeof(c->message));
+    aether_crypto_clear(c->main_secret,32); aether_crypto_clear(c->message,sizeof(c->message));
     c->state=AETHER_TLS13_CONNECTED; return true;
 }
 bool aether_tls13_client_write(struct aether_tls13_client *c, const void *data,
     size_t length, uint8_t *record, size_t capacity, size_t *record_length) {
-    return c && c->state==AETHER_TLS13_CONNECTED &&
+    return c && c->state==AETHER_TLS13_CONNECTED && !c->update_pending && !c->sent_close &&
         aether_tls13_record_seal(&c->tx,AETHER_TLS13_APPLICATION,data,length,0,
                                  record,capacity,record_length);
 }
+static bool update_secret(uint8_t secret[32], struct aether_tls13_record *record) {
+    uint8_t next[32];
+    bool ok=aether_tls13_traffic_update(secret,next) && aether_tls13_record_init(record,next);
+    if (ok) copy(secret,next,32);
+    aether_crypto_clear(next,sizeof(next));
+    return ok;
+}
+static bool ticket_valid(const uint8_t *p, size_t n) {
+    /* Ticket lifetime, age add, nonce, ticket and extension vectors. Tickets
+       are discarded because this client does not offer resumption. */
+    if (n<13) return false;
+    size_t at=8, nonce=p[at++];
+    if (nonce>n-at) return false;
+    at+=nonce;
+    if (n-at<2) return false;
+    size_t ticket=u16(p+at); at+=2;
+    if (!ticket || ticket>n-at) return false;
+    at+=ticket;
+    if (n-at<2 || u16(p+at)!=n-at-2) return false;
+    at+=2;
+    while (at<n) {
+        if (n-at<4) return false;
+        size_t size=u16(p+at+2); at+=4;
+        if (size>n-at) return false;
+        at+=size;
+    }
+    return true;
+}
+static bool post_handshake(struct aether_tls13_client *c, const uint8_t *p, size_t n) {
+    while (n) {
+        size_t target=c->expected ? c->expected : 4u, take=target-c->used;
+        if (take>n) take=n;
+        copy(c->message+c->used,p,take); c->used+=take; p+=take; n-=take;
+        if (!c->expected && c->used==4) {
+            size_t body=u24(c->message+1);
+            if (body>AETHER_TLS13_HANDSHAKE_MAX) return false;
+            c->expected=body+4;
+        }
+        if (c->expected && c->used==c->expected) {
+            uint8_t type=c->message[0]; size_t size=c->expected-4;
+            if (type==4) {
+                if (!ticket_valid(c->message+4,size)) return false;
+            } else if (type==24) {
+                /* Key changes must coincide with a record boundary. */
+                if (size!=1 || c->message[4]>1 || n || c->update_pending ||
+                    !update_secret(c->server_application,&c->rx)) return false;
+                c->update_pending=c->message[4]!=0;
+            } else return false;
+            c->used=c->expected=0;
+        }
+    }
+    return true;
+}
 bool aether_tls13_client_read(struct aether_tls13_client *c, uint8_t *record,
     size_t length, size_t *content_length) {
-    if (!c || c->state!=AETHER_TLS13_CONNECTED) return false;
-    uint8_t type;
-    if (!aether_tls13_record_open(&c->rx,record,length,&type,content_length) ||
-        type!=AETHER_TLS13_APPLICATION) return fail(c);
+    if (!c || c->state!=AETHER_TLS13_CONNECTED || c->peer_closed || !content_length) return false;
+    uint8_t type; size_t size;
+    if (!aether_tls13_record_open(&c->rx,record,length,&type,&size)) return fail(c);
+    *content_length=0;
+    if (type==AETHER_TLS13_HANDSHAKE) {
+        if (!post_handshake(c,record+5,size)) return fail(c);
+    } else if (type==AETHER_TLS13_ALERT) {
+        if (c->used || size!=2 || record[5]!=1 || record[6]!=0) return fail(c);
+        c->peer_closed=true;
+    } else if (type==AETHER_TLS13_APPLICATION) {
+        if (c->used) return fail(c);
+        *content_length=size;
+    } else return fail(c);
     return true;
+}
+bool aether_tls13_client_control(struct aether_tls13_client *c, uint8_t *record,
+    size_t capacity, size_t *length) {
+    static const uint8_t update[]={24,0,0,1,0};
+    if (!c || c->state!=AETHER_TLS13_CONNECTED || !c->update_pending || c->sent_close) return false;
+    if (!aether_tls13_record_seal(&c->tx,AETHER_TLS13_HANDSHAKE,update,sizeof(update),0,
+                                  record,capacity,length)) return false;
+    if (!update_secret(c->client_application,&c->tx)) return fail(c);
+    c->update_pending=false; return true;
+}
+bool aether_tls13_client_close(struct aether_tls13_client *c, uint8_t *record,
+    size_t capacity, size_t *length) {
+    static const uint8_t alert[]={1,0};
+    if (!c || c->state!=AETHER_TLS13_CONNECTED || c->sent_close) return false;
+    if (!aether_tls13_record_seal(&c->tx,AETHER_TLS13_ALERT,alert,sizeof(alert),0,
+                                  record,capacity,length)) return false;
+    c->sent_close=true; aether_tls13_record_clear(&c->tx); return true;
 }

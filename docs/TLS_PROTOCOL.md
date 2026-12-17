@@ -1,7 +1,8 @@
 # TLS 1.3 cryptographic components
 
 AETHER contains a freestanding TLS 1.3 client and its cryptographic components.
-The browser still supports plain HTTP only.
+The browser can retrieve HTTPS pages when an operator has provisioned a
+supported trust bundle in AFS.
 
 ## Implemented components
 
@@ -21,6 +22,9 @@ The browser still supports plain HTTP only.
   sends the client Finished and exchanges application records. The client
   requires caller-provided certificate-chain and RSA-PSS signature verification
   callbacks. Authentication failure clears the client state.
+- The connected client processes bounded session tickets without retaining
+  them, handles requested key updates and recognizes authenticated close
+  notifications. The browser carries records over the IPv6 TCP service.
 - Native RSA public signature verification for PKCS #1 v1.5 with SHA-256
   and RSA-PSS with SHA-256 and a 32-byte salt. Supported keys have exponent
   65537 and 2048, 3072 or 4096 bits.
@@ -54,11 +58,10 @@ processing. It has not undergone independent security review. See the
 [RSA specification](https://www.rfc-editor.org/rfc/rfc8017.html) and
 [TLS service identity rules](https://www.rfc-editor.org/rfc/rfc9525.html).
 The client supports a single cipher suite and key exchange. It does not
-support HelloRetryRequest, PSK, early data, resumption, client certificates,
-post-handshake messages or alerts.
-The browser has no HTTPS transport integration yet. Do not enable HTTPS until
-the trust provisioning, transport and security review work is complete.
-Independent security review and timing analysis remain necessary.
+support HelloRetryRequest, PSK, early data, resumption or client certificates.
+Only NewSessionTicket, KeyUpdate and close_notify are handled after the
+handshake. Independent security review and timing analysis remain necessary
+before use as a general-purpose secure browser.
 
 ## Verification
 
@@ -83,11 +86,17 @@ the optional `cryptography` package. The test independently verifies a
 generated CA and leaf certificate and the RSA-PSS handshake signature, then
 checks them with the native verifier.
 Tests cover a successful exchange, fragmented messages, wrong hostname,
-rejected signature and altered records. `make tls-client-qemu-test` replays
+rejected signature, altered records and independently encoded post-handshake
+records. `make tls-client-qemu-test` replays
 the authenticated exchange in a freestanding AEX under BIOS and UEFI with
 one and four virtual CPUs. The AEX reads the test trust bundle from AFS,
 obtains UTC from the kernel and verifies the chain and handshake signature
 using the native code. Network traffic is replayed from the host exchange.
+
+`make https-browser-qemu-test` boots the graphical browser with a temporary
+test CA in AFS. An OpenSSL-backed peer exchanges live TLS records over the
+isolated IPv6 fixture. The test checks the rendered page after authentication.
+The temporary CA is removed with the test directory.
 
 ## Provisioning a trust bundle
 

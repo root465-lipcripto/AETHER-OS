@@ -35,6 +35,7 @@ static bool editing, mouse_down;
 static char address_input[ADDRESS];
 static size_t input_length;
 static const char *status_line="G GO  B BACK  F FORWARD  J/K SCROLL  Q CLOSE";
+static const char *load_error;
 static const char home[] =
     "<html><head><title>AETHER Web</title><style>"
     "h1 { color: #1859a9 } .note { color: #486a87 }"
@@ -42,7 +43,7 @@ static const char home[] =
     "<p>Welcome to the native AETHER document browser.</p>"
     "<p>Open a local HTML document with <b>G</b>, then enter "
     "<a href='file:index.html'>index.html</a> or another AFS root filename.</p>"
-    "<p class='note'>HTTP addresses require the network service. HTTPS is not supported yet.</p>"
+    "<p class='note'>Network pages require IPv6. HTTPS requires a provisioned trust bundle.</p>"
     "<p class='note'>Use J/K to scroll, B/F for history, R to reload, "
     "and Q to close. Links can be clicked.</p>"
     "</body></html>";
@@ -133,12 +134,13 @@ static void clamp_scroll(void) {
 /* Addresses use the flat AFS namespace. A fragment selects an element ID. */
 static bool normalize(const char *input, char out[ADDRESS]) {
     if (same(input,"home:")) { copy(out,ADDRESS,"home:"); return true; }
-    if (prefix(input,"http://")) {
+    if (prefix(input,"http://") || prefix(input,"https://")) {
         struct aether_browser_url parsed;
         if (!aether_browser_http_url(input,&parsed)) return false;
         copy(out,ADDRESS,input); return true;
     }
-    if (history_count && prefix(history[history_at].address,"http://") &&
+    if (history_count && (prefix(history[history_at].address,"http://") ||
+        prefix(history[history_at].address,"https://")) &&
         !prefix(input,"file:"))
         return aether_browser_http_resolve(history[history_at].address,input,out);
     const char *s=prefix(input,"file:") ? input+5 : input;
@@ -201,9 +203,22 @@ static bool fetch_network(const struct aether_browser_url *url, uint8_t *body, s
     struct aether_http_response response;
     enum aether_http_result result;
     do {
-        result=aether_http_get_ipv6(network,address,port,url->port,url->authority,url->target,
-                                    1000,body,AETHER_HTML_SOURCE_MAX,&response);
+        if (url->secure)
+            result=aether_https_get_ipv6(network,address,port,url->port,url->host,url->authority,
+                                         url->target,3000,body,AETHER_HTML_SOURCE_MAX,&response);
+        else
+            result=aether_http_get_ipv6(network,address,port,url->port,url->authority,url->target,
+                                        1000,body,AETHER_HTML_SOURCE_MAX,&response);
         if (result==AETHER_HTTP_OK) break;
+        if (result==AETHER_HTTP_NO_TRUST) {
+            load_error="HTTPS requires a valid trust bundle and system clock."; return false;
+        }
+        if (result==AETHER_HTTP_TLS) {
+            load_error="HTTPS authentication or protocol check failed."; return false;
+        }
+        if (result==AETHER_HTTP_NO_ENTROPY) {
+            load_error="Network security requires a random source."; return false;
+        }
         if (result!=AETHER_HTTP_TRANSPORT && result!=AETHER_HTTP_BUSY) return false;
         (void)aether_call0(AETHER_SYS_YIELD);
     } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-start<1500);
@@ -243,7 +258,7 @@ static bool load_page(const char *address, uint32_t *anchor) {
     if (same(address,"home:")) {
         n=sizeof(home)-1u;
         for (size_t i=0; i<n; ++i) scratch->source[i]=(uint8_t)home[i];
-    } else if (prefix(address,"http://")) {
+    } else if (prefix(address,"http://") || prefix(address,"https://")) {
         if (!aether_browser_http_url(address,&url) || !fetch_http(&url,scratch->source,&n)) return false;
         fragment=url.fragment;
     } else {
@@ -276,8 +291,12 @@ static bool load_page(const char *address, uint32_t *anchor) {
 }
 static bool navigate(const char *target, bool record) {
     char address[ADDRESS]; uint32_t anchor=0;
-    if (!normalize(target,address)) { status_line="Unsupported address. Use a root AFS filename."; return false; }
-    if (!load_page(address,&anchor)) { status_line="Cannot open document or document exceeds limits."; return false; }
+    load_error=0;
+    if (!normalize(target,address)) { status_line="Unsupported address or URL."; return false; }
+    if (!load_page(address,&anchor)) {
+        status_line=load_error ? load_error : "Cannot open document or document exceeds limits.";
+        return false;
+    }
     struct page *old=page; page=scratch; scratch=old;
     if (record) {
         if (history_count) history[history_at].scroll=scroll_line;

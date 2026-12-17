@@ -15,7 +15,14 @@ int main(void) {
     assert(!aether_browser_http_url("http://user@example.test/",&u));
     assert(!aether_browser_http_url("http://example.test:65536/",&u));
     assert(!aether_browser_http_url("http://example.test/a%2",&u));
-    assert(!aether_browser_http_url("https://example.test/",&u));
+    assert(aether_browser_http_url("https://example.test/",&u) && u.secure && u.port==443);
+    assert(!aether_browser_http_url("https://[::1]/",&u));
+    assert(aether_browser_http_resolve("https://example.test/a/b","../next",out));
+    assert(!strcmp(out,"https://example.test/next"));
+    assert(aether_browser_http_resolve("https://example.test/a","//other.test/x",out));
+    assert(!strcmp(out,"https://other.test/x"));
+    assert(aether_browser_http_resolve("https://example.test/a","http://other.test/",out));
+    assert(!strcmp(out,"http://other.test/"));
     assert(aether_browser_http_resolve("http://example.test/a/b?x=1","next#id",out));
     assert(!strcmp(out,"http://example.test/a/next#id"));
     assert(aether_browser_http_resolve("http://example.test/a/b?x=1","#id",out));

@@ -14,13 +14,14 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
   with the host TLS server. A restricted native RSA/X.509 verifier checks
   ordered certificate chains and DNS identities using provisioned roots.
   QEMU replays a host exchange with an AFS trust bundle and the kernel UTC
-  clock. Browser HTTPS integration and an independent security review remain open.
+  clock. The browser supports the restricted HTTPS profile with a provisioned
+  trust bundle. An independent security review remains open.
 
-- [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP pages
+- [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP and HTTPS pages
   through IPv6 DNS and TCP. Its bounded HTML and CSS renderer supports links,
   history, scrolling and fragment navigation. The compositor supports larger
   resizable windows and batched bitmap drawing. The browser is an early
-  document viewer without HTTPS, JavaScript or image rendering.
+  document viewer without JavaScript or image rendering.
 
 - C AEX programs support initialized and zero-filled local-exec thread-local
   storage. The runtime creates a separate block per thread and the kernel
@@ -326,8 +327,9 @@ exchanges to release their slots.
 Host tests cover fragmented input, malformed messages and request validation.
 BIOS and UEFI QEMU tests check an independent peer, out-of-order delivery,
 chunked and fixed responses, invalid framing, size limits and timeout cleanup.
-The client uses a resolved IPv6 address. TLS, redirects and connection reuse
-remain unimplemented. See [HTTP.md](HTTP.md).
+The plain HTTP client uses a resolved IPv6 address. The browser also provides
+an authenticated HTTPS transport as described in [TLS protocol components](TLS_PROTOCOL.md).
+Redirects and connection reuse remain unimplemented. See [HTTP.md](HTTP.md).
 
 ## 2026-12-17 — Windowed text editor
 

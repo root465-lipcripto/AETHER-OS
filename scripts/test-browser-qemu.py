@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
+import argparse
 import struct
 import subprocess
 import sys
@@ -28,16 +30,29 @@ def require(condition,message):
     if not condition: raise AssertionError(message)
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--https",action="store_true",help="exercise authenticated TLS with a temporary CA")
+    args=parser.parse_args()
     with tempfile.TemporaryDirectory(dir=ROOT/"build",prefix="browser-") as tmp:
         work=Path(tmp)
         (work/"index.html").write_text(
             "<p><a href='about.html#section'>Open local</a></p>")
+        scheme="https" if args.https else "http"
         (work/"about.html").write_text(
             "<h1 id='section' style='color:#14a03c'>Local</h1>"
-            "<p><a href='http://example.test:8080/page'>Open remote</a></p>")
+            f"<p><a href='{scheme}://example.test:8080/page'>Open remote</a></p>")
         subprocess.run([sys.executable,ROOT/"scripts/build-desktop-image.py",
                         "--output",work/"afs.raw","--web-root",work],
                        check=True,stdout=subprocess.DEVNULL)
+        if args.https:
+            sys.path.insert(0,str(ROOT/"tests"))
+            from tls_fixture import make_certificates
+            from cryptography.hazmat.primitives import serialization
+            ca,cert,key=make_certificates(work,"example.test")
+            der=ca.public_bytes(serialization.Encoding.DER)
+            bundle=work/"tls-roots.atb"
+            bundle.write_bytes(b"ATB1\x00\x01\x00\x00"+len(der).to_bytes(3,"big")+der)
+            afs.put_file(work/"afs.raw","tls-roots.atb",bundle)
         shutil.copyfile(screen.OVMF_VARS,work/"vars.fd")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1",0)); listener.listen(1); listener.settimeout(15)
@@ -145,7 +160,8 @@ def main():
                                     except TimeoutError: break
                                 print("Browser serial:",repr(output[-5000:]),flush=True)
                                 raise
-                            serve_http(connection)
+                            if args.https: serve_https(connection,cert,key)
+                            else: serve_http(connection)
                             deadline=time.monotonic()+30
                             while not color_present((192,32,48)):
                                 if time.monotonic()>deadline:
@@ -170,7 +186,8 @@ def main():
                             require(color_present((192,32,48)),"document lost after resize")
                             action("send-key",{"keys":[{"type":"qcode","data":"q"}],"hold-time":80})
                             wait(b"AETHER BROWSER CLOSED")
-                            print("UEFI: browser links, history, IPv6 DNS/HTTP, rendering, resize and shutdown verified")
+                            protocol="HTTPS" if args.https else "HTTP"
+                            print(f"UEFI: browser links, history, IPv6 DNS/{protocol}, rendering, resize and shutdown verified")
                 finally:
                     proc.terminate()
                     try: proc.wait(timeout=3)
@@ -204,7 +221,7 @@ def serve_dns(connection):
     struct.pack_into("!H",header,4,len(udp)); header[8:24],header[24:40]=server,local
     net.frame_write(connection,net.MAC+mac+b"\x86\xdd"+header+udp)
 
-def serve_http(connection):
+def tcp_peer(connection):
     local=ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
     peer=ipaddress.IPv6Address("2001:db8:1::1").packed
     mac=bytes.fromhex("020000000001")
@@ -222,6 +239,7 @@ def serve_http(connection):
             tcp=f[54:]; size=(tcp[12]>>4)*4
             require(size>=20 and not net.checksum(local+peer+struct.pack("!I3xB",len(tcp),6)+tcp),"TCP checksum")
             port,dst,seq=struct.unpack_from("!HHI",tcp)
+            receive.last_ack=struct.unpack_from("!I",tcp,8)[0]
             require(dst==8080,"TCP destination")
             return port,seq,tcp[13],tcp[size:]
     def send(port,seq,ack,flags,data=b""):
@@ -236,6 +254,10 @@ def serve_http(connection):
         if flags&2: break
     client=(seq+1)&0xffffffff; remote=90000
     send(port,remote,client,0x12)
+    return receive,send,port,client,remote
+
+def serve_http(connection):
+    receive,send,port,client,remote=tcp_peer(connection)
     request=bytearray()
     while not request.endswith(b"\r\n\r\n"):
         p,seq,flags,data=receive()
@@ -252,6 +274,69 @@ def serve_http(connection):
         p,seq,flags,data=receive()
         if p==port and flags&1:
             send(port,remote+1+len(response),seq+1,0x11); break
+
+def serve_https(connection,cert,key):
+    """OpenSSL MemoryBIO peer over the same isolated Ethernet fixture."""
+    receive,send,port,client,remote=tcp_peer(connection)
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version=context.maximum_version=ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(cert,key)
+    incoming,outgoing=ssl.MemoryBIO(),ssl.MemoryBIO()
+    tls=context.wrap_bio(incoming,outgoing,server_side=True)
+    received=bytearray()
+    request=bytearray()
+    queued=bytearray()
+    sent=acked=remote+1
+    handshake=False
+    responded=False
+    while True:
+        p,seq,flags,data=receive()
+        if p!=port: continue
+        if flags&4: raise AssertionError("TCP reset during TLS")
+        if flags&1:
+            send(port,sent,client+len(received)+1,0x11)
+            require(responded,"TLS connection closed before response")
+            return
+        if data:
+            offset=(seq-client)&0xffffffff
+            require(offset<=len(received),"out of order TLS data")
+            fresh=data[min(len(data),len(received)-offset):]
+            received.extend(fresh)
+            if fresh:
+                incoming.write(fresh)
+                try:
+                    if not handshake:
+                        tls.do_handshake()
+                        handshake=True
+                    if handshake and not responded:
+                        while True:
+                            part=tls.read(4096)
+                            if not part: break
+                            request.extend(part)
+                            if b"\r\n\r\n" in request:
+                                require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTPS request")
+                                body=b"<p style='color:#c02030'>Remote document</p>"
+                                response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
+                                tls.write(response)
+                                responded=True
+                                break
+                except ssl.SSLWantReadError: pass
+                if outgoing.pending: queued.extend(outgoing.read())
+        # The guest advertises a bounded receive window. Send one segment at a time.
+        if data:
+            send(port,sent,client+len(received),0x10)
+        if sent==acked and queued:
+            part=bytes(queued[:1000]); del queued[:len(part)]
+            send(port,sent,client+len(received),0x18,part)
+            sent+=len(part)
+        # ACKs are exposed by tcp_peer for flow control.
+        ack=receive.last_ack
+        if ack is not None and ack>acked and ack<=sent:
+            acked=ack
+            if sent==acked and queued:
+                part=bytes(queued[:1000]); del queued[:len(part)]
+                send(port,sent,client+len(received),0x18,part)
+                sent+=len(part)
 
 if __name__=="__main__":
     main()

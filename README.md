@@ -101,7 +101,7 @@ Do not write either image to a physical disk or attempt to install it on a compu
 
 - The kernel and AETHER services are original project code; standards such as x86-64, BIOS/UEFI, PCIe, ACPI, Ethernet, IP, and HTTP are compatibility contracts, not borrowed operating-system implementations.
 - The UEFI executable will necessarily use the PE/COFF container understood by UEFI firmware. That format does not make it a Windows program.
-- [AETHER Web](docs/BROWSER.md) opens local HTML files and fetches HTTP documents over IPv6. Its native renderer supports a bounded subset of HTML and CSS. TLS, JavaScript, images, full web compatibility, native graphics drivers and a general-purpose desktop remain open.
+- [AETHER Web](docs/BROWSER.md) opens local HTML files and fetches HTTP and restricted-profile HTTPS documents over IPv6. HTTPS requires an operator-provisioned trust bundle. Its native renderer supports a bounded subset of HTML and CSS. Broader TLS compatibility, independent security review, JavaScript, images, native graphics drivers and a general-purpose desktop remain open.
 - The proposed component names and format names remain provisional until their specifications and implementations stabilize.
 - A project license has not been selected yet.
 

@@ -32,7 +32,7 @@ size_t aether_http_get_request(const char *authority, const char *target,
 enum aether_http_result {
     AETHER_HTTP_OK, AETHER_HTTP_BAD_ARGUMENT, AETHER_HTTP_TRANSPORT,
     AETHER_HTTP_TIMEOUT, AETHER_HTTP_BAD_RESPONSE, AETHER_HTTP_TOO_LARGE,
-    AETHER_HTTP_BUSY, AETHER_HTTP_NO_ENTROPY
+    AETHER_HTTP_BUSY, AETHER_HTTP_NO_ENTROPY, AETHER_HTTP_TLS, AETHER_HTTP_NO_TRUST
 };
 struct aether_http_response { unsigned status; size_t length; };
 /* One HTTP/1.1 GET over IPv6 TCP. No redirects, TLS, or decompression.
@@ -40,4 +40,10 @@ struct aether_http_response { unsigned status; size_t length; };
 enum aether_http_result aether_http_get_ipv6(uint64_t service, const uint8_t address[16],
     uint16_t local_port, uint16_t remote_port, const char *authority, const char *target,
     uint64_t timeout, uint8_t *body, size_t capacity, struct aether_http_response *response);
+/* HTTPS uses the provisioned AFS trust bundle and the system UTC clock.
+   hostname is a DNS name used for SNI and certificate verification. */
+enum aether_http_result aether_https_get_ipv6(uint64_t service, const uint8_t address[16],
+    uint16_t local_port, uint16_t remote_port, const char *hostname, const char *authority,
+    const char *target, uint64_t timeout, uint8_t *body, size_t capacity,
+    struct aether_http_response *response);
 #endif

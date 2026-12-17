@@ -91,7 +91,7 @@ editor-test:
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/editor_buffer.c tests/test_editor.c -o build/test-editor
 	./build/test-editor
 
-.PHONY: html-test browser-qemu-test
+.PHONY: html-test browser-qemu-test https-browser-qemu-test
 .PHONY: crypto-test crypto-qemu-test
 .PHONY: tls-client-test tls-client-qemu-test
 .PHONY: x509-test
@@ -113,7 +113,7 @@ x509-test:
 
 tls-client-test:
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace $(CRYPTO_SOURCES) userspace/tls13_client.c userspace/rsa_verify.c userspace/x509_verify.c -o build/libaether-tls-client-test.so
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace $(CRYPTO_SOURCES) userspace/tls13_client.c userspace/rsa_verify.c userspace/x509_verify.c tests/tls13_client_support.c -o build/libaether-tls-client-test.so
 	python3 tests/test_tls13_client.py
 
 tls-client-qemu-test: build uefi-build tls-client-test
@@ -138,6 +138,9 @@ html-test:
 
 browser-qemu-test: uefi-build html-test
 	python3 scripts/test-browser-qemu.py
+
+https-browser-qemu-test: uefi-build html-test
+	python3 scripts/test-browser-qemu.py --https
 
 aex-test:
 	python3 tests/test_aex.py

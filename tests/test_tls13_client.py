@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Interoperate with the host OpenSSL-backed TLS server. Test trust is pinned."""
 import ctypes as c
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import hmac
 from pathlib import Path
@@ -12,11 +12,12 @@ import unittest
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from x509_support import initialize
+from tls_fixture import make_certificates
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,10 +37,14 @@ for name, args in {
     "finish": [ptr, ptr, size, ptr],
     "write": [ptr, ptr, size, ptr, size, ptr],
     "read": [ptr, ptr, size, ptr],
+    "control": [ptr, ptr, size, ptr],
+    "close": [ptr, ptr, size, ptr],
 }.items():
     fn = getattr(lib, "aether_tls13_client_" + name)
     fn.argtypes, fn.restype = args, c.c_bool
 lib.aether_tls13_client_clear.argtypes = [ptr]
+lib.test_tls13_connected.argtypes = [ptr, ptr, ptr]
+lib.test_tls13_connected.restype = c.c_bool
 
 
 def buf(data):
@@ -109,34 +114,6 @@ class FragmentHandshake:
         return result
 
 
-def make_certificates(directory):
-    now = datetime.now(timezone.utc)
-    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AETHER test CA")])
-    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost.test")])
-    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
-          .public_key(ca_key.public_key()).serial_number(1)
-          .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=2))
-          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-          .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
-              key_encipherment=False, data_encipherment=False, key_agreement=False,
-              key_cert_sign=True, crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
-          .sign(ca_key, hashes.SHA256()))
-    leaf = (x509.CertificateBuilder().subject_name(leaf_name).issuer_name(ca_name)
-            .public_key(leaf_key.public_key()).serial_number(2)
-            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost.test")]), critical=False)
-            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .sign(ca_key, hashes.SHA256()))
-    cert = directory / "chain.pem"
-    key = directory / "key.pem"
-    cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM) + ca.public_bytes(serialization.Encoding.PEM))
-    key.write_bytes(leaf_key.private_bytes(serialization.Encoding.PEM,
-                    serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    key.chmod(0o600)
-    return ca, cert, key
 
 
 class ClientTest(unittest.TestCase):
@@ -312,6 +289,57 @@ class ClientTest(unittest.TestCase):
         for mode in ("hello", "cipher"):
             with self.subTest(mode=mode):
                 self.assertFalse(self.exchange(tamper=mode)[0])
+
+    def test_post_handshake_and_key_update(self):
+        tx, rx = bytes(range(32)), bytes(range(32, 64))
+        client = c.create_string_buffer(40000)
+        self.assertTrue(lib.test_tls13_connected(client, buf(tx), buf(rx)))
+        out, written = c.create_string_buffer(16406), size()
+
+        def nonce(secret, seq):
+            iv = expand_label(secret, b"iv", b"", 12)
+            return bytes(a ^ b for a, b in zip(iv, seq.to_bytes(12, "big")))
+
+        def seal(secret, seq, kind, data):
+            cipher = ChaCha20Poly1305(expand_label(secret, b"key", b"", 32))
+            plain = data + bytes([kind])
+            header = b"\x17\x03\x03" + (len(plain)+16).to_bytes(2, "big")
+            return header + cipher.encrypt(nonce(secret, seq), plain, header)
+
+        def read(record):
+            data = buf(record)
+            ok = lib.aether_tls13_client_read(client, data, len(record), c.byref(written))
+            return ok, data.raw[5:5+written.value] if ok else b""
+
+        try:
+            ticket = bytes(8) + b"\x00\x00\x01T\x00\x00"
+            message = b"\x04" + len(ticket).to_bytes(3, "big") + ticket
+            self.assertEqual(read(seal(rx, 0, 22, message[:3])), (True, b""))
+            self.assertEqual(read(seal(rx, 1, 22, message[3:])), (True, b""))
+            self.assertEqual(read(seal(rx, 2, 22, b"\x18\x00\x00\x01\x01")), (True, b""))
+            self.assertFalse(lib.aether_tls13_client_write(
+                client, buf(b"x"), 1, out, len(out), c.byref(written)))
+            self.assertTrue(lib.aether_tls13_client_control(client, out, len(out), c.byref(written)))
+            control = out.raw[:written.value]
+            cipher = ChaCha20Poly1305(expand_label(tx, b"key", b"", 32))
+            self.assertEqual(cipher.decrypt(nonce(tx, 0), control[5:], control[:5]),
+                             b"\x18\x00\x00\x01\x00\x16")
+            rx = expand_label(rx, b"traffic upd", b"", 32)
+            tx = expand_label(tx, b"traffic upd", b"", 32)
+            self.assertEqual(read(seal(rx, 0, 23, b"hello")), (True, b"hello"))
+            self.assertTrue(lib.aether_tls13_client_write(
+                client, buf(b"reply"), 5, out, len(out), c.byref(written)))
+            record = out.raw[:written.value]
+            cipher = ChaCha20Poly1305(expand_label(tx, b"key", b"", 32))
+            self.assertEqual(cipher.decrypt(nonce(tx, 0), record[5:], record[:5]), b"reply\x17")
+            self.assertEqual(read(seal(rx, 1, 21, b"\x01\x00")), (True, b""))
+            self.assertFalse(read(seal(rx, 2, 23, b"late"))[0])
+            self.assertTrue(lib.aether_tls13_client_close(client, out, len(out), c.byref(written)))
+            record = out.raw[:written.value]
+            self.assertEqual(cipher.decrypt(nonce(tx, 1), record[5:], record[:5]), b"\x01\x00\x15")
+            self.assertFalse(lib.aether_tls13_client_close(client, out, len(out), c.byref(written)))
+        finally:
+            lib.aether_tls13_client_clear(client)
 
 
 if __name__ == "__main__":

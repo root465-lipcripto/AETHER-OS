@@ -189,11 +189,13 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a restricted native RSA/X.509 verifier, DNS identity checks and
   provisioned trust bundles. Test against an independent TLS server and in QEMU.
 - [x] Read the boot RTC and expose UTC to applications. See [Clock](CLOCK.md).
-- Extend certificate algorithm and path support, review the cryptography
-  independently and integrate authenticated TLS into the browser transport.
+- [x] Integrate the restricted authenticated TLS profile into the browser
+  transport and verify a live HTTPS exchange in QEMU.
+- Extend certificate algorithm and path support and review the cryptography
+  independently before general-purpose use.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP conformance, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
+**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP and TLS conformance, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 

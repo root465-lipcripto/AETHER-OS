@@ -53,9 +53,9 @@ static bool hostname(const char *s,size_t n) {
     return label && s[n-1]!='-';
 }
 bool aether_browser_http_url(const char *text,struct aether_browser_url *u) {
-    if (!text || !u || !prefix(text,"http://") || len(text)>=AETHER_BROWSER_URL_MAX) return false;
-    *u=(struct aether_browser_url){0}; u->port=80;
-    const char *s=text+7,*a=s;
+    if (!text || !u || (!prefix(text,"http://") && !prefix(text,"https://")) || len(text)>=AETHER_BROWSER_URL_MAX) return false;
+    *u=(struct aether_browser_url){0}; u->secure=prefix(text,"https://"); u->port=u->secure ? 443 : 80;
+    const char *s=text+(u->secure ? 8 : 7),*a=s;
     while (*s && *s!='/' && *s!='?' && *s!='#') ++s;
     size_t auth=(size_t)(s-a);
     if (!auth || auth>=sizeof(u->authority)) return false;
@@ -63,7 +63,7 @@ bool aether_browser_http_url(const char *text,struct aether_browser_url *u) {
     const char *port=0; size_t host_len;
     if (*a=='[') {
         size_t j=1; while (j<auth && a[j]!=']') ++j;
-        if (j==auth || j<=1 || !ipv6(a+1,j-1,u->address)) return false;
+        if (u->secure || j==auth || j<=1 || !ipv6(a+1,j-1,u->address)) return false;
         u->literal=true; host_len=j-1;
         for (size_t k=0; k<host_len; ++k) u->host[k]=a[k+1];
         if (j+1<auth) { if (a[j+1]!=':') return false; port=a+j+2; }
@@ -106,13 +106,13 @@ bool aether_browser_http_url(const char *text,struct aether_browser_url *u) {
 bool aether_browser_http_resolve(const char *base,const char *ref,char out[AETHER_BROWSER_URL_MAX]) {
     struct aether_browser_url b,check;
     if (!base || !ref || !out || !aether_browser_http_url(base,&b)) return false;
-    if (prefix(ref,"http://")) {
+    if (prefix(ref,"http://") || prefix(ref,"https://")) {
         if (!aether_browser_http_url(ref,&check)) return false;
         size_t n=len(ref); for (size_t i=0; i<=n; ++i) out[i]=ref[i]; return true;
     }
     if (prefix(ref,"//")) {
-        if (len(ref)+7>=AETHER_BROWSER_URL_MAX) return false;
-        const char *scheme="http://"; size_t i=0;
+        if (len(ref)+(b.secure ? 6u : 5u)>=AETHER_BROWSER_URL_MAX) return false;
+        const char *scheme=b.secure ? "https:" : "http:"; size_t i=0;
         while (scheme[i]) { out[i]=scheme[i]; ++i; }
         for (size_t j=0;;++j) { out[i+j]=ref[j]; if (!ref[j]) break; }
         return aether_browser_http_url(out,&check);
@@ -156,7 +156,7 @@ bool aether_browser_http_resolve(const char *base,const char *ref,char out[AETHE
     while (pos<n) normalized[used++]=path[pos++];
     if (used>=sizeof(normalized)) return false;
     normalized[used]=0;
-    size_t at=0; const char *scheme="http://";
+    size_t at=0; const char *scheme=b.secure ? "https://" : "http://";
     while (scheme[at]) { out[at]=scheme[at]; ++at; }
     for (size_t j=0; b.authority[j]; ++j) {
         if (at+1>=AETHER_BROWSER_URL_MAX) return false;

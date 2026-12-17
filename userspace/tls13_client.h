@@ -29,6 +29,7 @@ struct aether_tls13_client {
     char hostname[AETHER_TLS13_HOST_MAX+1u];
     uint8_t message[AETHER_TLS13_HANDSHAKE_MAX+4u];
     size_t used, expected;
+    bool update_pending, peer_closed, sent_close;
 };
 /* entropy contains 96 fresh cryptographically random bytes for the random,
    legacy session ID and X25519 private key. Never reuse it. */
@@ -43,8 +44,14 @@ bool aether_tls13_client_finish(struct aether_tls13_client *client,
     uint8_t *record, size_t capacity, size_t *length);
 bool aether_tls13_client_write(struct aether_tls13_client *client, const void *data,
     size_t length, uint8_t *record, size_t capacity, size_t *record_length);
-/* Returns application bytes at record + 5. Non-application records fail closed. */
+/* Returns application bytes at record + 5. Post-handshake tickets and key
+   updates return zero bytes. A close_notify sets peer_closed. */
 bool aether_tls13_client_read(struct aether_tls13_client *client, uint8_t *record,
     size_t length, size_t *content_length);
+/* Send a requested KeyUpdate before the next application record. */
+bool aether_tls13_client_control(struct aether_tls13_client *client,
+    uint8_t *record, size_t capacity, size_t *length);
+bool aether_tls13_client_close(struct aether_tls13_client *client,
+    uint8_t *record, size_t capacity, size_t *length);
 void aether_tls13_client_clear(struct aether_tls13_client *client);
 #endif
