@@ -26,6 +26,7 @@ make virtio-net-test # legacy VirtIO NIC TX/RX through QEMU socket backend
 make virtio-pci-qemu-test # block PCI interfaces and AFS reboot persistence
 make virtio-pci-net-qemu-test # network PCI interfaces and IPv6 HTTP
 make virtio-recovery-qemu-test # injected block and network reset recovery
+make virtio-msix-qemu-test # MSI-X RX wakeup and polling fallback
 make net-packet-test # host Ethernet II and IPv4 packet-validation cases
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation

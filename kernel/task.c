@@ -54,7 +54,7 @@ enum task_state {
 };
 enum task_block_reason {
     TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC,
-    TASK_BLOCK_EVENT, TASK_BLOCK_SEND, TASK_BLOCK_FUTEX
+    TASK_BLOCK_EVENT, TASK_BLOCK_SEND, TASK_BLOCK_FUTEX, TASK_BLOCK_NET
 };
 
 struct task_memory {
@@ -825,7 +825,8 @@ struct aether_exception_frame *aether_task_timer_tick(
     }
     if (prepared && timer) {
         for (uint32_t i = 0; i < TASK_COUNT; ++i) {
-            if (tasks[i].state == TASK_BLOCKED && tasks[i].block_reason == TASK_BLOCK_EVENT &&
+            if (tasks[i].state == TASK_BLOCKED &&
+                (tasks[i].block_reason == TASK_BLOCK_EVENT || tasks[i].block_reason == TASK_BLOCK_NET) &&
                 (int64_t)(clock_ticks - tasks[i].event_deadline) >= 0) {
                 tasks[i].block_reason = TASK_BLOCK_NONE;
                 tasks[i].state = TASK_READY;
@@ -850,6 +851,17 @@ void aether_task_console_input_ready(void) {
             tasks[i].block_reason = TASK_BLOCK_NONE;
             tasks[i].state = TASK_READY;
             return;
+        }
+    }
+}
+
+void aether_task_net_input_ready(void) {
+    if (!prepared) return;
+    for (uint32_t i = 0; i < TASK_COUNT; ++i) {
+        if (tasks[i].state == TASK_BLOCKED && tasks[i].block_reason == TASK_BLOCK_NET) {
+            if (tasks[i].saved_frame) tasks[i].saved_frame->rax = 2;
+            tasks[i].block_reason = TASK_BLOCK_NONE;
+            tasks[i].state = TASK_READY;
         }
     }
 }
@@ -1371,6 +1383,7 @@ struct aether_exception_frame *aether_task_dispatch(
             if (tasks[receiver].state == TASK_BLOCKED &&
                 (tasks[receiver].block_reason == TASK_BLOCK_IPC ||
                  tasks[receiver].block_reason == TASK_BLOCK_EVENT ||
+                 tasks[receiver].block_reason == TASK_BLOCK_NET ||
                  (tasks[receiver].block_reason == TASK_BLOCK_CONSOLE &&
                   tasks[receiver].console_read_interruptible &&
                   tasks[receiver].console_read_length == 0))) {
@@ -1532,6 +1545,28 @@ struct aether_exception_frame *aether_task_dispatch(
                 for (uint32_t i = 0; i < sizeof(mac); ++i) target[i] = mac[i];
                 frame->rax = 0;
             }
+        }
+        return frame;
+    }
+    case AETHER_SYSCALL_NET_WAIT: {
+        uint64_t delay = frame->rdi;
+        if (!current->network_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+        } else if (delay > 1000u) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (!aether_virtio_net_ready() && !aether_virtio_net_recover()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+        } else if (aether_virtio_net_rx_pending()) {
+            frame->rax = 1;
+        } else {
+            frame->rax = 0;
+            if (!delay || current->mailbox.count) return frame;
+            /* Poll at most once per tick when MSI-X is unavailable. */
+            if (!aether_virtio_net_irq_active()) delay = 1;
+            current->event_deadline = clock_ticks + delay;
+            current->block_reason = TASK_BLOCK_NET;
+            current->state = TASK_BLOCKED;
+            return switch_to(select_next());
         }
         return frame;
     }

@@ -62,6 +62,7 @@ make virtio-pci-qemu-test # legacy, transitional and modern AFS persistence
 make virtio-net-test # legacy VirtIO NIC TX/RX against QEMU socket backend
 make virtio-pci-net-qemu-test # HTTP over all three VirtIO-net PCI interfaces
 make virtio-recovery-qemu-test # reset and recovery under BIOS and UEFI
+make virtio-msix-qemu-test # RX interrupts and polling fallback
 make tcp-qemu-test dns-qemu-test # IPv6 TCP and DNS exchanges under BIOS and UEFI
 make random-qemu-test # RDRAND enabled and disabled
 make net-packet-test # Ethernet II and IPv4 host packet-validation cases

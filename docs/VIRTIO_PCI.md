@@ -28,9 +28,21 @@ The physical page allocator still manages RAM below 4 GiB.
 Block uses one queue for synchronous 512-byte requests. Read-only and FLUSH
 features are negotiated. AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
-and legacy 10-byte header are handled separately. Mergeable buffers, offloads,
-multiple queue pairs, MSI-X and interrupt-driven operation are not enabled.
-The drivers poll completions. On a timeout or an invalid completion they
+and legacy 10-byte header are handled separately. Modern network devices can
+use one MSI-X entry for RX notifications, delivered to the bootstrap xAPIC.
+The driver validates the PCI table aperture, masks the function during setup,
+and verifies the queue-vector assignment. A failed assignment resets the
+device and retries without MSI-X. Devices without MSI-X and legacy devices
+use a timed polling fallback.
+
+The network wait syscall blocks a task until an RX notification, IPC, or
+its deadline. It checks the used ring while holding the kernel lock before
+blocking, so a packet already in the queue is immediately visible. The IRQ
+handler wakes waiters and acknowledges the local APIC. TX and block requests
+remain synchronous and poll for completion. Mergeable buffers, offloads,
+multiple queue pairs, legacy INTx routing and block interrupts remain open.
+
+On a timeout or an invalid completion the drivers
 reset the device before reclaiming queue memory. If reset is not acknowledged,
 the device and its DMA buffers remain quarantined for the rest of the boot.
 Block requests use a permanent kernel buffer, so a failed request cannot
@@ -42,7 +54,8 @@ automatically retried because a write may already have reached the disk.
 An explicit AFS mount reinitializes the block device when necessary and
 revalidates the volume and journal before accepting further writes.
 
-Interrupt-driven operation and physical-device validation remain open.
+Physical-device validation and interrupt remapping remain open. MSI-X
+delivery currently assumes direct xAPIC message addressing.
 
 ## Verification
 
@@ -66,3 +79,10 @@ also simulates a reset refusal and checks that queue addresses are retained
 and reinitialization is denied. These test-only injections exercise driver
 decisions on QEMU. They do not reproduce a physical device that refuses to
 reset or a power interruption.
+
+`make virtio-msix-qemu-test` boots BIOS and UEFI with one and four CPUs.
+It blocks a ring-3 task, injects an Ethernet frame from a local socket, and
+requires both an observed MSI-X interrupt and receipt of the frame for
+modern and transitional devices. It also checks modern devices with MSI-X
+disabled, legacy polling, interrupt delivery after a driver reset, and
+fallback after an injected vector-assignment rejection.

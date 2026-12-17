@@ -115,6 +115,14 @@ aether_tlb_irq:
     jmp aether_irq_common
 .size aether_tlb_irq, .-aether_tlb_irq
 
+.global aether_virtio_net_irq
+.type aether_virtio_net_irq,@function
+aether_virtio_net_irq:
+    pushq $0
+    pushq $96
+    jmp aether_irq_common
+.size aether_virtio_net_irq, .-aether_virtio_net_irq
+
 .global aether_lapic_spurious_irq
 .type aether_lapic_spurious_irq,@function
 aether_lapic_spurious_irq:
@@ -438,3 +446,7 @@ aether_lapic_link_addresses:
     .quad aether_lapic_timer_irq
     .quad aether_lapic_spurious_irq
     .quad aether_tlb_irq
+
+.global aether_virtio_net_link_address
+aether_virtio_net_link_address:
+    .quad aether_virtio_net_irq

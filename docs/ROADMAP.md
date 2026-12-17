@@ -102,6 +102,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add a bounded Ethernet II and IPv4 packet parser and verify it in host tests and BIOS/UEFI QEMU boot self-tests.
 - [x] Add modern VirtIO PCI capabilities for block and network, including high MMIO BAR mapping. Verify legacy, transitional and modern paths in BIOS and UEFI. See [VirtIO PCI transport](VIRTIO_PCI.md).
 - [x] Reset failed VirtIO block and network queues before reclaiming DMA memory, quarantine devices that fail to reset, and verify reinitialization in BIOS and UEFI.
+- [x] Deliver modern VirtIO-net RX notifications through MSI-X and wake blocked tasks, with timed polling when MSI-X is unavailable. Verify BIOS and UEFI with one and four CPUs.
 - Extend queue and feature support and add interrupt-driven operation.
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.

@@ -24,6 +24,10 @@ virtio-pci-qemu-test: uefi-build
 virtio-recovery-qemu-test:
 	python3 scripts/test-virtio-recovery.py
 
+.PHONY: virtio-msix-qemu-test
+virtio-msix-qemu-test:
+	python3 scripts/test-virtio-msix.py
+
 .PHONY: virtio-pci-net-qemu-test
 virtio-pci-net-qemu-test:
 	python3 scripts/test-virtio-net.py --interface legacy --http --firmware both
@@ -34,7 +38,7 @@ desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 
 test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
-	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
+	python3 scripts/check-bios-image.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/compositor.c tests/test_compositor.c -o build/test-compositor

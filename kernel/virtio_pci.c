@@ -40,6 +40,85 @@ static void write64(uintptr_t p, unsigned offset, uint64_t v) {
     write32(p, offset, (uint32_t)v);
     write32(p, offset + 4u, (uint32_t)(v >> 32));
 }
+
+/* MSI-X table entries are 16 bytes. Keep the function masked while the
+   device's queue-to-entry mapping is being established. */
+bool aether_virtio_pci_msix_prepare(struct aether_virtio_pci *t,
+    const struct aether_pci_device *dev, uint8_t destination, uint8_t vector) {
+    if (!t || !dev || destination == 0xff || vector < 0x40 || vector >= 0xf0)
+        return false;
+    uint32_t status;
+    uint8_t cap;
+    if (!config32(dev, 4, &status) || !(status & (1u << 20)) ||
+        !config8(dev, 0x34, &cap)) return false;
+    bool seen[64] = {0};
+    while (cap) {
+        uint8_t id, next;
+        if (cap < 0x40 || (cap & 3u) || seen[cap / 4u] ||
+            !config8(dev, cap, &id) || !config8(dev, cap + 1u, &next)) return false;
+        seen[cap / 4u] = true;
+        if (id == 0x11u) {
+            uint32_t header, table;
+            if (cap > 0xf4u || !config32(dev, cap, &header) ||
+                !config32(dev, cap + 4u, &table)) return false;
+            uint16_t control = (uint16_t)(header >> 16);
+            unsigned bir = table & 7u;
+            uint64_t base, size, offset = table & ~UINT32_C(7);
+            uint64_t bytes = ((uint64_t)(control & 0x7ffu) + 1u) * 16u;
+            if (bir >= 6 || !aether_pci_memory_bar(dev, bir, &base, &size) ||
+                offset > size || bytes > size - offset || base > UINT64_MAX - offset)
+                return false;
+            uintptr_t entry;
+            if (!aether_vm_map_mmio(base + offset, 16, &entry) ||
+                !aether_pci_write_config16(dev, cap + 2u, control | 0xc000u))
+                return false;
+            t->msix_cap = cap;
+            t->msix_device = *dev;
+            t->msix_table = entry;
+            write32(entry, 12, 1);
+            write32(entry, 0, 0xfee00000u | (uint32_t)destination << 12);
+            write32(entry, 4, 0);
+            write32(entry, 8, vector);
+            __asm__ volatile("mfence" ::: "memory");
+            write32(entry, 12, 0);
+            (void)read32(entry, 12);
+            return true;
+        }
+        cap = next;
+    }
+    return false;
+}
+
+bool aether_virtio_pci_queue_vector(struct aether_virtio_pci *t,
+                                    uint16_t queue, uint16_t entry) {
+    if (!t || !t->common || !t->msix_cap || queue >= 8) return false;
+    write16(t->common, 22, queue);
+    write16(t->common, 26, entry);
+    return read16(t->common, 26) == entry;
+}
+bool aether_virtio_pci_msix_enable(struct aether_virtio_pci *t) {
+    uint32_t header;
+    if (!t || !t->msix_cap || !config32(&t->msix_device, t->msix_cap, &header) ||
+        !aether_pci_write_config16(&t->msix_device, t->msix_cap + 2u,
+                                  ((uint16_t)(header >> 16) | 0x8000u) & ~0x4000u) ||
+        !config32(&t->msix_device, t->msix_cap, &header)) return false;
+    return ((header >> 16) & 0xc000u) == 0x8000u;
+}
+void aether_virtio_pci_msix_mask(struct aether_virtio_pci *t) {
+    uint32_t header;
+    if (t && t->msix_cap && config32(&t->msix_device, t->msix_cap, &header))
+        (void)aether_pci_write_config16(&t->msix_device, t->msix_cap + 2u,
+                                       (uint16_t)(header >> 16) | 0x4000u);
+}
+void aether_virtio_pci_msix_disable(struct aether_virtio_pci *t) {
+    uint32_t header;
+    if (!t || !t->msix_cap) return;
+    if (config32(&t->msix_device, t->msix_cap, &header))
+        (void)aether_pci_write_config16(&t->msix_device, t->msix_cap + 2u,
+                                       (uint16_t)(header >> 16) & ~0x8000u);
+    t->msix_cap = 0;
+    t->msix_table = 0;
+}
 enum aether_virtio_pci_result aether_virtio_pci_discover(
     const struct aether_pci_device *dev, struct aether_virtio_pci *t) {
     if (!dev || !t) return AETHER_VIRTIO_PCI_INVALID;

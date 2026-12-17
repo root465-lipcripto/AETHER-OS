@@ -102,7 +102,7 @@ int aether_main(void) {
         int64_t result = aether_call3(AETHER_SYS_NET_FRAME_RECEIVE, (uintptr_t)incoming,
                                       sizeof(incoming), (uintptr_t)&length);
         if (result == -AETHER_EAGAIN) {
-            (void)aether_call0(AETHER_SYS_YIELD);
+            (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
             continue;
         }
         if (result < 0 || (uint64_t)result != length) return 1;
@@ -326,7 +326,7 @@ int aether_main(void) {
                                       (uintptr_t)incoming, sizeof(incoming),
                                       (uintptr_t)&length);
         if (result == -AETHER_EAGAIN) {
-            (void)aether_call0(AETHER_SYS_YIELD);
+            (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
             continue;
         }
         if (result < 0 || (uint64_t)result != length) {

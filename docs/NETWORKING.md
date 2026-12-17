@@ -1,6 +1,6 @@
 # Networking
 
-AETHER currently supports a polling driver for legacy and modern VirtIO-net PCI devices and a raw Ethernet interface for trusted AEX tasks. The interface uses one shared receive queue. `start-net FILE` grants the network right to a child from the initial shell. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for limits and errors.
+AETHER supports legacy and modern VirtIO-net PCI devices and a raw Ethernet interface for trusted AEX tasks. Modern RX uses MSI-X when available. Legacy and non-MSI-X devices use timed polling. TX remains synchronous. The interface uses one shared receive queue. `start-net FILE` grants the network right to a child from the initial shell. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for limits and errors.
 
 ## Packet parsing
 

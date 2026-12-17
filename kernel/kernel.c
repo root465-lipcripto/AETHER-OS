@@ -237,6 +237,7 @@ extern uintptr_t aether_uart_link_address[];
 extern uintptr_t aether_keyboard_link_address[];
 extern uintptr_t aether_mouse_link_address[];
 extern uintptr_t aether_lapic_link_addresses[];
+extern uintptr_t aether_virtio_net_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -340,6 +341,13 @@ void aether_install_exceptions(void) {
         idt[vector].offset_high = (uint32_t)(address >> 32);
         idt[vector].reserved = 0;
     }
+    uintptr_t net_irq_address = image_base +
+        (aether_virtio_net_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[AETHER_VIRTIO_NET_VECTOR] = (struct aether_idt_gate){
+        .offset_low = (uint16_t)net_irq_address, .selector = 0x08u,
+        .attributes = 0x8eu, .offset_middle = (uint16_t)(net_irq_address >> 16),
+        .offset_high = (uint32_t)(net_irq_address >> 32)
+    };
 
     uintptr_t syscall_address = image_base +
         (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
@@ -469,6 +477,22 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
     /* A spurious APIC interrupt has no in-service bit to acknowledge. */
     if (frame->vector == AETHER_LAPIC_SPURIOUS_VECTOR) return (uint64_t)(uintptr_t)frame;
+    if (frame->vector == AETHER_VIRTIO_NET_VECTOR) {
+        static bool observed;
+        if (aether_virtio_net_handle_irq()) {
+            if (!observed) {
+                serial_puts("AETHER VirtIO network MSI-X RX observed\n");
+                observed = true;
+            }
+            aether_task_net_input_ready();
+        }
+        aether_lapic_eoi();
+        struct aether_exception_frame *next = aether_task_idle_wake(frame);
+        if (!next) return 0;
+        if (next != frame && (next->cs & 3u) == 3u)
+            set_current_kernel_stack(aether_task_kernel_stack_top());
+        return (uint64_t)(uintptr_t)next;
+    }
     if (frame->vector == 33u) {
         uint64_t input_owner = aether_task_graphics_input_owner();
         bool received = aether_keyboard_handle_irq(input_owner);
@@ -1079,6 +1103,8 @@ void kernel_main(struct aether_boot_info *boot_info) {
             }
             serial_puts("Kernel heap self-test: PASS\n");
             const struct aether_acpi_topology *smp_topology = aether_acpi_topology();
+            if (!AETHER_FORCE_PIC && smp_topology)
+                (void)aether_lapic_timer_init(smp_topology->lapic_address);
             if (!AETHER_FORCE_PIC && smp_topology && smp_topology->cpu_count > 1u &&
                 aether_lapic_timer_init(smp_topology->lapic_address)) {
                 struct aether_smp_result smp = aether_smp_start(boot_info, smp_topology);
@@ -1119,7 +1145,13 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("IPv6 packet validation self-test: PASS\n");
-#if AETHER_TEST_VIRTIO_NET == 2
+#if AETHER_TEST_VIRTIO_NET == 4
+            if (!aether_virtio_net_init() || !aether_virtio_net_msix_rejected_test()) {
+                serial_puts("AETHER VIRTIO NET FALLBACK FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AETHER VIRTIO NET FALLBACK PASS\n");
+#elif AETHER_TEST_VIRTIO_NET == 2 || AETHER_TEST_VIRTIO_NET == 3
             if (!aether_virtio_net_init() || !aether_virtio_net_recovery_test()) {
                 serial_puts("AETHER VIRTIO NET RECOVERY FAILED\n");
                 kernel_halt();

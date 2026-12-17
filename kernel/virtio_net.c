@@ -4,6 +4,7 @@
 #include "net_packet.h"
 #include "pci.h"
 #include "virtio_pci.h"
+#include "lapic.h"
 
 #define VIRTIO_VENDOR 0x1af4u
 #define VIRTIO_NET_LEGACY 0x1000u
@@ -34,7 +35,9 @@ static uint16_t tx_last_used;
 static uint16_t tx_available;
 static bool ready, modern;
 static bool quarantined, faulted;
-#if AETHER_TEST_VIRTIO_NET == 2
+static bool irq_active, destination_set, msix_unavailable;
+static uint8_t irq_destination;
+#if AETHER_TEST_VIRTIO_NET >= 2
 static bool inject_timeout, inject_reset_failure;
 #endif
 static unsigned header_size;
@@ -140,6 +143,17 @@ static bool configure_queue(uint16_t index, uint64_t *physical_out,
     *(volatile uint16_t *)(uintptr_t)(physical + (uint64_t)size * 16u) = 1u;
     if (modern) {
         uint64_t descriptors = (uint64_t)size * sizeof(struct virtq_desc);
+#if AETHER_TEST_VIRTIO_NET == 4
+        if (index == 0 && transport.msix_cap) {
+            msix_unavailable = true;
+            return false;
+        }
+#endif
+        if (index == 0 && transport.msix_cap &&
+            !aether_virtio_pci_queue_vector(&transport, index, 0)) {
+            msix_unavailable = true;
+            return false;
+        }
         if (!aether_virtio_pci_queue_enable(&transport, index, size, physical,
                 physical + descriptors, physical + used_offset(size))) return false;
     } else {
@@ -163,8 +177,10 @@ static void release_queues(void) {
 /* Stop DMA before releasing queues or reusing the static packet buffers. */
 static void stop_device(void) {
     ready = false;
+    irq_active = false;
+    if (modern) aether_virtio_pci_msix_mask(&transport);
     bool stopped = false;
-#if AETHER_TEST_VIRTIO_NET == 2
+#if AETHER_TEST_VIRTIO_NET >= 2
     if (inject_reset_failure) {
         quarantined = true;
         faulted = false;
@@ -182,6 +198,7 @@ static void stop_device(void) {
         faulted = false;
         return;
     }
+    if (modern) aether_virtio_pci_msix_disable(&transport);
     release_queues();
     faulted = true;
 }
@@ -226,6 +243,13 @@ bool aether_virtio_net_init(void) {
         uint8_t any = 0;
         for (unsigned i = 0; i < 6; ++i) any |= device_mac[i];
         if (!any || (device_mac[0] & 1u)) goto failed;
+        if (!destination_set && aether_lapic_timer_active()) {
+            irq_destination = aether_lapic_id();
+            destination_set = irq_destination != 0xff;
+        }
+        if (destination_set && !msix_unavailable)
+            (void)aether_virtio_pci_msix_prepare(&transport, &device,
+                irq_destination, AETHER_VIRTIO_NET_VECTOR);
     } else {
         if (found != AETHER_VIRTIO_PCI_ABSENT || device.device_id != VIRTIO_NET_LEGACY ||
             !aether_pci_read_config32(&device, 0x10u, &bar) || (bar & 1u) == 0 ||
@@ -246,7 +270,13 @@ bool aether_virtio_net_init(void) {
     }
     if (!configure_queue(0, &rx_queue_physical, &rx_queue_size) ||
         !configure_queue(1, &tx_queue_physical, &tx_queue_size)) {
+        if (msix_unavailable && transport.msix_cap && modern) goto msix_failed;
         goto failed;
+    }
+    if (transport.msix_cap && modern) {
+        /* Enable used-buffer notifications on RX. TX remains synchronous. */
+        *(volatile uint16_t *)(uintptr_t)(rx_queue_physical +
+            (uint64_t)rx_queue_size * sizeof(struct virtq_desc)) = 0;
     }
 
     struct virtq_desc *rx_descs = (struct virtq_desc *)(uintptr_t)rx_queue_physical;
@@ -269,15 +299,38 @@ bool aether_virtio_net_init(void) {
             (STATUS_ACK | STATUS_DRIVER | STATUS_DRIVER_OK)) goto failed;
     }
     ready = true;
+    if (modern && transport.msix_cap) {
+        if (!aether_virtio_pci_msix_enable(&transport)) goto msix_failed;
+        irq_active = true;
+    }
     if (modern) aether_virtio_pci_notify(&transport, 0);
     else outw(io_base + 0x10u, 0);
     return true;
 failed:
     stop_device();
     return false;
+msix_failed:
+    /* A device may reject vector assignment. Reset before retrying without
+       MSI-X so the queue and feature state are clean. */
+    msix_unavailable = true;
+    stop_device();
+    return !quarantined && aether_virtio_net_init();
 }
 
 bool aether_virtio_net_ready(void) { return ready; }
+bool aether_virtio_net_irq_active(void) { return ready && irq_active; }
+#if AETHER_TEST_VIRTIO_NET == 4
+bool aether_virtio_net_msix_rejected_test(void) {
+    return ready && msix_unavailable && !irq_active;
+}
+#endif
+bool aether_virtio_net_rx_pending(void) {
+    return ready && rx_queue_physical &&
+        *queue_used_index(rx_queue_physical, rx_queue_size) != rx_last_used;
+}
+bool aether_virtio_net_handle_irq(void) {
+    return aether_virtio_net_irq_active() && aether_virtio_net_rx_pending();
+}
 
 bool aether_virtio_net_recover(void) {
     if (!faulted || quarantined || ready) return false;
@@ -319,7 +372,7 @@ bool aether_virtio_net_transmit(const void *frame, size_t frame_length) {
     *queue_available_index(tx_queue_physical, tx_queue_size) = tx_available;
     if (modern) aether_virtio_pci_notify(&transport, 1);
     else outw(io_base + 0x10u, 1);
-#if AETHER_TEST_VIRTIO_NET == 2
+#if AETHER_TEST_VIRTIO_NET >= 2
     if (inject_timeout) {
         inject_timeout = false;
         stop_device();
@@ -397,7 +450,7 @@ bool aether_virtio_net_receive(void *frame_out, size_t frame_capacity,
     return false;
 }
 
-#if AETHER_TEST_VIRTIO_NET == 2
+#if AETHER_TEST_VIRTIO_NET >= 2
 bool aether_virtio_net_recovery_test(void) {
     uint8_t frame[60] = {0};
     for (unsigned i = 0; i < 6; ++i) frame[i] = 0xff;
@@ -408,12 +461,16 @@ bool aether_virtio_net_recovery_test(void) {
     if (aether_virtio_net_transmit(frame, sizeof(frame)) || ready ||
         !aether_virtio_net_recover()) return false;
     if (!aether_virtio_net_transmit(frame, sizeof(frame))) return false;
+#if AETHER_TEST_VIRTIO_NET == 3
+    return true;
+#else
     uint64_t retained_rx = rx_queue_physical, retained_tx = tx_queue_physical;
     inject_timeout = inject_reset_failure = true;
     return !aether_virtio_net_transmit(frame, sizeof(frame)) && !ready && quarantined &&
            retained_rx && retained_tx && rx_queue_physical == retained_rx &&
            tx_queue_physical == retained_tx && !aether_virtio_net_recover() &&
            !aether_virtio_net_init();
+#endif
 }
 #endif
 

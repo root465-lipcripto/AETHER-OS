@@ -49,6 +49,11 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 42 | `TLS_SET` | RDI: FS base, RSI: owned anonymous mapping base or zero | 0, or a negative error |
 | 43 | `TLS_GET` | none | current task's FS base |
 | 44 | `CLOCK_UTC` | none | UTC as `YYYYMMDDHHMMSS`, or zero when the boot RTC was unavailable |
+| 45 | `NET_WAIT` | RDI: maximum wait in timer ticks, 0–1000 | 1 when RX is already pending, 2 when woken by RX, 0 on timeout or pending IPC, or a negative error |
+
+`NET_WAIT` requires the network right. With MSI-X unavailable, the wait is
+limited to one tick so the caller can check the receive queue again. Receiving
+a notification does not reserve a frame for the caller.
 
 `TLS_SET` records the calling task's FS base. A nonzero base must be in
 writable user memory. A nonzero mapping must be an exact anonymous mapping
