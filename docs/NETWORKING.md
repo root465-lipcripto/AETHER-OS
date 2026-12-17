@@ -8,22 +8,53 @@ The Ethernet parser recognizes the 14-byte Ethernet II header. VLAN tags are not
 
 The IPv6 parser follows the base header and structurally walks Hop-by-Hop Options, Destination Options, Routing, and Fragment headers in their wire order. It checks lengths, option boundaries, fragment alignment and size, and limits the chain to eight extension headers. It treats AH and ESP as opaque. It reports the upper layer as unavailable for incomplete fragments, routing headers with segments left, protected headers, and No Next Header. Ethernet padding beyond the IPv6 payload length is ignored. Jumbograms are unsupported.
 
-Parsing does not process option actions, authenticate packets, perform routing, or validate transport headers. The optional control service handles a limited subset of Neighbor Discovery and ICMPv6. IPv6 address configuration, fragment reassembly, and transport sockets remain to be implemented. A caller must complete the relevant protocol processing before delivering a packet to a transport.
+Parsing does not process option actions, authenticate packets, perform routing, or validate transport headers. The optional control service handles a limited subset of Neighbor Discovery and ICMPv6. IPv6 address lifetimes, fragment reassembly, and transport sockets remain to be implemented. A caller must complete the relevant protocol processing before delivering a packet to a transport.
 
 The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and the Hop-by-Hop processing considerations in [RFC 9673](https://www.rfc-editor.org/rfc/rfc9673/). The QEMU test injects an IPv6 packet with a Hop-by-Hop header and an experimental next-header value. It verifies reception and parsing on BIOS and UEFI. Host tests cover malformed lengths, extension limits, fragments, and opaque headers.
 
 ## IPv6 control service
 
-The optional `ipv6-control` AEX service handles ICMPv6 Echo Requests addressed to its link-local address and answers Neighbor Solicitations for that address. It validates the ICMPv6 checksum, destination, hop limit for Neighbor Discovery, and option lengths. It sends a Neighbor Advertisement to the sender or to the all-nodes multicast address for an unspecified source. It does not process extension headers, maintain a neighbor cache, perform address selection, or implement router discovery. The address is derived from the interface MAC using a modified EUI-64 identifier for reproducible lab use. At startup the service sends one Duplicate Address Detection solicitation from the unspecified address and listens for conflicts for 100 PIT ticks, nominally one second. A valid conflicting solicitation or advertisement stops startup. Frames from the same MAC are ignored as loopback. Address lifetimes, randomized identifiers, and a full production DAD policy remain open.
+The optional `ipv6-control` AEX service handles ICMPv6 Echo Requests addressed to its link-local address and answers Neighbor Solicitations for that address. It validates the ICMPv6 checksum, destination, hop limit for Neighbor Discovery, and option lengths. It sends a Neighbor Advertisement to the sender or to the all-nodes multicast address for an unspecified source. It does not process extension headers, perform address selection, or implement router discovery. The address is derived from the interface MAC using a modified EUI-64 identifier for reproducible lab use. At startup the service sends one Duplicate Address Detection solicitation from the unspecified address and listens for conflicts for 100 PIT ticks, nominally one second. A valid conflicting solicitation or advertisement stops startup. Frames from the same MAC are ignored as loopback. Address lifetimes, randomized identifiers, and a full production DAD policy remain open.
 
 Build the service with the shared packet code and place the AEX in an AFS volume alongside `init.aex`.
 
 ```sh
 scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
-  ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c
+  ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c \
+  kernel/ipv6_neighbor.c
 python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
 ```
 
 Run `start-net ipv6-control.aex` in the shell with a legacy VirtIO-net device attached. The service consumes the shared receive queue, so only one consumer should run at a time. Stop it with the shell's `stop N` command. The test harness creates its own disposable volume and starts the service automatically.
 
 `make ipv6-control-test` exercises valid and malformed control packets on the host. `make virtio-net-test` checks the DAD probe, conflict rejection, Neighbor Advertisement, Echo Reply, and the all-nodes response using independently constructed packets and checksum verification on BIOS and UEFI. The control messages follow [RFC 4443](https://www.rfc-editor.org/rfc/rfc4443/) and [RFC 4861](https://www.rfc-editor.org/rfc/rfc4861/). Ethernet address mapping follows [RFC 2464](https://www.rfc-editor.org/rfc/rfc2464/).
+
+## Neighbor resolution
+
+The control service accepts requests from tasks with an IPC send grant to the
+service. The parent must also grant the service permission to reply to each
+client. [neighbor_init.c](../tests/neighbor_init.c) and
+[neighbor_client.c](../tests/neighbor_client.c) demonstrate the grant and
+bootstrap sequence. The byte layouts are defined in
+[neighbor_protocol.h](../userspace/include/neighbor_protocol.h).
+
+A request contains operation `AETHER_NEIGHBOR_RESOLVE` followed by the
+16-byte IPv6 address in network order. The eight-byte response contains
+`AETHER_NEIGHBOR_RESULT`, a status byte, and six MAC bytes. The MAC is
+meaningful only for `AETHER_NEIGHBOR_OK`. Clients should verify the sender
+handle and the response operation. Invalid targets, exhausted retries and
+device errors have distinct status values.
+
+The service currently resolves link-local unicast addresses only. It keeps
+eight confirmed entries for up to 3,000 PIT ticks and sends at most three
+multicast solicitations, one per 100 ticks, on a cache miss. A solicited
+advertisement must match the pending target, local destination, hop limit,
+checksum and target link-layer option. The service handles one outstanding
+resolution at a time. It does not implement the full reachability state
+machine, router discovery, or authentication of neighbors. See
+[RFC 4861 sections 7.2 and 7.3](https://www.rfc-editor.org/rfc/rfc4861#section-7.2).
+
+Run `make ipv6-neighbor-test` for cache expiry and eviction tests and
+`make neighbor-qemu-test` for BIOS and UEFI integration. The latter exercises
+IPC grants, solicitation and advertisement, cache hits, invalid requests,
+and retry exhaustion through the QEMU socket backend.

@@ -1,0 +1,100 @@
+#include "ipv6_neighbor.h"
+#include "ipv6_control.h"
+#include "net_packet.h"
+
+static void copy(uint8_t *to, const uint8_t *from, size_t length) {
+    for (size_t i = 0; i < length; ++i) to[i] = from[i];
+}
+static bool equal(const uint8_t *a, const uint8_t *b, size_t length) {
+    for (size_t i = 0; i < length; ++i) if (a[i] != b[i]) return false;
+    return true;
+}
+static bool valid_mac(const uint8_t mac[6]) {
+    static const uint8_t zero[6] = {0};
+    return !(mac[0] & 1u) && !equal(mac, zero, 6);
+}
+
+bool aether_neighbor_on_link(const uint8_t address[16]) {
+    return address && address[0] == 0xfe && (address[1] & 0xc0u) == 0x80u;
+}
+
+size_t aether_neighbor_solicit(const uint8_t mac[6], const uint8_t local[16],
+                               const uint8_t target[16], uint8_t *frame, size_t capacity) {
+    if (!mac || !local || !target || !frame || capacity < 86 ||
+        !aether_neighbor_on_link(local) || !aether_neighbor_on_link(target) ||
+        equal(local, target, 16) || !valid_mac(mac)) return 0;
+    /* The DAD frame supplies the solicited-node destination and base headers. */
+    if (!aether_ipv6_dad_probe(mac, target, frame, capacity)) return 0;
+    copy(frame + 22, local, 16);
+    frame[18] = 0; frame[19] = 32;
+    frame[56] = frame[57] = 0;
+    frame[78] = 1; frame[79] = 1;
+    copy(frame + 80, mac, 6);
+    uint16_t sum = aether_icmpv6_checksum(local, frame + 38, frame + 54, 32);
+    frame[56] = (uint8_t)(sum >> 8); frame[57] = (uint8_t)sum;
+    return 86;
+}
+
+bool aether_neighbor_advertisement(const uint8_t *frame, size_t length,
+                                   const uint8_t mac[6], const uint8_t local[16],
+                                   const uint8_t target[16], uint8_t result[6]) {
+    struct aether_ethernet_frame eth;
+    struct aether_ipv6_packet ip;
+    if (!frame || !mac || !local || !target || !result || !aether_neighbor_on_link(target) ||
+        !aether_ethernet_parse(frame, length, &eth) || !aether_ipv6_parse(&eth, &ip) ||
+        ip.extension_count || !ip.upper_layer_available || ip.next_header != 58 ||
+        ip.hop_limit != 255 || ip.payload_length < 24 || !valid_mac(eth.source) ||
+        !equal(eth.destination, mac, 6) || !equal(ip.destination, local, 16) ||
+        ip.source[0] == 0xff || !aether_neighbor_on_link(ip.source) ||
+        ip.payload[0] != 136 || ip.payload[1] || !(ip.payload[4] & 0x40u) ||
+        !equal(ip.payload + 8, target, 16) ||
+        aether_icmpv6_checksum(ip.source, ip.destination, ip.payload, ip.payload_length)) return false;
+    const uint8_t *found = 0;
+    for (size_t offset = 24; offset < ip.payload_length;) {
+        if (ip.payload_length - offset < 2 || !ip.payload[offset + 1]) return false;
+        size_t size = (size_t)ip.payload[offset + 1] * 8u;
+        if (size > ip.payload_length - offset) return false;
+        if (ip.payload[offset] == 2) {
+            if (found || size != 8 || !valid_mac(ip.payload + offset + 2)) return false;
+            found = ip.payload + offset + 2;
+        }
+        offset += size;
+    }
+    if (!found) return false;
+    copy(result, found, 6);
+    return true;
+}
+
+bool aether_neighbor_lookup(struct aether_neighbor_cache *cache, const uint8_t address[16],
+                             uint64_t now, uint8_t mac[6]) {
+    if (!cache || !address || !mac) return false;
+    for (unsigned i = 0; i < AETHER_NEIGHBOR_CACHE_SIZE; ++i) {
+        struct aether_neighbor_entry *entry = &cache->entries[i];
+        if (!entry->valid || !equal(entry->address, address, 16)) continue;
+        if (now - entry->confirmed_at >= AETHER_NEIGHBOR_REACHABLE_TICKS) {
+            entry->valid = false;
+            return false;
+        }
+        copy(mac, entry->mac, 6);
+        return true;
+    }
+    return false;
+}
+
+void aether_neighbor_confirm(struct aether_neighbor_cache *cache, const uint8_t address[16],
+                              const uint8_t mac[6], uint64_t now) {
+    if (!cache || !aether_neighbor_on_link(address) || !mac || !valid_mac(mac)) return;
+    unsigned slot = cache->next % AETHER_NEIGHBOR_CACHE_SIZE;
+    for (unsigned i = 0; i < AETHER_NEIGHBOR_CACHE_SIZE; ++i) {
+        if (cache->entries[i].valid && equal(cache->entries[i].address, address, 16)) {
+            slot = i;
+            break;
+        }
+    }
+    struct aether_neighbor_entry *entry = &cache->entries[slot];
+    copy(entry->address, address, 16);
+    copy(entry->mac, mac, 6);
+    entry->confirmed_at = now;
+    entry->valid = true;
+    cache->next = (slot + 1) % AETHER_NEIGHBOR_CACHE_SIZE;
+}

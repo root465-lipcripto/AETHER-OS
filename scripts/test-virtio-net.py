@@ -156,6 +156,35 @@ def check_dad_probe(connection: socket.socket) -> None:
         raise RuntimeError("invalid DAD solicitation checksum")
 
 
+def check_neighbor_probe(connection: socket.socket, number: int) -> None:
+    frame = frame_read(connection, 5)
+    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    target = ipaddress.IPv6Address(f"fe80::{number}").packed
+    destination = ipaddress.IPv6Address(f"ff02::1:ff00:{number}").packed
+    if len(frame) < 86 or frame[:6] != bytes((0x33, 0x33, 0xff, 0, 0, number)) or \
+            frame[6:12] != MAC or frame[20:22] != bytes((58, 255)) or \
+            frame[22:38] != local or frame[38:54] != destination or \
+            frame[54:56] != bytes((135, 0)) or frame[62:78] != target or \
+            frame[78:86] != bytes((1, 1)) + MAC:
+        raise RuntimeError(f"invalid neighbor solicitation: {frame.hex()}")
+    if checksum(local + destination + struct.pack("!I3xB", 32, 58) + frame[54:86]):
+        raise RuntimeError("invalid neighbor solicitation checksum")
+
+
+def test_neighbor_resolution(connection: socket.socket) -> None:
+    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    peer = ipaddress.IPv6Address("fe80::1").packed
+    peer_mac = bytes.fromhex("020000000001")
+    check_neighbor_probe(connection, 1)
+    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+    wrong_mac = bytes.fromhex("020000000099")
+    invalid = advertisement[:-6] + wrong_mac
+    frame_write(connection, icmpv6_frame(peer, local, wrong_mac, MAC, invalid, 254))
+    frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
+    for _ in range(3):
+        check_neighbor_probe(connection, 2)
+
+
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
                 serial: bytearray, marker: bytes, timeout: float) -> None:
     deadline = time.monotonic() + timeout
@@ -180,13 +209,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str) -> None:
+def run_guest(firmware: str, neighbors: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory))
+        run_guest_in_directory(firmware, Path(directory), neighbors)
 
 
-def run_guest_in_directory(firmware: str, directory: Path) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
@@ -201,14 +230,19 @@ def run_guest_in_directory(firmware: str, directory: Path) -> None:
                     str(ROOT / "userspace/ipv6_control_service.c"),
                     str(directory / "ipv6-control.aex"), "ipv6-control",
                     str(ROOT / "kernel/net_packet.c"), str(ROOT / "kernel/ipv6_packet.c"),
-                    str(ROOT / "kernel/ipv6_control.c")], cwd=ROOT, check=True)
-    subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
+                    str(ROOT / "kernel/ipv6_control.c"), str(ROOT / "kernel/ipv6_neighbor.c")], cwd=ROOT, check=True)
+    if neighbors:
+        for source, name in (("neighbor_init.c", "init.aex"), ("neighbor_client.c", "neighbor-test.aex")):
+            subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
+                            str(directory / name), name], cwd=ROOT, check=True)
+    else:
+        subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
                     str(ROOT / "examples/init.S")], cwd=ROOT, check=True)
-    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
+        subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
                     str(directory / "init.o"), str(directory / "init.bin")], cwd=ROOT, check=True)
-    subprocess.run(["objcopy", "-O", "binary", "--only-section=.data",
+        subprocess.run(["objcopy", "-O", "binary", "--only-section=.data",
                     str(directory / "init.o"), str(directory / "init.data")], cwd=ROOT, check=True)
-    subprocess.run(["python3", str(ROOT / "tools/aex.py"), "pack", str(init_aex),
+        subprocess.run(["python3", str(ROOT / "tools/aex.py"), "pack", str(init_aex),
                     "--code", str(directory / "init.bin"), "--data",
                     str(directory / "init.data"), "--bss-size", "0",
                     "--stack-pages", "2"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
@@ -219,6 +253,11 @@ def run_guest_in_directory(firmware: str, directory: Path) -> None:
                       ("ipv6-control.aex", directory / "ipv6-control.aex")):
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         name, str(app)], cwd=ROOT, check=True)
+    if neighbors:
+        subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
+                        "neighbor", str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
+        subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
+                        "neighbor-test", str(directory / "neighbor-test.aex")], cwd=ROOT, check=True)
     if firmware == "uefi":
         subprocess.run([str(ROOT / "scripts" / "build-uefi.sh")], cwd=ROOT,
                        env=env, check=True)
@@ -274,6 +313,13 @@ def run_guest_in_directory(firmware: str, directory: Path) -> None:
         frame_write(connection, inbound_ipv6_frame())
         wait_serial(process, selector, serial,
                     b"VirtIO network RX/TX integration test: PASS", 8)
+        if neighbors:
+            check_dad_probe(connection)
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
+            test_neighbor_resolution(connection)
+            wait_serial(process, selector, serial, b"AETHER NEIGHBOR CLIENT PASS", 10)
+            print(f"IPv6 neighbor resolution, cache and timeout passed under QEMU {firmware.upper()}")
+            return
         wait_serial(process, selector, serial, b"aether> ", 10)
         serial.clear()
         process.stdin.write(b"start net-deny.aex\n")
@@ -347,10 +393,11 @@ def run_guest_in_directory(firmware: str, directory: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--firmware", choices=("bios", "uefi", "both"), default="bios")
+    parser.add_argument("--neighbors", action="store_true")
     args = parser.parse_args()
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
-        run_guest(firmware)
+        run_guest(firmware, args.neighbors)
     return 0
 
 
