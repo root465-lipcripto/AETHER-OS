@@ -202,6 +202,58 @@ static void test_window_scaling(void) {
     aether_tcp_input(&s, &p, 2);
     assert(!s.window_scaling && s.peer_window == 3);
 }
+static void test_timestamps(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    aether_tcp_open(&s, 100);
+    assert(aether_tcp_poll(&s, 0, &out) && out.timestamp_present && out.ts_value == 100 && !out.ts_echo);
+    p = input(999, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    p.timestamp_present = true; p.ts_value = 5000; p.ts_echo = 100; p.sack_permitted = true;
+    aether_tcp_input(&s, &p, 1);
+    assert(aether_tcp_poll(&s, 1, &out) && out.timestamp_present && out.ts_echo == 5000);
+    p = input(1004, 101, AETHER_TCP_ACK, "efgh");
+    p.timestamp_present = true; p.ts_value = 5005;
+    aether_tcp_input(&s, &p, 2);
+    assert(aether_tcp_poll(&s, 2, &out) && out.ts_echo == 5000 && out.sack_count == 1);
+    p.sequence = 1000; p.payload = (const uint8_t *)"abcd"; p.ts_value = 5001;
+    aether_tcp_input(&s, &p, 3);
+    assert(s.rcv_nxt == 1008 && aether_tcp_poll(&s, 3, &out) && out.ts_echo == 5001);
+    p.sequence = 1008; p.ts_value = 5000;
+    aether_tcp_input(&s, &p, 4);
+    assert(s.rcv_nxt == 1008 && aether_tcp_poll(&s, 4, &out) && out.ts_echo == 5001);
+    p.timestamp_present = false; aether_tcp_input(&s, &p, 5);
+    assert(s.rcv_nxt == 1008 && !aether_tcp_poll(&s, 5, &out));
+    p.timestamp_present = true; p.ts_value = 5002;
+    aether_tcp_input(&s, &p, 6);
+    assert(aether_tcp_poll(&s, 6, &out) && out.ts_echo == 5002);
+    assert(aether_tcp_write(&s, (const uint8_t *)"abcd", 4) == 4);
+    assert(aether_tcp_poll(&s, 10, &out));
+    uint32_t echo = out.ts_value;
+    p = input(1012, 105, AETHER_TCP_ACK, 0);
+    p.timestamp_present = true; p.ts_value = 5003; p.ts_echo = echo;
+    aether_tcp_input(&s, &p, 20);
+    assert(s.srtt > 1 && !s.tx_offset);
+    s.ts_recent = UINT32_MAX - 2; s.ts_recent_at = 20;
+    p.sequence = 1012; p.ts_value = 2; p.acknowledgement = 105;
+    aether_tcp_input(&s, &p, 21);
+    assert(s.ts_recent == 2);
+    p.ts_value = UINT32_MAX - 10;
+    aether_tcp_input(&s, &p, 21 + 24ull * 24 * 60 * 60 * AETHER_TCP_TICKS_PER_SECOND);
+    assert(s.ts_recent == UINT32_MAX - 10);
+
+    aether_tcp_listen(&s, 500);
+    p = input(700, 0, AETHER_TCP_SYN, 0);
+    aether_tcp_input(&s, &p, 0);
+    assert(aether_tcp_poll(&s, 0, &out) && !out.timestamp_present);
+    aether_tcp_listen(&s, 500);
+    p.timestamp_present = true; p.ts_value = 77;
+    aether_tcp_input(&s, &p, 0);
+    assert(aether_tcp_poll(&s, 0, &out) && out.timestamp_present && out.ts_echo == 77);
+    p = input(701, 501, AETHER_TCP_ACK, 0); aether_tcp_input(&s, &p, 1);
+    assert(s.state == AETHER_TCP_SYN_RECEIVED);
+    p.timestamp_present = true; p.ts_value = 78; aether_tcp_input(&s, &p, 2);
+    assert(s.state == AETHER_TCP_ESTABLISHED);
+}
 int main(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment out, p;
@@ -286,6 +338,7 @@ int main(void) {
     test_persist();
     test_sack();
     test_window_scaling();
+    test_timestamps();
 
     aether_tcp_open(&s, 9);
     assert(aether_tcp_poll(&s, 0, &out));

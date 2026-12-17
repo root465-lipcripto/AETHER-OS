@@ -421,8 +421,18 @@ are shifted by the peer's negotiated value, limited to 14. SYN and SYN-ACK
 window fields remain unscaled. A passive connection offers the option only
 when the initial SYN contained it.
 
+TCP also negotiates Timestamps as described in RFC 7323. The local clock
+advances every 10 ms and uses a per-connection offset. Negotiated connections
+echo the timestamp of the segment covering the last acknowledged sequence
+and use valid echoes for RTT estimation. PAWS rejects older timestamps on
+arrival, including on out-of-order data, and invalidates the saved timestamp
+after 24 days without an update. Segments without a negotiated timestamp
+are discarded, except for RST processing. With timestamps enabled, at most
+three SACK ranges fit in the TCP option space. TIME-WAIT entries retain the
+timestamp state needed to acknowledge duplicate FINs.
+
 The transport does not yet implement
-timestamps, ECN, simultaneous open,
+ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and
 returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The

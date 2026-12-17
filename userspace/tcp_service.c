@@ -16,12 +16,12 @@ struct tcp_slot {
 };
 static struct tcp_slot slots[TCP_SLOTS];
 struct time_wait_entry {
-    uint64_t since, probe_at;
-    uint32_t sequence, acknowledgement;
+    uint64_t since, probe_at, ts_recent_at;
+    uint32_t sequence, acknowledgement, ts_offset, ts_recent;
     uint16_t local_port, peer_port, window;
     uint8_t local[16], peer[16], probe_hop[16];
     unsigned probes;
-    bool used, ack_pending;
+    bool used, ack_pending, timestamps;
 };
 static struct time_wait_entry time_wait[TCP_TIME_WAIT_SLOTS];
 static unsigned next_slot;
@@ -68,6 +68,8 @@ static bool save_time_wait(struct tcp_slot *slot, uint64_t now) {
         if (w->used && now - w->since < AETHER_TCP_TIME_WAIT_TICKS) continue;
         w->since = s->time_wait_since; w->sequence = s->snd_nxt;
         w->acknowledgement = s->rcv_nxt;
+        w->timestamps = s->timestamps; w->ts_offset = s->ts_offset;
+        w->ts_recent = s->ts_recent; w->ts_recent_at = s->ts_recent_at;
         w->window = (uint16_t)(AETHER_TCP_RX_CAPACITY - s->rx_length);
         w->local_port = slot->local_port; w->peer_port = slot->peer_port;
         copy(w->local, slot->local, 16); copy(w->peer, slot->peer, 16);
@@ -182,7 +184,9 @@ size_t aether_tcp_service_tick(const struct aether_router_state *routers,
         }
         struct aether_tcp_segment segment = {.source_port = w->local_port,
             .destination_port = w->peer_port, .sequence = w->sequence,
-            .acknowledgement = w->acknowledgement, .window = w->window, .flags = AETHER_TCP_ACK};
+            .acknowledgement = w->acknowledgement, .window = w->window, .flags = AETHER_TCP_ACK,
+            .timestamp_present = w->timestamps, .ts_value = (uint32_t)now + w->ts_offset,
+            .ts_echo = w->ts_recent};
         copy(segment.source, w->local, 16); copy(segment.destination, w->peer, 16);
         size_t length = aether_tcp_frame(mac, peer, &segment, routers->hop_limit, frame, capacity);
         if (length) { w->ack_pending = false; w->probes = 0; return length; }
@@ -270,6 +274,15 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
             !equal(w->local, p->destination, 16) || !equal(w->peer, p->source, 16)) continue;
         if ((p->flags & AETHER_TCP_FIN) && !(p->flags & (AETHER_TCP_SYN | AETHER_TCP_RST)) &&
             p->sequence + (uint32_t)p->length + 1 == w->acknowledgement) {
+            if (w->timestamps) {
+                if (!p->timestamp_present) return;
+                if ((int32_t)(p->ts_value - w->ts_recent) < 0 &&
+                    now - w->ts_recent_at < AETHER_TCP_PAWS_IDLE_TICKS) {
+                    w->ack_pending = true;
+                    return;
+                }
+                w->ts_recent = p->ts_value; w->ts_recent_at = now;
+            }
             w->ack_pending = true; w->since = now;
         }
         return;

@@ -55,6 +55,15 @@ int main(void) {
         assert(out.sacks[i].left == s.sacks[i].left && out.sacks[i].right == s.sacks[i].right);
     frame[75] = 9; seal(frame, n);
     assert(!aether_tcp_parse(frame, n, mac, &out));
+    s.timestamp_present = true; s.ts_value = 0xfedcba98; s.ts_echo = 0x12345678;
+    assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
+    s.sack_count = 3;
+    n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
+    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.timestamp_present &&
+           out.ts_value == s.ts_value && out.ts_echo == s.ts_echo && out.sack_count == 3);
+    frame[75] = 9; seal(frame, n);
+    assert(!aether_tcp_parse(frame, n, mac, &out));
+    s.timestamp_present = false;
     s.sack_count = 5;
     assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
     s.sack_count = 1; s.flags = AETHER_TCP_SYN;

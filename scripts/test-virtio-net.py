@@ -475,6 +475,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
 
     last_options: dict[int, bytes] = {}
+    peer_timestamp = 5000
 
     def receive() -> tuple[int, int, int, int, int, bytes]:
         nonlocal last_options
@@ -505,12 +506,17 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0,
              sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None,
-             scale: int | None = None, window: int = 4096) -> None:
+             scale: int | None = None, window: int = 4096, timestamp: int | None = None) -> None:
+        nonlocal peer_timestamp
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
         if scale is not None:
             options += bytes((3, 3, scale))
         if sack_permitted:
             options += b"\x04\x02"
+        if (src, dst) == (8080, 40000):
+            echo = struct.unpack_from("!I", last_options[8])[0] if 8 in last_options else 0
+            options += struct.pack("!BBII", 8, 10, peer_timestamp if timestamp is None else timestamp, echo)
+            peer_timestamp += 1
         if sacks:
             options += bytes((5, 2 + 8 * len(sacks)))
             options += b"".join(struct.pack("!II", left & 0xffffffff, right & 0xffffffff) for left, right in sacks)
@@ -533,7 +539,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     syn = until(2)
     if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5] or 4 not in last_options or \
-            last_options.get(3) != b"\x00":
+            last_options.get(3) != b"\x00" or len(last_options.get(8, b"")) != 8:
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
     send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024, sack_permitted=True, scale=3)
@@ -555,10 +561,17 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing TCP gap acknowledgement")
     if last_options.get(5) != struct.pack("!II", peer_seq + 3, peer_seq + 6):
         raise RuntimeError("missing TCP selective acknowledgement for gap")
+    if struct.unpack_from("!I", last_options[8], 4)[0] != 5000:
+        raise RuntimeError("out-of-order TCP timestamp replaced the echo")
+    send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"xx", timestamp=4999)
+    stale_ack = until(0x10)
+    if stale_ack[3] != peer_seq + 1:
+        raise RuntimeError("stale TCP timestamp passed PAWS")
     send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"wo")
     fin = until(1)
     if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
         raise RuntimeError("invalid TCP FIN")
+    first_fin_ack = fin[2] + 1
     send(8080, 40000, peer_seq + 6, fin[2] + 1, 0x11)
     final = until(0x10)
     if final[3] != peer_seq + 7:
@@ -662,6 +675,12 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     if final[:2] != (40200, 8080) or final[3] != remote + 2:
         raise RuntimeError("invalid bulk TCP final ACK")
     wait_serial(process, selector, serial, b"AETHER TCP TIMEWAIT READY", 5)
+    duplicate_ts = peer_timestamp
+    send(8080, 40000, peer_seq + 6, first_fin_ack, 0x11)
+    timestamp_ack = until(0x10)
+    if timestamp_ack[:2] != (40000, 8080) or timestamp_ack[3] != peer_seq + 7 or \
+            struct.unpack_from("!I", last_options.get(8, bytes(8)), 4)[0] != duplicate_ts:
+        raise RuntimeError("TIME-WAIT did not echo the duplicate FIN timestamp")
     assert last is not None
     port, remote, client = last
     send(8080, port, remote + 1, client, 0x11)

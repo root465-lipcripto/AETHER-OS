@@ -276,3 +276,15 @@ shift to incoming window fields, with a maximum shift of 14. Handshake
 windows remain unscaled. Host tests cover negotiation, fallback, zero
 windows and the maximum shift. The QEMU bulk peer advertises a small
 unscaled window and a nonzero shift during loss recovery.
+
+## 2026-12-16 — TCP timestamps and PAWS
+
+TCP negotiates timestamps in the handshake and echoes the recent value
+associated with the last acknowledged sequence. PAWS checks timestamps on
+arrival, and expires saved values after 24 days. Valid timestamp echoes
+provide RTT samples. TIME-WAIT retains timestamp state for duplicate FINs.
+
+Host tests cover timestamp framing, sequence and timestamp wraparound,
+out-of-order data, stale and missing timestamps, idle expiry and negotiation
+fallback. The QEMU peer checks timestamp echo, stale-data rejection and
+duplicate FIN acknowledgements after the connection has been released.

@@ -6,6 +6,7 @@
 #define AETHER_TCP_RX_CAPACITY 2048u
 #define AETHER_TCP_MAX_FLIGHT 8u
 #define AETHER_TCP_TICKS_PER_SECOND 100u
+#define AETHER_TCP_PAWS_IDLE_TICKS (24ull * 24ull * 60ull * 60ull * AETHER_TCP_TICKS_PER_SECOND)
 #define AETHER_TCP_TIME_WAIT_TICKS 12000u
 #define AETHER_TCP_FIN_WAIT_2_TICKS 6000u
 
@@ -30,12 +31,15 @@ struct aether_tcp_stream {
     uint64_t data_timer, last_data_sent;
     uint32_t cwnd, ssthresh, recover, avoidance_credit, probe_interval;
     uint32_t recent_received, peer_window;
+    uint32_t ts_offset, ts_recent, last_ts_sent, last_ack_sent;
+    uint64_t ts_recent_at;
     uint16_t peer_mss, tx_length, tx_offset, rx_start, rx_length;
     uint16_t reorder_head, reorder_count;
     uint32_t fin_sequence;
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries, peer_window_scale;
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent, window_scaling;
+    bool timestamps, have_ts_sent;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];
     /* Indexed by absolute sequence number modulo the send-buffer capacity. */
     uint8_t sacked[(AETHER_TCP_TX_CAPACITY + 7u) / 8u];
