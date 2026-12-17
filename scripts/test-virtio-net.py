@@ -220,6 +220,15 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
     invalid = advertisement[:-6] + wrong_mac
     frame_write(connection, icmpv6_frame(peer, local, wrong_mac, MAC, invalid, 254))
     frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
+    global_peer = ipaddress.IPv6Address("2001:db8:1::1").packed
+    frame = frame_read(connection, 5)
+    multicast = ipaddress.IPv6Address("ff02::1:ff00:1").packed
+    if len(frame) < 86 or frame[:6] != bytes.fromhex("3333ff000001") or frame[6:12] != MAC or \
+            frame[22:38] != local or frame[38:54] != multicast or frame[54:56] != bytes((135, 0)) or \
+            frame[62:78] != global_peer or checksum(local + multicast + struct.pack("!I3xB", 32, 58) + frame[54:86]):
+        raise RuntimeError(f"invalid global neighbor solicitation: {frame.hex()}")
+    global_advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + global_peer + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(global_peer, local, peer_mac, MAC, global_advertisement, 255))
     for _ in range(3):
         check_neighbor_probe(connection, 2)
     frame = frame_read(connection, 45)
@@ -277,7 +286,8 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "ipv6-control.aex"), "ipv6-control",
                     str(ROOT / "kernel/net_packet.c"), str(ROOT / "kernel/ipv6_packet.c"),
                     str(ROOT / "kernel/ipv6_control.c"), str(ROOT / "kernel/ipv6_neighbor.c"),
-                    str(ROOT / "kernel/ipv6_router.c"), str(ROOT / "kernel/ipv6_slaac.c")], cwd=ROOT, check=True)
+                    str(ROOT / "kernel/ipv6_router.c"), str(ROOT / "kernel/ipv6_slaac.c"),
+                    str(ROOT / "kernel/ipv6_route.c")], cwd=ROOT, check=True)
     if neighbors:
         for source, name in (("neighbor_init.c", "init.aex"), ("neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),

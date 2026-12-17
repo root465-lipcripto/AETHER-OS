@@ -91,8 +91,7 @@ flags indicate on-link and autonomous eligibility. When both flags are set,
 the valid lifetime returned is the autonomous lifetime. Empty slots return
 `AETHER_ROUTER_EMPTY`. Slot numbers are not stable across expiry and reuse.
 
-Autonomous /64 prefixes feed SLAAC as described below. Route selection and use of
-advertised neighbor timers remain unimplemented. Router Advertisements are
+Autonomous /64 prefixes feed SLAAC as described below. Route selection is described below. Use of advertised neighbor timers remains unimplemented. Router Advertisements are
 unauthenticated. The current service accepts one interface and uses bounded
 tables, so additional routers and prefixes may be ignored.
 
@@ -124,5 +123,33 @@ addresses or automatic recovery with a new identifier after a conflict.
 
 `make ipv6-slaac-test` checks lifetime transitions and the two-hour rule.
 The QEMU network tests verify global DAD, conflict rejection, global echo
-replies and address queries. Global neighbor resolution, source selection
-for transport sockets and routing remain open.
+replies and address queries. Transport sockets and integration of source selection into datagram delivery remain open.
+
+## Route and source selection
+
+Send a 17-byte `AETHER_ROUTE_QUERY` containing the destination address to the
+control service. The 34-byte `AETHER_ROUTE_RESULT` contains a status, selected
+source and next hop. The layouts and status constants are in
+[router_protocol.h](../userspace/include/router_protocol.h).
+
+For a destination advertised with the on-link flag, the next hop is the
+destination itself. Otherwise the service selects a live default router,
+preferring the highest advertised preference. An autonomous prefix alone
+does not establish on-link reachability. The source selector favors an exact
+local address, then a preferred address, then the longest matching prefix.
+Link-local destinations use the link-local source. Local and multicast
+results have distinct statuses and do not require neighbor resolution.
+
+For unicast next hops, use the neighbor resolution IPC request with the
+returned next-hop address. The service accepts global targets only when an
+unexpired on-link prefix covers them. The current source selector implements
+a subset of [RFC 6724](https://www.rfc-editor.org/rfc/rfc6724), and the
+on-link decision follows the prefix-list model in
+[RFC 5942](https://www.rfc-editor.org/rfc/rfc5942). Policy labels, temporary
+addresses, multiple interfaces, router reachability ranking and transport
+socket integration remain open.
+
+`make ipv6-route-test` checks route expiry, source preference, local and
+multicast results, and the distinction between on-link and routed
+destinations. The QEMU neighbor test queries routes and resolves a global
+on-link neighbor over VirtIO-net.

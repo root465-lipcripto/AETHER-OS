@@ -3,6 +3,14 @@
 #include <stdint.h>
 #define AETHER_ROUTER_QUERY 4u
 #define AETHER_ROUTER_RESULT 5u
+#define AETHER_ROUTE_QUERY 8u
+#define AETHER_ROUTE_RESULT 9u
+#define AETHER_ROUTE_STATUS_OK 0u
+#define AETHER_ROUTE_STATUS_NO_ROUTE 1u
+#define AETHER_ROUTE_STATUS_NO_SOURCE 2u
+#define AETHER_ROUTE_STATUS_INVALID 3u
+#define AETHER_ROUTE_STATUS_MULTICAST 4u
+#define AETHER_ROUTE_STATUS_LOCAL 5u
 #define AETHER_ROUTER_KIND_DEFAULT 0u
 #define AETHER_ROUTER_KIND_PREFIX 1u
 #define AETHER_ROUTER_KIND_ADDRESS 2u
@@ -21,4 +29,6 @@ struct aether_router_result {
     uint8_t operation, status, flags, prefix_length;
     uint8_t address[16], valid_seconds[4], preferred_seconds[4], mtu[4];
 };
+struct aether_route_query { uint8_t operation, destination[16]; };
+struct aether_route_result { uint8_t operation, status, source[16], next_hop[16]; };
 #endif

@@ -18,10 +18,17 @@ bool aether_neighbor_on_link(const uint8_t address[16]) {
     return address && address[0] == 0xfe && (address[1] & 0xc0u) == 0x80u;
 }
 
+bool aether_ipv6_unicast(const uint8_t address[16]) {
+    if (!address || address[0] == 0xff) return false;
+    uint8_t bits = 0;
+    for (unsigned i = 0; i < 16; ++i) bits |= address[i];
+    return bits != 0;
+}
+
 size_t aether_neighbor_solicit(const uint8_t mac[6], const uint8_t local[16],
                                const uint8_t target[16], uint8_t *frame, size_t capacity) {
     if (!mac || !local || !target || !frame || capacity < 86 ||
-        !aether_neighbor_on_link(local) || !aether_neighbor_on_link(target) ||
+        !aether_neighbor_on_link(local) || !aether_ipv6_unicast(target) ||
         equal(local, target, 16) || !valid_mac(mac)) return 0;
     /* The DAD frame supplies the solicited-node destination and base headers. */
     if (!aether_ipv6_dad_probe(mac, target, frame, capacity)) return 0;
@@ -41,11 +48,11 @@ static bool parse_advertisement(const uint8_t *frame, size_t length,
                                    bool *has_mac, uint8_t *flags) {
     struct aether_ethernet_frame eth;
     struct aether_ipv6_packet ip;
-    if (!frame || !mac || !local || !target || !result || !aether_neighbor_on_link(target) ||
+    if (!frame || !mac || !local || !target || !result || !aether_ipv6_unicast(target) ||
         !aether_ethernet_parse(frame, length, &eth) || !aether_ipv6_parse(&eth, &ip) ||
         ip.extension_count || !ip.upper_layer_available || ip.next_header != 58 ||
         ip.hop_limit != 255 || ip.payload_length < 24 || !valid_mac(eth.source) ||
-        ip.source[0] == 0xff || !aether_neighbor_on_link(ip.source) ||
+        !aether_ipv6_unicast(ip.source) ||
         ip.payload[0] != 136 || ip.payload[1] ||
         !equal(ip.payload + 8, target, 16) ||
         aether_icmpv6_checksum(ip.source, ip.destination, ip.payload, ip.payload_length)) return false;
@@ -101,7 +108,7 @@ bool aether_neighbor_lookup(struct aether_neighbor_cache *cache, const uint8_t a
 
 void aether_neighbor_confirm(struct aether_neighbor_cache *cache, const uint8_t address[16],
                               const uint8_t mac[6], uint64_t now) {
-    if (!cache || !aether_neighbor_on_link(address) || !mac || !valid_mac(mac)) return;
+    if (!cache || !aether_ipv6_unicast(address) || !mac || !valid_mac(mac)) return;
     unsigned slot = cache->next % AETHER_NEIGHBOR_CACHE_SIZE;
     for (unsigned i = 0; i < AETHER_NEIGHBOR_CACHE_SIZE; ++i) {
         if (cache->entries[i].valid && equal(cache->entries[i].address, address, 16)) {

@@ -3,6 +3,7 @@
 #include "ipv6_neighbor.h"
 #include "ipv6_router.h"
 #include "ipv6_slaac.h"
+#include "ipv6_route.h"
 #include "include/neighbor_protocol.h"
 #include "include/router_protocol.h"
 
@@ -93,6 +94,7 @@ int aether_main(void) {
     union {
         struct aether_neighbor_result neighbor;
         struct aether_router_result router;
+        struct aether_route_result route;
     } response = {0};
     size_t response_size = sizeof(response.neighbor);
     uint64_t requester = 0, last_probe = 0;
@@ -136,14 +138,25 @@ int aether_main(void) {
                     request.operation = message[0];
                     for (unsigned i = 0; i < 16; ++i) request.address[i] = message[i + 1];
                 }
-                if (received == sizeof(struct aether_router_query) && message[0] == AETHER_ROUTER_QUERY) {
+                if (received == sizeof(struct aether_route_query) && message[0] == AETHER_ROUTE_QUERY) {
+                    response.route = (struct aether_route_result){.operation = AETHER_ROUTE_RESULT};
+                    response.route.status = (uint8_t)aether_ipv6_route(&routers, &slaac, address, message + 1,
+                        now, response.route.source, response.route.next_hop);
+                    response_size = sizeof(response.route);
+                } else if (received == sizeof(struct aether_router_query) && message[0] == AETHER_ROUTER_QUERY) {
                     router_query(&routers, &slaac, message, &response.router, now);
                     response_size = sizeof(response.router);
-                } else if ((!resolve && !confirm) || !aether_neighbor_on_link(request.address)) {
+                } else if ((!resolve && !confirm) || !aether_ipv6_on_link(&routers, request.address, now)) {
                     response.neighbor.status = AETHER_NEIGHBOR_INVALID;
                 } else {
                     bool self = true;
                     for (unsigned i = 0; i < 16; ++i) if (request.address[i] != address[i]) self = false;
+                    for (unsigned n = 0; n < AETHER_SLAAC_COUNT; ++n) {
+                        const struct aether_slaac_address *a = &slaac.addresses[n];
+                        bool same = a->state != AETHER_SLAAC_EMPTY;
+                        for (unsigned i = 0; i < 16; ++i) if (request.address[i] != a->address[i]) same = false;
+                        if (same) self = true;
+                    }
                     if (self) response.neighbor.status = AETHER_NEIGHBOR_INVALID;
                     else if (confirm) {
                         response.neighbor.status = aether_neighbor_reachability(&cache, request.address, message + 17, now)

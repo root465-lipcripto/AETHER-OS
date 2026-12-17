@@ -33,6 +33,7 @@ struct aether_neighbor_cache {
 };
 
 bool aether_neighbor_on_link(const uint8_t address[16]);
+bool aether_ipv6_unicast(const uint8_t address[16]);
 size_t aether_neighbor_solicit(const uint8_t mac[6], const uint8_t local[16],
                                const uint8_t target[16], uint8_t *frame, size_t capacity);
 bool aether_neighbor_advertisement(const uint8_t *frame, size_t length,

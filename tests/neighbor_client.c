@@ -74,6 +74,20 @@ static int check_address(uint64_t service, uint8_t index, uint8_t state) {
     return 1;
 }
 
+static int check_route(uint64_t service, bool remote) {
+    struct aether_route_query query = {.operation = AETHER_ROUTE_QUERY,
+        .destination = {0x20, 1, 0x0d, 0xb8, 0, remote ? 9 : 1, [15] = 1}};
+    struct aether_route_result result;
+    uint64_t sender = 0;
+    if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)&query, sizeof(query)) != sizeof(query) ||
+        aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result,
+                     sizeof(result), (uintptr_t)&sender) != sizeof(result)) return 1;
+    if (sender != service || result.operation != AETHER_ROUTE_RESULT || result.status != AETHER_ROUTE_STATUS_OK ||
+        result.source[0] != 0x20 || result.source[5] != 1) return 1;
+    return remote ? result.next_hop[0] != 0xfe || result.next_hop[15] != 1
+                  : result.next_hop[0] != 0x20 || result.next_hop[5] != 1 || result.next_hop[15] != 1;
+}
+
 int aether_main(void) {
     uint64_t service = 0, sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service,
@@ -82,6 +96,7 @@ int aether_main(void) {
         check_router(service, AETHER_ROUTER_KIND_PREFIX)) return 1;
     if (check_address(service, 0, AETHER_ADDRESS_PREFERRED) ||
         check_address(service, 1, AETHER_ADDRESS_DUPLICATE)) return 1;
+    if (check_route(service, false) || check_route(service, true)) return 1;
     struct aether_neighbor_request request = {.operation = AETHER_NEIGHBOR_RESOLVE,
                                              .address = {0xfe, 0x80, [15] = 1}};
     struct aether_neighbor_result response;
@@ -92,6 +107,11 @@ int aether_main(void) {
     }
     if (confirm(service, &request, AETHER_NEIGHBOR_OK) ||
         confirm(service, &request, AETHER_NEIGHBOR_INVALID)) return 1;
+    request = (struct aether_neighbor_request){.operation = AETHER_NEIGHBOR_RESOLVE,
+        .address = {0x20, 1, 0x0d, 0xb8, 0, 1, [15] = 1}};
+    if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
+    request = (struct aether_neighbor_request){.operation = AETHER_NEIGHBOR_RESOLVE,
+                                             .address = {0xfe, 0x80, [15] = 1}};
     request.address[0] = 0xff;
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_INVALID) return 1;
     request.address[0] = 0xfe;
