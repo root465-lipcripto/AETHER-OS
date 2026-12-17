@@ -186,7 +186,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Implement and test SHA-256, HKDF, X25519, ChaCha20-Poly1305 and the
   TLS 1.3 SHA-256 key schedule and encrypted record format. See
   [TLS protocol components](TLS_PROTOCOL.md).
-- Add the TLS handshake state machine, certificate and hostname validation,
+- Add native certificate and hostname validation and signature verification,
   trust management and independent endpoint interoperability tests before
   enabling HTTPS in the browser.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.

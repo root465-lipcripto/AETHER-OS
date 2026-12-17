@@ -89,6 +89,15 @@ editor-test:
 
 .PHONY: html-test browser-qemu-test
 .PHONY: crypto-test crypto-qemu-test
+.PHONY: tls-client-test tls-client-qemu-test
+tls-client-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace $(CRYPTO_SOURCES) userspace/tls13_client.c -o build/libaether-tls-client-test.so
+	python3 tests/test_tls13_client.py
+
+tls-client-qemu-test: build uefi-build tls-client-test
+	python3 scripts/test-tls-client-qemu.py
+
 crypto-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iuserspace $(CRYPTO_SOURCES) tests/test_crypto.c -o build/test-crypto

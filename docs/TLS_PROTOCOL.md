@@ -1,8 +1,7 @@
 # TLS 1.3 cryptographic components
 
-AETHER contains freestanding C components for a future TLS 1.3 client.
-They are currently exercised by test programs. The browser still supports
-plain HTTP only.
+AETHER contains a freestanding TLS 1.3 client and its cryptographic components.
+The browser still supports plain HTTP only.
 
 ## Implemented components
 
@@ -17,6 +16,11 @@ plain HTTP only.
 - TLS 1.3 encrypted record encoding and decoding with ChaCha20-Poly1305,
   optional zero padding, bounded record sizes and separate sequence numbers
   per direction. Invalid incoming records disable the receive context.
+- A bounded client handshake using X25519, ChaCha20-Poly1305 and SHA-256.
+  It reassembles fragmented handshake messages, checks the server Finished,
+  sends the client Finished and exchanges application records. The client
+  requires caller-provided certificate-chain and RSA-PSS signature verification
+  callbacks. Authentication failure clears the client state.
 
 The key schedule accepts a shared secret and transcript hashes supplied by
 its caller. The caller must hash complete handshake messages, including
@@ -27,13 +31,14 @@ clear secrets when they are no longer needed.
 
 ## Remaining protocol work
 
-There is no TLS handshake state machine, certificate chain or hostname
-validation, signature verification, trust store, reliable time source for
-certificate validity, or browser integration yet. PSK, early data and
-resumption are also outside this implementation. Do not use the components
-as an authenticated Internet connection. A security review, timing analysis
-and interoperability testing with independent TLS endpoints remain necessary
-before enabling HTTPS.
+The system has no native certificate-chain or hostname validator, RSA-PSS
+verifier, trust store, or reliable certificate validity clock yet. The caller
+must provide all of these checks and 96 fresh random bytes per handshake.
+The client supports a single cipher suite and key exchange. It does not
+support HelloRetryRequest, PSK, early data, resumption, client certificates,
+post-handshake messages or alerts. The browser has no TLS transport integration.
+Do not enable HTTPS until the authentication and transport work is complete.
+Independent security review and timing analysis remain necessary.
 
 ## Verification
 
@@ -47,6 +52,15 @@ record comparisons run against its independent implementation.
 under BIOS and UEFI with one and four virtual CPUs. These tests establish
 functional results for the covered cases. They do not establish resistance
 to timing attacks or replace an independent cryptographic audit.
+
+`make tls-client-test` uses the host OpenSSL-backed Python TLS server and
+the optional `cryptography` package. Test callbacks independently verify a
+generated CA and leaf certificate and the RSA-PSS handshake signature.
+Tests cover a successful exchange, fragmented messages, wrong hostname,
+rejected signature and altered records. `make tls-client-qemu-test` replays
+the authenticated exchange in a freestanding AEX under BIOS and UEFI with
+one and four virtual CPUs. The QEMU fixture uses pinned test hashes for its
+authentication callbacks. It does not validate certificates inside AETHER.
 
 ## References
 
