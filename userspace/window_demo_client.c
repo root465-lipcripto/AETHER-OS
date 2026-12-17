@@ -97,6 +97,16 @@ int64_t aether_main(void) {
             aether_write("AETHER USER WINDOW RESIZE REQUEST OK\n",
                          sizeof("AETHER USER WINDOW RESIZE REQUEST OK\n") - 1u);
         }
+        if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'t') {
+            struct aether_window_request request = {
+                .operation = AETHER_WINDOW_SET_DESKTOP_CONFIG,
+                .version = AETHER_WINDOW_PROTOCOL_VERSION,
+                .window = window, .color = 1, .width = 1,
+            };
+            if (!aether_window_client_request(&client, &request, &reply) ||
+                reply.status != -(int64_t)AETHER_EACCES) return 10;
+            aether_write("AETHER DESKTOP THEME DENIED\n", sizeof("AETHER DESKTOP THEME DENIED\n") - 1);
+        }
         if (event.type == AETHER_WINDOW_EVENT_KEY && event.code == (uint32_t)'q' &&
             resize_request_done) {
             key_received = true;

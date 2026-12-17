@@ -1,5 +1,7 @@
 #include "include/aether.h"
 #include "include/window_protocol.h"
+#include "include/desktop_settings.h"
+#include "include/desktop_icons.h"
 
 #define SCREEN_WIDTH 640u
 #define SCREEN_HEIGHT 400u
@@ -11,7 +13,6 @@
 #define RESIZE_GRIP_SIZE 8u
 #define MIN_WINDOW_WIDTH 16u
 #define MIN_WINDOW_HEIGHT 16u
-#define DESKTOP_COLOR UINT32_C(0xff0c131f)
 #define NO_WINDOW UINT32_MAX
 
 struct user_window {
@@ -43,6 +44,11 @@ static struct user_window windows[AETHER_WINDOW_MAX_COUNT];
 static uint32_t scanline[REPAINT_CHUNK];
 static struct pending_event event_queue[EVENT_QUEUE_CAPACITY];
 static uint64_t surface_handle;
+static uint64_t controller, settings_task;
+static struct aether_desktop_config desktop_config = {0, true};
+static int hovered_icon = -1;
+static unsigned icon_phase;
+static uint64_t hover_started;
 static uint64_t next_z_order;
 static uint32_t focused_window = NO_WINDOW;
 static uint32_t event_head;
@@ -452,7 +458,9 @@ static bool repaint_region(struct repaint_rect region,
             if (count > REPAINT_CHUNK) count = REPAINT_CHUNK;
             for (uint32_t column = 0; column < count; ++column) {
                 int64_t x = chunk_x + column;
-                uint32_t pixel = DESKTOP_COLOR;
+                uint32_t pixel = aether_desktop_theme_color(desktop_config.theme);
+                uint32_t icon = aether_desktop_icon_pixel((int)x, (int)y, hovered_icon, icon_phase);
+                if (icon) pixel = icon;
                 for (uint32_t layer = 0; layer < layer_count; ++layer) {
                     const struct user_window *window = &windows[layers[layer]];
                     if (x < window->x || y < window->y ||
@@ -582,10 +590,58 @@ static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
     return aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) == 0;
 }
 
+static void update_icon_hover(void) {
+    int next = hit_test(pointer_x, pointer_y) < 0 ?
+        aether_desktop_icon_at(pointer_x, pointer_y) : -1;
+    uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    int previous = hovered_icon;
+    unsigned phase = icon_phase;
+    if (next != previous) {
+        hovered_icon = next;
+        hover_started = now;
+        icon_phase = 0;
+    } else if (next >= 0 && desktop_config.motion) {
+        icon_phase = (unsigned)((now - hover_started) / 25u % 4u);
+    } else {
+        icon_phase = 0;
+    }
+    if (previous == hovered_icon && phase == icon_phase) return;
+    struct repaint_rect damage[2];
+    size_t count = 0;
+    if (previous >= 0) {
+        int y = aether_desktop_icon_y(previous);
+        damage[count++] = (struct repaint_rect){AETHER_DESKTOP_ICON_X, y,
+            AETHER_DESKTOP_ICON_X + AETHER_DESKTOP_ICON_WIDTH, y + AETHER_DESKTOP_ICON_HEIGHT};
+    }
+    if (hovered_icon >= 0 && hovered_icon != previous) {
+        int y = aether_desktop_icon_y(hovered_icon);
+        damage[count++] = (struct repaint_rect){AETHER_DESKTOP_ICON_X, y,
+            AETHER_DESKTOP_ICON_X + AETHER_DESKTOP_ICON_WIDTH, y + AETHER_DESKTOP_ICON_HEIGHT};
+    }
+    if (count) (void)repaint_regions(damage, count);
+}
+
 static int64_t handle_request(uint64_t sender,
                               const struct aether_window_request *request,
                               uint32_t *window_result) {
     *window_result = 0;
+    if (request->operation == AETHER_WINDOW_SET_DESKTOP_CONFIG) {
+        if (!settings_task || sender != settings_task ||
+            request->window >= AETHER_WINDOW_MAX_COUNT ||
+            !windows[request->window].active || windows[request->window].owner != sender)
+            return -(int64_t)AETHER_EACCES;
+        if (request->color >= AETHER_DESKTOP_THEME_COUNT || request->width > 1)
+            return -(int64_t)AETHER_EINVAL;
+        struct aether_desktop_config previous = desktop_config;
+        desktop_config = (struct aether_desktop_config){request->color, request->width != 0};
+        if (!repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)) {
+            desktop_config = previous;
+            (void)repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            return -5;
+        }
+        *window_result = request->window;
+        return 0;
+    }
     if (request->operation == AETHER_WINDOW_OPEN) {
         if (request->width == 0 || request->height == 0 ||
             request->width > AETHER_WINDOW_MAX_WIDTH ||
@@ -752,6 +808,12 @@ int64_t aether_main(void) {
                      sizeof("AETHER USER COMPOSITOR ABI MISMATCH\n") - 1u);
         return 1;
     }
+    uint8_t config[AETHER_DESKTOP_CONFIG_MAX];
+    int64_t length = aether_syscall6(AETHER_SYS_AFS_READ,
+        (uintptr_t)AETHER_DESKTOP_CONFIG_NAME, sizeof(AETHER_DESKTOP_CONFIG_NAME) - 1,
+        0, (uintptr_t)config, sizeof(config), 0);
+    if (length > 0 && (size_t)length <= sizeof(config))
+        (void)aether_desktop_config_parse(config, (size_t)length, &desktop_config);
     int64_t created = aether_call2(AETHER_SYS_SURFACE_CREATE,
                                    SCREEN_WIDTH, SCREEN_HEIGHT);
     if (created <= 0) {
@@ -765,9 +827,7 @@ int64_t aether_main(void) {
                      sizeof("AETHER USER COMPOSITOR PRESENT FAILED\n") - 1u);
         return 1;
     }
-    if (!repaint(pointer_x, pointer_y,
-                 (int64_t)pointer_x + CURSOR_WIDTH,
-                 (int64_t)pointer_y + CURSOR_HEIGHT)) {
+    if (!repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)) {
         aether_write("AETHER USER COMPOSITOR CURSOR FAILED\n",
                      sizeof("AETHER USER COMPOSITOR CURSOR FAILED\n") - 1u);
         return 1;
@@ -780,13 +840,24 @@ int64_t aether_main(void) {
         uint64_t sender = 0;
         int64_t length = aether_call3(AETHER_SYS_IPC_RECEIVE_FROM,
             (uintptr_t)message, sizeof(message), (uintptr_t)&sender);
-        if (length == (int64_t)sizeof(struct aether_window_request)) {
+        if (length == (int64_t)sizeof(struct aether_desktop_control)) {
+            struct aether_desktop_control control;
+            /* IPC messages are byte-aligned. */
+            for (size_t i = 0; i < sizeof(control); ++i)
+                ((uint8_t *)&control)[i] = message[i];
+            if (control.magic == AETHER_DESKTOP_CONTROL_MAGIC) {
+                if (!controller && control.operation == AETHER_DESKTOP_CONTROL_INIT && !control.task)
+                    controller = sender;
+                else if (sender == controller && control.operation == AETHER_DESKTOP_CONTROL_SETTINGS)
+                    settings_task = control.task;
+            }
+        } else if (length == (int64_t)sizeof(struct aether_window_request)) {
             int64_t status = -(int64_t)AETHER_EINVAL;
             uint32_t window = 0;
-            const struct aether_window_request *request =
-                (const struct aether_window_request *)message;
-            if (request->version == AETHER_WINDOW_PROTOCOL_VERSION)
-                status = handle_request(sender, request, &window);
+            struct aether_window_request request;
+            for (size_t i = 0; i < sizeof(request); ++i) ((uint8_t *)&request)[i] = message[i];
+            if (request.version == AETHER_WINDOW_PROTOCOL_VERSION)
+                status = handle_request(sender, &request, &window);
             (void)send_reply(sender, status, window);
         }
 
@@ -796,6 +867,7 @@ int64_t aether_main(void) {
         if (aether_call1(AETHER_SYS_INPUT_MOUSE_READ, (uintptr_t)&mouse) == 1)
             deliver_mouse(&mouse);
 
+        update_icon_hover();
         close_exited_clients();
         flush_events();
         (void)aether_call0(AETHER_SYS_YIELD);

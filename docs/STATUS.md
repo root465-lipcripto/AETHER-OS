@@ -322,3 +322,17 @@ The BIOS keyboard test waits for the shell prompt before injecting keys, which
 avoids losing the first key during init startup.
 Physical hardware has not been tested. Settings and broader text support remain
 open work. See [EDITOR.md](EDITOR.md).
+
+## 2026-12-17 — Desktop settings and hover icons
+
+The compositor renders three original placeholder icons behind windows. Hover
+changes their frame using the kernel clock, and leaving restores the resting
+image. The settings window controls three desktop colors and reduced motion.
+Settings persist in `desktop.cfg` and are read at compositor startup. Init
+registers the settings task for live changes and delegates only the required
+file capabilities.
+
+`make desktop-test` covers configuration and icon rendering. The OVMF/QEMU
+compositor test checks hover frames, restoration, denied changes from an ordinary
+client, live settings, AFS persistence, and reduced motion after reboot.
+The icons do not yet launch applications. See [DESKTOP.md](DESKTOP.md).

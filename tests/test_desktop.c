@@ -1,0 +1,35 @@
+#include "desktop_settings.h"
+#include "desktop_icons.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    uint8_t bytes[AETHER_DESKTOP_CONFIG_MAX];
+    for (unsigned theme = 0; theme < AETHER_DESKTOP_THEME_COUNT; ++theme) {
+        for (unsigned motion = 0; motion < 2; ++motion) {
+            struct aether_desktop_config input = {theme, motion != 0}, output = {99, false};
+            size_t n = aether_desktop_config_encode(input, bytes, sizeof(bytes));
+            assert(n && aether_desktop_config_parse(bytes, n, &output));
+            assert(output.theme == theme && output.motion == input.motion);
+            assert(!aether_desktop_config_parse(bytes, n - 1, &output));
+            assert(!aether_desktop_config_encode(input, bytes, 2));
+        }
+    }
+    struct aether_desktop_config config = {0, false};
+    assert(aether_desktop_config_parse((const uint8_t *)"theme=amber\n", 12, &config));
+    assert(config.theme == 2 && config.motion);
+    assert(!aether_desktop_config_parse((const uint8_t *)"theme=unknown\n", 14, &config));
+    assert(!aether_desktop_config_parse((const uint8_t *)"theme=slate\nextra\n", 18, &config));
+    assert(!aether_desktop_config_encode((struct aether_desktop_config){3, true}, bytes, sizeof(bytes)));
+    assert(aether_desktop_icon_at(8, 16) == 0 && aether_desktop_icon_at(47, 57) == 0);
+    assert(aether_desktop_icon_at(48, 16) == -1 && aether_desktop_icon_at(8, 58) == -1);
+    assert(aether_desktop_icon_at(12, 70) == 1 && aether_desktop_icon_at(12, 124) == 2);
+    uint32_t resting = aether_desktop_icon_pixel(22, 23, -1, 2);
+    assert(resting == UINT32_C(0xff101923));
+    assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
+    assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
+    assert(aether_desktop_icon_pixel(8, 16, 0, 0) == UINT32_C(0xff64b5ff));
+    puts("desktop settings and icon tests passed");
+    return 0;
+}

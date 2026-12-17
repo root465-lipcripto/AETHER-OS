@@ -53,6 +53,82 @@ def pixel(data: bytes, offset: int, x: int, y: int, width: int,
     return tuple(data[start:start + 3])
 
 
+def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path,
+                           screenshot: Path) -> None:
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    serial = qmp = None
+    try:
+        def connect(path: Path) -> socket.socket:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and process.poll() is None:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    sock.connect(str(path))
+                    sock.settimeout(20)
+                    return sock
+                except (FileNotFoundError, ConnectionRefusedError):
+                    sock.close()
+                    time.sleep(0.05)
+            raise TimeoutError(f"restart socket unavailable: {path}")
+
+        serial = connect(serial_path)
+        qmp = connect(qmp_path)
+        stream = qmp.makefile("rwb", buffering=0)
+        def reply() -> dict:
+            while True:
+                line = stream.readline()
+                if not line:
+                    raise RuntimeError("restart QMP closed")
+                message = json.loads(line)
+                if "event" not in message:
+                    return message
+        require("QMP" in reply(), "restart QMP greeting missing")
+        stream.write(b'{"execute":"qmp_capabilities"}\r\n')
+        require("return" in reply(), "restart QMP negotiation failed")
+        output = bytearray()
+        deadline = time.monotonic() + 30
+        while b"AETHER USER COMPOSITOR SERVICE READY" not in output:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("compositor did not start after restart")
+            data = serial.recv(4096)
+            if not data:
+                raise RuntimeError("restart serial closed")
+            output.extend(data)
+        def action(name: str, arguments: dict) -> None:
+            stream.write(json.dumps({"execute": name, "arguments": arguments}).encode() + b"\r\n")
+            require("return" in reply(), f"restart QMP rejected {name}")
+        def sample(x: int, y: int) -> tuple[int, int, int]:
+            action("human-monitor-command", {"command-line": f"screendump {screenshot}"})
+            frame = screenshot.read_bytes()
+            header, offset = ppm_header(frame)
+            width, height = map(int, header[1:3])
+            return pixel(frame, offset, x, y, width, height)
+        require(sample(10, 10) == (56, 37, 20), "saved amber theme was not loaded after reboot")
+        for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
+            action("input-send-event", {"events": [
+                {"type": "rel", "data": {"axis": "x", "value": dx}},
+                {"type": "rel", "data": {"axis": "y", "value": dy}}]})
+            time.sleep(0.15)
+        require(sample(8, 16) == (100, 181, 255), "restarted desktop did not hover the folder")
+        for _ in range(3):
+            require(sample(22, 23) == (16, 25, 35), "reduced motion did not persist")
+            time.sleep(0.2)
+    finally:
+        if serial is not None:
+            serial.close()
+        if qmp is not None:
+            qmp.close()
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        for path in (serial_path, qmp_path):
+            path.unlink(missing_ok=True)
+
+
 def main() -> int:
     require(OVMF_CODE.is_file() and OVMF_VARS.is_file(), "OVMF firmware files not found")
     qemu = shutil.which(QEMU) if "/" not in QEMU else QEMU
@@ -75,6 +151,7 @@ def main() -> int:
         ("window_demo_client.c", "window-demo.aex", "window-demo", "window-demo"),
         ("file_manager_client.c", "file-manager.aex", "file-manager.aex", "file-manager"),
         ("text_editor.c", "editor.aex", "editor", "editor"),
+        ("settings.c", "settings.aex", "settings", "settings"),
     )
     for source, output, _, name in programs:
         libraries = [str(ROOT / "userspace/editor_buffer.c")] if name == "editor" else []
@@ -237,6 +314,20 @@ def main() -> int:
             require(pixel(cursor_frame, cursor_offset, 321, 202,
                           cursor_width, cursor_height) == (255, 255, 255),
                     "compositor cursor fill was not rendered")
+            def move_pointer(dx: int, dy: int) -> None:
+                pointer([{"type": "rel", "data": {"axis": "x", "value": dx}},
+                         {"type": "rel", "data": {"axis": "y", "value": dy}}])
+                time.sleep(0.15)
+
+            wait_pixel_value(22, 23, (16, 25, 35))
+            for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
+                move_pointer(dx, dy)
+            wait_pixel_value(8, 16, (100, 181, 255))
+            wait_pixel_value(22, 23, (211, 155, 57))
+            for dx, dy in ((100, 70), (100, 70), (96, 28)):
+                move_pointer(dx, dy)
+            wait_pixel_value(320, 200, (0, 0, 0))
+            wait_pixel_value(22, 23, (16, 25, 35))
             wait_serial(b"aether> ", 10)
             serial.sendall(b"start window-demo\n")
             wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10)
@@ -326,6 +417,8 @@ def main() -> int:
             wait_pixel_value(350, 238, (255, 0, 255))
             key("x")
             wait_serial(b"AETHER USER WINDOW RESIZE REQUEST OK", 5)
+            key("t")
+            wait_serial(b"AETHER DESKTOP THEME DENIED", 5)
             wait_pixel_value(431, 300, (16, 21, 28))
             wait_pixel_value(453, 344, (12, 19, 31))
             wait_pixel_value(350, 238, (255, 0, 255))
@@ -437,6 +530,35 @@ def main() -> int:
             contents = output.split(b"cat new.txt\r\n")[-1].split(b"aether> ")[0]
             require(contents == b"a", "new file or discarded edit differs from expected contents")
 
+            serial.sendall(b"start settings\n")
+            wait_serial(b"AETHER SETTINGS ACCESS FAILED", 10)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"wait failed", 8, 2)
+            serial.sendall(b"settings\n")
+            wait_serial(b"AETHER SETTINGS READY", 20)
+            key("2")
+            key("m")
+            key("s")
+            wait_serial(b"AETHER SETTINGS APPLIED", 30)
+            wait_pixel_value(10, 10, (22, 54, 43))
+            key("q")
+            wait_serial(b"AETHER SETTINGS CLOSED", 15)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8, 4)
+            serial.sendall(b"cat desktop.cfg\n")
+            wait_serial(b"theme=forest\r\nmotion=off\r\n", 10)
+            serial.sendall(b"settings\n")
+            wait_serial(b"AETHER SETTINGS READY", 20, 2)
+            wait_pixel_value(116, 152, (40, 90, 156))
+            key("3")
+            key("s")
+            wait_serial(b"AETHER SETTINGS APPLIED", 30, 2)
+            wait_pixel_value(10, 10, (56, 37, 20))
+            key("q")
+            wait_serial(b"AETHER SETTINGS CLOSED", 15, 2)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8, 5)
+
             serial.sendall(b"stop 1\n")
             wait_serial(b"child stopped", 8)
             serial.sendall(b"reap\n")
@@ -469,6 +591,8 @@ def main() -> int:
                 path.unlink()
             except FileNotFoundError:
                 pass
+    verify_desktop_restart(qemu_command, serial_path, qmp_path,
+                           BUILD / f"desktop-restart-{suffix}.ppm")
     print(f"UEFI user compositor service passed; screenshot: {screenshot}")
     return 0
 

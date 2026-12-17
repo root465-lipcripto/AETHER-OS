@@ -34,6 +34,14 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lversion
+    movq $8, %rdx
+    movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jz .Lcheck_ls
+    movl $4, %r12d
+    jmp .Lstart
+.Lcheck_ls:
     movq $2, %rdx
     movabsq $0x0000000100050000 + (cmd_ls - data_start), %rsi
     call .Lmatches
@@ -207,6 +215,8 @@ _start:
     jae .Lstart_failed
     cmpl $3, %r12d
     je .Lstart_editor
+    cmpl $4, %r12d
+    je .Lstart_settings
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -223,6 +233,18 @@ _start:
     subq $11, %rsi
     movq $1, %rdx
 .Lstart_create_rights:
+    int $0x80
+    jmp .Lstart_created
+.Lstart_settings:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq $0, (%rdi)
+    je .Lstart_failed
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (settings_name - data_start), %rdi
+    movq $8, %rsi
+    xorq %rdx, %rdx
+    movabsq $0x0000000100050000 + (settings_cap - data_start), %r10
+    movq $1, %r8
     int $0x80
     jmp .Lstart_created
 .Lstart_editor:
@@ -285,6 +307,26 @@ _start:
     int $0x80
     testq %rax, %rax
     jne .Lstart_compositor_failed
+    cmpl $4, %r12d
+    jne .Lstart_send_bootstrap
+    movabsq $0x0000000100050000 + (control_settings - data_start), %rdi
+    movq %r15, 8(%rdi)
+.Lsettings_register:
+    movq $3, %rax
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq (%rdi), %rdi
+    movabsq $0x0000000100050000 + (control_settings - data_start), %rsi
+    movq $16, %rdx
+    int $0x80
+    cmpq $-11, %rax
+    jne .Lsettings_registered
+    movq $2, %rax
+    int $0x80
+    jmp .Lsettings_register
+.Lsettings_registered:
+    cmpq $16, %rax
+    jne .Lstart_compositor_failed
+.Lstart_send_bootstrap:
     movq $3, %rax
     movq %r15, %rdi
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
@@ -786,8 +828,28 @@ _start:
     jae .Lservices_item_error
     movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
     addq %r14, %rdi
+    cmpq $10, %rsi
+    jne .Lservices_create_default
+    movabsq $0x0000000100050000 + (compositor_name - data_start), %rsi
+    movq $10, %rcx
+    repe cmpsb
+    jne .Lservices_reload_name
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (compositor_name - data_start), %rdi
+    movq $10, %rsi
+    xorq %rdx, %rdx
+    movabsq $0x0000000100050000 + (compositor_cap - data_start), %r10
+    movq $1, %r8
+    int $0x80
+    jmp .Lservices_created
+.Lservices_reload_name:
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    addq %r14, %rdi
+    movq $10, %rsi
+.Lservices_create_default:
     movq $6, %rax
     int $0x80
+.Lservices_created:
     testq %rax, %rax
     jle .Lservices_item_error
     movq %rax, %r15
@@ -810,6 +872,15 @@ _start:
     jne .Lservices_report_started
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
     movq %r15, (%rdi)
+    movq $3, %rax
+    movq %r15, %rdi
+    movabsq $0x0000000100050000 + (control_init - data_start), %rsi
+    movq $16, %rdx
+    int $0x80
+    cmpq $16, %rax
+    je .Lservices_report_started
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    movq $0, (%rdi)
 .Lservices_report_started:
     movabsq $0x0000000100050000 + (service_started - data_start), %rdi
     movq $(service_started_end - service_started), %rsi
@@ -883,7 +954,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -893,6 +964,8 @@ cmd_start_net_prefix:
 .ascii "start-net "
 cmd_edit_prefix:
 .ascii "edit "
+cmd_settings:
+.ascii "settings"
 cmd_wait:
 .ascii "wait"
 cmd_wait_prefix:
@@ -986,3 +1059,20 @@ editor_name:
 .ascii "editor"
 editor_cap:
 .space 64
+.balign 8
+settings_name:
+.ascii "settings"
+settings_cap:
+.ascii "desktop.cfg"
+.space 45
+.long 11, 3
+compositor_cap:
+.ascii "desktop.cfg"
+.space 45
+.long 11, 1
+control_init:
+.long 0x41535431, 1
+.quad 0
+control_settings:
+.long 0x41535431, 2
+.quad 0

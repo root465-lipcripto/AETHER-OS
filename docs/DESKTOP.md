@@ -1,0 +1,66 @@
+# Desktop settings and icons
+
+Start `compositor` through `services.cfg`, then type `settings` at the AETHER
+shell. The `settings` AEX program must be installed in the AFS root under that
+exact name. The QEMU integration test builds and installs both programs.
+
+To build them locally, run
+
+```sh
+./scripts/build-aex-c.sh userspace/compositor_service.c build/compositor.aex compositor
+./scripts/build-aex-c.sh userspace/settings.c build/settings.aex settings
+```
+
+Add the resulting images to a disposable AFS volume with `tools/afs.py put`
+under the names `compositor` and `settings`. The `services.cfg` file should
+contain `compositor` followed by a newline.
+
+## Controls
+
+Press `1`, `2`, or `3` in the settings window to select Slate, Forest, or Amber.
+Press `m` to toggle hover animation, `s` to save and apply, and `q` to close.
+Settings are stored in the root file `desktop.cfg`. An absent or invalid file
+uses Slate with motion enabled. Older files containing only a theme retain
+motion by default.
+
+![Settings window in OVMF/QEMU](assets/aether-settings-ovmf.png)
+
+The desktop displays three original placeholder illustrations for Files,
+Settings, and Editor. Hovering over an icon highlights it and, when motion is
+enabled, cycles a small lift and glint. Leaving the icon restores its resting
+image. With motion disabled, the highlight remains static. Windows cover icons
+and prevent hover through them. These icons currently demonstrate appearance
+and hover behavior. Applications are launched through the shell.
+
+![Hovered folder on the Amber desktop](assets/aether-desktop-hover-ovmf.png)
+
+Both images are crops of QEMU framebuffer captures enlarged two times with
+nearest-neighbor scaling.
+
+## Implementation and permissions
+
+`userspace/include/desktop_icons.h` contains the bounded icon drawing and hit
+testing. The compositor advances the hover frame using the kernel clock and
+repaints the affected icon rectangle. The renderer can later be extended to
+accept supplied animation frames while retaining the same hover behavior.
+
+Init grants the compositor read access to `desktop.cfg` and grants the settings
+task read/write access to that file only. The compositor accepts theme changes
+from the settings task registered by init and checks that it owns the requesting
+window. Ordinary window clients cannot change desktop settings through IPC.
+The registration is tied to the task handle. The settings file is written before
+the live apply request, so a failed apply can still take effect at next startup.
+Opening a second settings window registers the newer task for live changes.
+The current compositor uses a 640x400 surface, with the desktop occupying that
+area of the GOP framebuffer.
+
+## Verification
+
+`make desktop-test` checks config parsing, encoding, icon bounds and frames.
+`make uefi-compositor-service-test` checks hover animation and restoration,
+unauthorized theme-change denial, settings access, live changes, saved config,
+and the theme and reduced-motion setting after reboot in OVMF/QEMU.
+
+The motion preference follows the general accessibility guidance in
+[W3C Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions).
+This is a native implementation and has no web media-query dependency.

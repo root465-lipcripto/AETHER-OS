@@ -64,7 +64,7 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE status reap wait N stop N exit" \
+    "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings status reap wait N stop N exit" \
     "no children" \
     "init.aex" \
     "AETHER AFS user session ended"; do
