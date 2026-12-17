@@ -455,3 +455,11 @@ afs-delete-fault-test:
 .PHONY: compositor-benchmark
 compositor-benchmark: uefi-build
 	python3 scripts/test-compositor-benchmark.py
+
+.PHONY: afs-path-qemu-test
+afs-path-qemu-test: build uefi-build
+	python3 scripts/test-afs-path-qemu.py
+
+.PHONY: afs-path-fault-qemu-test
+afs-path-fault-qemu-test:
+	python3 scripts/test-afs-path-fault-qemu.py

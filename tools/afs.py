@@ -29,6 +29,8 @@ DIR_ENTRY_COUNT = (BLOCK_SIZE - DIR_HEADER_SIZE) // DIR_ENTRY_SIZE
 DIR_CRC_OFFSET = DIR_HEADER_SIZE - 4
 JOURNAL_BLOCKS = 40
 FEATURE_REDO_JOURNAL = 1
+FEATURE_DIRECTORIES = 2
+MAX_PATH_DEPTH = 16
 JOURNAL_MAGIC = b"AFSJNL1\0"
 JOURNAL_HEADER_CRC_OFFSET = 500
 JOURNAL_TARGET_MAX = JOURNAL_BLOCKS - 2
@@ -105,6 +107,14 @@ def make_inode(root_dir_block: int) -> bytes:
     return seal(inode, INODE_CRC_OFFSET)
 
 
+def make_directory_inode(block: int) -> bytes:
+    inode = bytearray(INODE_SIZE)
+    inode[:4] = INODE_MAGIC
+    struct.pack_into("<HHIIIIIIQQQQ", inode, 4,
+                     VERSION, 2, 0, 0o755, 0, 0, 2, 1, BLOCK_SIZE, 1, block, 1)
+    return seal(inode, INODE_CRC_OFFSET)
+
+
 def make_file_inode(size: int, extent_start: int, extent_blocks: int) -> bytes:
     inode = bytearray(INODE_SIZE)
     inode[:4] = INODE_MAGIC
@@ -115,13 +125,13 @@ def make_file_inode(size: int, extent_start: int, extent_blocks: int) -> bytes:
     return seal(inode, INODE_CRC_OFFSET)
 
 
-def make_directory(root_inode: int = 1) -> bytes:
+def make_directory(root_inode: int = 1, parent_inode: int | None = None) -> bytes:
     block = bytearray(BLOCK_SIZE)
     block[:4] = DIR_MAGIC
     struct.pack_into("<HHI", block, 4, VERSION, DIR_ENTRY_SIZE, 2)
     for index, name in enumerate((b".", b"..")):
         offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
-        struct.pack_into("<IBB", block, offset, root_inode, 2, len(name))
+        struct.pack_into("<IBB", block, offset, root_inode if index == 0 or parent_inode is None else parent_inode, 2, len(name))
         block[offset + 8:offset + 8 + len(name)] = name
     return seal(block, DIR_CRC_OFFSET)
 
@@ -236,10 +246,10 @@ def parse_superblock(block: bytes, image_size: int, where: str) -> dict[str, int
     root_inode, inode_size, root_dir_block = struct.unpack_from("<IIQ", block, 80)
     features = struct.unpack_from("<Q", block, 96)[0]
     bitmap_crc = struct.unpack_from("<I", block, 108)[0]
-    if features not in (0, FEATURE_REDO_JOURNAL):
+    if features not in (0, FEATURE_REDO_JOURNAL, FEATURE_REDO_JOURNAL | FEATURE_DIRECTORIES):
         raise AFSError(f"{where}: unsupported feature flags 0x{features:x}")
     journal_start, journal_blocks = struct.unpack_from("<QQ", block, 112)
-    if features == FEATURE_REDO_JOURNAL:
+    if features & FEATURE_REDO_JOURNAL:
         expected = layout_for(image_size, with_journal=True)
         if (journal_start != expected["journal_start"] or
                 journal_blocks != expected["journal_blocks"]):
@@ -263,7 +273,7 @@ def parse_superblock(block: bytes, image_size: int, where: str) -> dict[str, int
                          "journal_blocks": journal_blocks,
                          "file_data_start": expected["file_data_start"]},
             "root_inode": root_inode, "inode_size": inode_size,
-            "root_dir_block": root_dir_block, "bitmap_crc": bitmap_crc}
+            "root_dir_block": root_dir_block, "bitmap_crc": bitmap_crc, "features": features}
 
 
 def inspect_image(path: Path) -> dict[str, int | str]:
@@ -349,68 +359,79 @@ def inspect_image(path: Path) -> dict[str, int | str]:
                 layout["root_dir_block"], 1):
             raise AFSError("root inode: unsupported fields")
 
-        directory = read_block(image, layout["root_dir_block"])
-        check_crc(directory, DIR_CRC_OFFSET, "root directory")
-        version, entry_size, entry_count = struct.unpack_from("<HHI", directory, 4)
-        if (directory[:4] != DIR_MAGIC or version != VERSION or
-                entry_size != DIR_ENTRY_SIZE or
-                not 2 <= entry_count <= DIR_ENTRY_COUNT):
-            raise AFSError("root directory: unsupported header")
-        entries = []
-        for index in range(entry_count):
-            offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
-            inode_id, entry_kind, name_length = struct.unpack_from("<IBB", directory, offset)
-            if name_length == 0 or name_length > 56:
-                raise AFSError("root directory: invalid entry name length")
-            name = directory[offset + 8:offset + 8 + name_length]
-            entries.append((inode_id, entry_kind, name))
-        if entries[:2] != [(1, 2, b"."), (1, 2, b"..")]:
-            raise AFSError("root directory: invalid initial entries")
-        if entry_count > DIR_ENTRY_COUNT:
-            raise AFSError("root directory: too many entries")
-
-        file_inodes = set()
-        file_names = set()
+        seen_inodes = {1}
         extents = []
-        for inode_id, entry_kind, name in entries[2:]:
-            if (entry_kind != 1 or inode_id < 2 or inode_id > layout["inode_count"] or
-                    b"/" in name or b"\0" in name or name in (b".", b"..")):
-                raise AFSError("root directory: invalid file entry")
-            if inode_id in file_inodes or name in file_names:
-                raise AFSError("root directory: duplicate file entry")
-            file_inodes.add(inode_id)
-            file_names.add(name)
-            inode_offset = layout["inode_start"] * BLOCK_SIZE + (inode_id - 1) * INODE_SIZE
-            image.seek(inode_offset)
-            inode = image.read(INODE_SIZE)
-            if len(inode) != INODE_SIZE or inode[:4] != INODE_MAGIC:
-                raise AFSError("file inode: missing or truncated")
-            if struct.unpack_from("<I", inode, INODE_CRC_OFFSET)[0] != (
-                    zlib.crc32(inode[:INODE_CRC_OFFSET] + bytes(4)) & 0xFFFFFFFF):
-                raise AFSError("file inode: checksum mismatch")
-            fields = struct.unpack_from("<HHIIIIIIQQQQ", inode, 4)
-            (inode_version, kind, flags, mode, uid, gid, links, extent_count,
-             file_size, generation, extent_start, extent_blocks) = fields
-            wanted_blocks = (file_size + BLOCK_SIZE - 1) // BLOCK_SIZE
-            expected_count = 1 if wanted_blocks else 0
-            if (inode_version, kind, flags, mode, uid, gid, links, extent_count,
-                    generation, extent_blocks) != (
-                    VERSION, 1, 0, 0o644, 0, 0, 1, expected_count, 1, wanted_blocks):
-                raise AFSError("file inode: unsupported fields")
-            if wanted_blocks:
-                if (extent_start < layout["file_data_start"] or
-                        extent_start + extent_blocks > layout["backup_superblock"]):
-                    raise AFSError("file inode: extent is outside the data area")
-                for block_number in range(extent_start, extent_start + extent_blocks):
-                    if not (bitmap[block_number >> 3] & (1 << (block_number & 7))):
-                        raise AFSError("file inode: extent contains a free block")
-                extent = (extent_start, extent_start + extent_blocks)
-                if any(extent[0] < previous[1] and extent[1] > previous[0]
-                       for previous in extents):
-                    raise AFSError("file inode: overlapping extents")
-                extents.append(extent)
-            elif extent_start != 0:
-                raise AFSError("file inode: empty file has an extent")
+        file_count = directory_count = 0
+
+        def visit_directory(block_number: int, inode_id: int, parent_id: int, depth: int) -> None:
+            nonlocal file_count, directory_count
+            if depth > MAX_PATH_DEPTH:
+                raise AFSError("directory tree: maximum depth exceeded")
+            directory = read_block(image, block_number)
+            check_crc(directory, DIR_CRC_OFFSET, "root directory" if inode_id == 1 else "directory")
+            version, entry_size, entry_count = struct.unpack_from("<HHI", directory, 4)
+            if (directory[:4] != DIR_MAGIC or version != VERSION or
+                    entry_size != DIR_ENTRY_SIZE or not 2 <= entry_count <= DIR_ENTRY_COUNT):
+                raise AFSError("directory: unsupported header")
+            entries = []
+            for index in range(entry_count):
+                offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
+                child_id, kind, length = struct.unpack_from("<IBB", directory, offset)
+                if not 1 <= length <= 56:
+                    raise AFSError("directory: invalid entry name length")
+                entries.append((child_id, kind, directory[offset + 8:offset + 8 + length]))
+            if entries[:2] != [(inode_id, 2, b"."), (parent_id, 2, b"..")]:
+                raise AFSError("directory: invalid dot entries")
+            names = set()
+            for child_id, kind, name in entries[2:]:
+                if (kind not in (1, 2) or child_id < 2 or child_id > layout["inode_count"] or
+                        b"/" in name or b"\0" in name or name in (b".", b"..") or
+                        (kind == 2 and not layout["features"] & FEATURE_DIRECTORIES)):
+                    raise AFSError("directory: invalid entry")
+                if child_id in seen_inodes or name in names:
+                    raise AFSError("directory: duplicate inode or name")
+                seen_inodes.add(child_id)
+                names.add(name)
+                image.seek(layout["inode_start"] * BLOCK_SIZE + (child_id - 1) * INODE_SIZE)
+                inode = image.read(INODE_SIZE)
+                if len(inode) != INODE_SIZE or inode[:4] != INODE_MAGIC:
+                    raise AFSError("entry inode: missing or truncated")
+                if struct.unpack_from("<I", inode, INODE_CRC_OFFSET)[0] != (
+                        zlib.crc32(inode[:INODE_CRC_OFFSET] + bytes(4)) & 0xFFFFFFFF):
+                    raise AFSError("entry inode: checksum mismatch")
+                fields = struct.unpack_from("<HHIIIIIIQQQQ", inode, 4)
+                (version, inode_kind, flags, mode, uid, gid, links, extent_count,
+                 size, generation, start, blocks) = fields
+                needed = (size + BLOCK_SIZE - 1) // BLOCK_SIZE
+                if kind == 2:
+                    expected = (VERSION, 2, 0, 0o755, 0, 0, 2, 1, BLOCK_SIZE, 1, 1)
+                    actual = (version, inode_kind, flags, mode, uid, gid, links, extent_count,
+                              size, generation, blocks)
+                else:
+                    expected = (VERSION, 1, 0, 0o644, 0, 0, 1, int(bool(needed)), 1, needed)
+                    actual = (version, inode_kind, flags, mode, uid, gid, links, extent_count,
+                              generation, blocks)
+                if actual != expected:
+                    raise AFSError("entry inode: unsupported fields")
+                if needed:
+                    if start < layout["file_data_start"] or start + blocks > layout["backup_superblock"]:
+                        raise AFSError("entry inode: extent is outside the data area")
+                    for block in range(start, start + blocks):
+                        if not (bitmap[block >> 3] & (1 << (block & 7))):
+                            raise AFSError("entry inode: extent contains a free block")
+                    extent = (start, start + blocks)
+                    if any(extent[0] < prev[1] and extent[1] > prev[0] for prev in extents):
+                        raise AFSError("entry inode: overlapping extents")
+                    extents.append(extent)
+                elif start != 0:
+                    raise AFSError("entry inode: empty file has an extent")
+                if kind == 2:
+                    directory_count += 1
+                    visit_directory(start, child_id, inode_id, depth + 1)
+                else:
+                    file_count += 1
+
+        visit_directory(layout["root_dir_block"], 1, 1, 0)
 
         used_blocks = 0
         for index, byte in enumerate(bitmap):
@@ -425,32 +446,78 @@ def inspect_image(path: Path) -> dict[str, int | str]:
             "image_size": image_size,
             "used_blocks": used_blocks,
             "free_blocks": layout["total_blocks"] - used_blocks,
-            "file_count": len(entries) - 2,
+            "file_count": file_count,
+            "directory_count": directory_count,
             "journal_state": journal_state,
             "journal_sequence": journal_sequence,
         }
 
 
-def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
+def path_components(name: str) -> list[bytes]:
+    if name.startswith("/"):
+        name = name[1:]
+    parts = name.split("/")
     try:
-        name_bytes = name.encode("utf-8")
+        encoded = [part.encode("utf-8") for part in parts]
     except UnicodeEncodeError as exc:
-        raise AFSError("file name must be valid UTF-8") from exc
-    if (not name_bytes or len(name_bytes) > 56 or name in (".", "..") or
-            "/" in name or "\0" in name):
-        raise AFSError("file name must be 1..56 UTF-8 bytes without '/'")
-    source_info = source_path.stat()
-    if not stat.S_ISREG(source_info.st_mode):
-        raise AFSError("source must be a regular file")
+        raise AFSError("path must be valid UTF-8") from exc
+    if (not 1 <= len(encoded) <= MAX_PATH_DEPTH or
+            any(not part or len(part) > 56 or part in (b".", b"..") or b"\0" in part
+                for part in encoded)):
+        raise AFSError("path must contain 1..16 valid root-relative components")
+    return encoded
+
+
+def resolve_directory(image, layout: dict, components: list[bytes]) -> tuple[int, int]:
+    inode_id, block = 1, layout["root_dir_block"]
+    for name in components:
+        directory = read_block(image, block)
+        count = struct.unpack_from("<I", directory, 8)[0]
+        child = None
+        for index in range(2, count):
+            at = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
+            candidate, kind, length = struct.unpack_from("<IBB", directory, at)
+            if directory[at + 8:at + 8 + length] == name:
+                if kind != 2:
+                    raise AFSError("path component is not a directory")
+                child = candidate
+                break
+        if child is None:
+            raise AFSError("parent directory does not exist")
+        image.seek(layout["inode_start"] * BLOCK_SIZE + (child - 1) * INODE_SIZE)
+        inode = image.read(INODE_SIZE)
+        block = struct.unpack_from("<Q", inode, 48)[0]
+        inode_id = child
+    return inode_id, block
+
+
+def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
+    return add_entry(image_path, name, source_path, False)
+
+
+def make_dir(image_path: Path, name: str) -> dict[str, int]:
+    return add_entry(image_path, name, None, True)
+
+
+def add_entry(image_path: Path, name: str, source_path: Path | None,
+              is_directory: bool) -> dict[str, int]:
+    parts = path_components(name)
+    name_bytes = parts[-1]
+    if source_path is not None:
+        source_info = source_path.stat()
+        if not stat.S_ISREG(source_info.st_mode):
+            raise AFSError("source must be a regular file")
+        source_size = source_info.st_size
+    else:
+        source_size = BLOCK_SIZE
     try:
         image_info = image_path.lstat()
     except OSError as exc:
         raise AFSError(f"cannot inspect AFS target: {exc}") from exc
     if not stat.S_ISREG(image_info.st_mode):
         raise AFSError("AFS target must be a regular file, not a symlink or device")
-    if os.path.samefile(image_path, source_path):
+    if source_path is not None and os.path.samefile(image_path, source_path):
         raise AFSError("source and AFS image must be different files")
-    source_size = source_info.st_size
 
     # Validate the target before opening it for mutation, then refuse symlink paths.
     report = inspect_image(image_path)
@@ -466,11 +533,13 @@ def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
         if zlib.crc32(bitmap) & 0xFFFFFFFF != layout["bitmap_crc"]:
             raise AFSError("bitmap changed while preparing update")
 
-        image.seek(layout["root_dir_block"] * BLOCK_SIZE)
-        directory = bytearray(read_block(image, layout["root_dir_block"]))
+        if (is_directory or len(parts) > 1) and not layout["features"] & FEATURE_REDO_JOURNAL:
+            raise AFSError("directories require a journaled volume")
+        parent_id, parent_block = resolve_directory(image, layout, parts[:-1])
+        directory = bytearray(read_block(image, parent_block))
         entry_count = struct.unpack_from("<I", directory, 8)[0]
         if entry_count >= DIR_ENTRY_COUNT:
-            raise AFSError("root directory has no free entry")
+            raise AFSError("directory has no free entry")
         for index in range(2, entry_count):
             offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
             existing_length = directory[offset + 5]
@@ -478,12 +547,12 @@ def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
             if existing_name == name_bytes:
                 raise AFSError("a file with that name already exists")
 
-        occupied_inodes = set()
-        for index in range(2, entry_count):
-            offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
-            occupied_inodes.add(struct.unpack_from("<I", directory, offset)[0])
-        inode_id = next((candidate for candidate in range(2, layout["inode_count"] + 1)
-                         if candidate not in occupied_inodes), None)
+        inode_id = None
+        for candidate in range(2, layout["inode_count"] + 1):
+            image.seek(layout["inode_start"] * BLOCK_SIZE + (candidate - 1) * INODE_SIZE)
+            if image.read(4) == bytes(4):
+                inode_id = candidate
+                break
         if inode_id is None:
             raise AFSError("inode table is full")
 
@@ -513,28 +582,32 @@ def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
             for _ in range(blocks_needed):
                 image.write(zero_block)
             image.seek(extent_start * BLOCK_SIZE)
-            remaining = source_size
-            with source_path.open("rb") as source:
-                while remaining:
-                    chunk = source.read(min(1024 * 1024, remaining))
-                    if not chunk:
-                        raise AFSError("source changed or was truncated while reading")
-                    image.write(chunk)
-                    remaining -= len(chunk)
-                if source.read(1):
-                    raise AFSError("source changed size while reading")
+            if is_directory:
+                image.write(make_directory(inode_id, parent_id))
+            else:
+                remaining = source_size
+                with source_path.open("rb") as source:
+                    while remaining:
+                        chunk = source.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            raise AFSError("source changed or was truncated while reading")
+                        image.write(chunk)
+                        remaining -= len(chunk)
+                    if source.read(1):
+                        raise AFSError("source changed size while reading")
 
-        inode = make_file_inode(source_size, extent_start, blocks_needed)
+        inode = (make_directory_inode(extent_start) if is_directory else
+                 make_file_inode(source_size, extent_start, blocks_needed))
         inode_offset = layout["inode_start"] * BLOCK_SIZE + (inode_id - 1) * INODE_SIZE
         image.seek(inode_offset)
         image.write(inode)
 
         entry_offset = DIR_HEADER_SIZE + entry_count * DIR_ENTRY_SIZE
-        struct.pack_into("<IBB", directory, entry_offset, inode_id, 1, len(name_bytes))
+        struct.pack_into("<IBB", directory, entry_offset, inode_id, 2 if is_directory else 1, len(name_bytes))
         directory[entry_offset + 8:entry_offset + 8 + len(name_bytes)] = name_bytes
         struct.pack_into("<I", directory, 8, entry_count + 1)
         directory = bytearray(seal(directory, DIR_CRC_OFFSET))
-        image.seek(layout["root_dir_block"] * BLOCK_SIZE)
+        image.seek(parent_block * BLOCK_SIZE)
         image.write(directory)
         image.seek(layout["bitmap_start"] * BLOCK_SIZE)
         image.write(bitmap)
@@ -542,6 +615,8 @@ def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
         bitmap_crc = zlib.crc32(bitmap) & 0xFFFFFFFF
         superblock = bytearray(read_block(image, 0))
         struct.pack_into("<I", superblock, 108, bitmap_crc)
+        if is_directory:
+            struct.pack_into("<Q", superblock, 96, layout["features"] | FEATURE_DIRECTORIES)
         superblock = seal(superblock, SUPER_CRC_OFFSET)
         image.seek(layout["backup_superblock"] * BLOCK_SIZE)
         image.write(superblock)
@@ -572,6 +647,9 @@ def main(argv: list[str] | None = None) -> int:
     put_parser.add_argument("image", type=Path)
     put_parser.add_argument("name")
     put_parser.add_argument("source", type=Path)
+    mkdir_parser = commands.add_parser("mkdir", help="add a directory to a journaled AFS image")
+    mkdir_parser.add_argument("image", type=Path)
+    mkdir_parser.add_argument("name")
     for command in ("inspect", "check"):
         sub = commands.add_parser(command, help="validate and report an AFS image")
         sub.add_argument("image", type=Path)
@@ -584,6 +662,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, sort_keys=True))
         elif args.command == "put":
             print(json.dumps(put_file(args.image, args.name, args.source), sort_keys=True))
+        elif args.command == "mkdir":
+            print(json.dumps(make_dir(args.image, args.name), sort_keys=True))
         else:
             report = inspect_image(args.image)
             if args.command == "inspect":

@@ -34,7 +34,7 @@ def boot(work, disk, firmware, marker, build=None, failure=b"AETHER RENAME FAILE
                         if not part:
                             raise RuntimeError(output[-4000:])
                         output.extend(part)
-                    if failure in output:
+                    if failure in output and b"\n" in output[output.index(failure):]:
                         raise AssertionError(output[-4000:])
                     if marker in output:
                         return
@@ -91,6 +91,14 @@ def shell_test(work, firmware):
                     (b"cat moved.txt\n", b"payload"),
                     (b"rm moved.txt\n", b"file deleted"),
                     (b"rm moved.txt\n", b"delete failed"),
+                    (b"mkdir docs\n", b"directory created"),
+                    (b"mkdir docs/sub\n", b"directory created"),
+                    (b"rename occupied.txt docs/sub/moved.txt\n", b"file renamed"),
+                    (b"ls docs/sub\n", b"moved.txt"),
+                    (b"cat docs/sub/moved.txt\n", b"payload"),
+                    (b"rm docs/sub/moved.txt\n", b"file deleted"),
+                    (b"rm docs/sub\n", b"file deleted"),
+                    (b"rm docs\n", b"file deleted"),
                 ):
                     process.stdin.write(line)
                     process.stdin.flush()

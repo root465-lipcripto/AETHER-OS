@@ -77,6 +77,21 @@ _start:
     testq %rax, %rax
     jnz .Llist
     cmpq $4, %r14
+    jb .Lcheck_rm
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    cmpw $0x736c, (%rdi) /* ls */
+    jne .Lcheck_mkdir
+    cmpb $32, 2(%rdi)
+    je .Llist_path
+.Lcheck_mkdir:
+    cmpq $7, %r14
+    jb .Lcheck_rm
+    cmpl $0x69646b6d, (%rdi) /* mkdi */
+    jne .Lcheck_rm
+    cmpw $0x2072, 4(%rdi) /* r */
+    je .Lmkdir
+.Lcheck_rm:
+    cmpq $4, %r14
     jb .Lcheck_rename
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     cmpw $0x6d72, (%rdi) /* rm */
@@ -159,7 +174,7 @@ _start:
     call .Lwrite
     jmp .Lprompt
 
-/* The shell accepts two space-free root names. The kernel validates both. */
+/* The shell accepts two space-free paths. The kernel validates both. */
 .Lrename:
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     addq $7, %rdi
@@ -180,7 +195,7 @@ _start:
     subq %rcx, %r10
     decq %r10
     jz .Lrename_failed
-    movq $46, %rax
+    movq $52, %rax
     int $0x80
     testq %rax, %rax
     js .Lrename_failed
@@ -195,7 +210,7 @@ _start:
     jmp .Lprompt
 
 .Ldelete:
-    movq $47, %rax
+    movq $53, %rax
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     addq $3, %rdi
     movq %r14, %rsi
@@ -210,6 +225,24 @@ _start:
 .Ldelete_failed:
     movabsq $0x0000000100050000 + (delete_error - data_start), %rdi
     movq $(delete_error_end - delete_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
+
+.Lmkdir:
+    movq $50, %rax
+    addq $6, %rdi
+    movq %r14, %rsi
+    subq $6, %rsi
+    int $0x80
+    testq %rax, %rax
+    js .Lmkdir_failed
+    movabsq $0x0000000100050000 + (mkdir_ok - data_start), %rdi
+    movq $(mkdir_ok_end - mkdir_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lmkdir_failed:
+    movabsq $0x0000000100050000 + (mkdir_error - data_start), %rdi
+    movq $(mkdir_error_end - mkdir_error), %rsi
     call .Lwrite
     jmp .Lprompt
 
@@ -379,9 +412,17 @@ _start:
     call .Lwrite
     jmp .Lprompt
 .Llist:
-    movq $10, %rax
-    movabsq $0x0000000100050000 + (list_buffer - data_start), %rdi
-    movq $4096, %rsi
+    movabsq $0x0000000100050000 + (root_path - data_start), %rdi
+    movq $1, %rsi
+    jmp .Llist_call
+.Llist_path:
+    addq $3, %rdi
+    movq %r14, %rsi
+    subq $3, %rsi
+.Llist_call:
+    movq $49, %rax
+    movabsq $0x0000000100050000 + (list_buffer - data_start), %rdx
+    movq $4096, %r10
     int $0x80
     testq %rax, %rax
     js .Lunknown
@@ -406,7 +447,7 @@ _start:
 .Lcat:
     movq $0, %r12
 .Lcat_read:
-    movq $7, %rax
+    movq $48, %rax
     movabsq $0x0000000100050104, %rdi
     movq %r14, %rsi
     subq $4, %rsi
@@ -1314,7 +1355,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls cat FILE rename OLD NEW rm FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
+.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -1490,3 +1531,11 @@ desktop_files_end:
 desktop_edit_command:
 .ascii "edit notes.txt"
 desktop_edit_end:
+root_path:
+.ascii "/"
+mkdir_ok:
+.ascii "directory created\n"
+mkdir_ok_end:
+mkdir_error:
+.ascii "mkdir failed\n"
+mkdir_error_end:

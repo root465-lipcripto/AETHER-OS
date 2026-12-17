@@ -30,6 +30,9 @@ def main():
         payload.write_bytes(b"rename dialog payload")
         afs.put_file(disk, "rename-test.txé", payload)
         afs.put_file(disk, "delete-test.txt", payload)
+        afs.make_dir(disk, "test-docs")
+        afs.make_dir(disk, "test-docs/sub")
+        afs.put_file(disk, "test-docs/sub/note.txt", payload)
         shutil.copyfile(variables, work / "vars.fd")
         command = [qemu, "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
                    "-m", "256M", "-display", "none", "-monitor", "none",
@@ -105,6 +108,25 @@ def main():
                         wait(b"AETHER FILE MANAGER DELETE STARTED delete-test.txt", 2)
                         key("ret")
                         wait(b"AETHER FILE MANAGER DELETED delete-test.txt")
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER DIRECTORY CHANGED")
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER DIRECTORY CHANGED", 2)
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER OPENED note.txt")
+                        key("r")
+                        wait(b"AETHER FILE MANAGER RENAME STARTED note.txt")
+                        key("backspace")
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER RENAMED note.tx")
+                        key("d")
+                        wait(b"AETHER FILE MANAGER DELETE STARTED note.tx")
+                        key("ret")
+                        wait(b"AETHER FILE MANAGER DELETED note.tx")
+                        key("backspace")
+                        wait(b"AETHER FILE MANAGER DIRECTORY CHANGED", 3)
+                        key("backspace")
+                        wait(b"AETHER FILE MANAGER DIRECTORY CHANGED", 4)
                         key("q")
                         wait(b"AETHER FILE MANAGER CLOSED")
             finally:
@@ -115,6 +137,10 @@ def main():
                     process.kill()
                     process.wait()
         afs.inspect_image(disk)
+        with disk.open("rb") as image:
+            layout = afs.parse_superblock(afs.read_block(image, 0), disk.stat().st_size, "superblock")
+            _, block = afs.resolve_directory(image, layout, [b"test-docs", b"sub"])
+            assert int.from_bytes(afs.read_block(image, block)[8:12], "little") == 2
         assert read_file(disk, "rename-test.tx") == payload.read_bytes()
         try:
             read_file(disk, "delete-test.txt")

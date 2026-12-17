@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "afs.py"
@@ -146,6 +148,31 @@ class AFSToolTests(unittest.TestCase):
         link.symlink_to(self.image)
         self.run_tool("put", str(link), "other.txt", str(source), expected=1)
         self.assertEqual(self.image.read_bytes(), before)
+
+    def test_nested_directories_and_validation(self) -> None:
+        layout = self.format()
+        source = self.directory / "data"
+        source.write_bytes(b"nested data" * 500)
+        self.run_tool("mkdir", str(self.image), "docs")
+        nested = json.loads(self.run_tool("mkdir", str(self.image), "docs/nested").stdout)
+        self.run_tool("put", str(self.image), "/docs/nested/note.txt", str(source))
+        self.run_tool("put", str(self.image), "root.txt", str(source))
+        report = json.loads(self.run_tool("inspect", str(self.image)).stdout)
+        self.assertEqual((report["directory_count"], report["file_count"], report["features"]), (2, 2, 3))
+        before = self.image.read_bytes()
+        for name in ("docs", "docs/nested", "docs/../bad", "docs//bad", "missing/file",
+                     "root.txt/file", "docs/nested/note.txt", "/"):
+            self.run_tool("mkdir", str(self.image), name, expected=1)
+            self.assertEqual(self.image.read_bytes(), before)
+        inode_at = layout["inode_start"] * 4096 + (nested["inode"] - 1) * 128
+        block = struct.unpack_from("<Q", before, inode_at + 48)[0]
+        damaged = bytearray(before)
+        start = block * 4096
+        struct.pack_into("<I", damaged, start + 128, 1)  # Wrong parent, valid checksum.
+        struct.pack_into("<I", damaged, start + 60, 0)
+        struct.pack_into("<I", damaged, start + 60, zlib.crc32(damaged[start:start + 4096]) & 0xffffffff)
+        self.image.write_bytes(damaged)
+        self.assertIn("invalid dot entries", self.run_tool("check", str(self.image), expected=1).stderr)
 
     def test_truncated_image_is_rejected(self) -> None:
         self.format()

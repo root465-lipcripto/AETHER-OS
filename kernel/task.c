@@ -368,6 +368,20 @@ static int64_t copy_user_filename(struct task_control *task, uint64_t address,
     return 0;
 }
 
+static int64_t copy_user_afs_path(struct task_control *task, uint64_t address,
+                                  uint64_t length, char *output) {
+    if (!length) return -(int64_t)AETHER_SYSERR_EINVAL;
+    if (length > AETHER_SYSCALL_MAX_AFS_PATH) return -(int64_t)AETHER_SYSERR_E2BIG;
+    if (!user_range(task, address, length, false)) return -(int64_t)AETHER_SYSERR_EFAULT;
+    const volatile char *source = (const volatile char *)(uintptr_t)address;
+    for (uint64_t i = 0; i < length; ++i) {
+        if (!source[i]) return -(int64_t)AETHER_SYSERR_EINVAL;
+        output[i] = source[i];
+    }
+    output[length] = 0;
+    return 0;
+}
+
 static bool file_cap_matches_name(const struct aether_task_file_cap *cap,
                                   const char *name) {
     for (uint32_t i = 0; i < cap->name_length; ++i)
@@ -1255,6 +1269,9 @@ static struct aether_exception_frame *storage_write_resume(struct task_control *
 static bool syscall_uses_afs(uint64_t number) {
     return number == AETHER_SYSCALL_AFS_READ || number == AETHER_SYSCALL_AFS_WRITE ||
         number == AETHER_SYSCALL_AFS_RENAME || number == AETHER_SYSCALL_AFS_DELETE ||
+        number == AETHER_SYSCALL_AFS_PATH_READ || number == AETHER_SYSCALL_AFS_PATH_LIST ||
+        number == AETHER_SYSCALL_AFS_MKDIR || number == AETHER_SYSCALL_AFS_PATH_WRITE ||
+        number == AETHER_SYSCALL_AFS_PATH_RENAME || number == AETHER_SYSCALL_AFS_PATH_DELETE ||
         number == AETHER_SYSCALL_AFS_LIST || number == AETHER_SYSCALL_TASK_CREATE ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
@@ -1289,6 +1306,12 @@ struct aether_exception_frame *aether_task_dispatch(
         bool needs_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE ||
                             syscall_number == AETHER_SYSCALL_AFS_RENAME ||
                             syscall_number == AETHER_SYSCALL_AFS_DELETE ||
+                            syscall_number == AETHER_SYSCALL_AFS_PATH_LIST ||
+                            syscall_number == AETHER_SYSCALL_AFS_PATH_READ ||
+                            syscall_number == AETHER_SYSCALL_AFS_PATH_WRITE ||
+                            syscall_number == AETHER_SYSCALL_AFS_PATH_RENAME ||
+                            syscall_number == AETHER_SYSCALL_AFS_PATH_DELETE ||
+                            syscall_number == AETHER_SYSCALL_AFS_MKDIR ||
                             syscall_loads_aex(syscall_number);
         bool need_driver = needs_driver &&
             !aether_afs_write_owned(current->handle) &&
@@ -1814,7 +1837,9 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_EXIT:
         task_record_exit(current, frame->rdi);
         return switch_to(select_next());
+    case AETHER_SYSCALL_AFS_PATH_READ:
     case AETHER_SYSCALL_AFS_READ: {
+        bool path_read = syscall_number == AETHER_SYSCALL_AFS_PATH_READ;
         uint64_t storage_deadline = clock_ticks + 1000u;
         if (current->storage.active) {
             if (!current->storage.deferred) return storage_read_resume(current, frame);
@@ -1825,7 +1850,8 @@ struct aether_exception_frame *aether_task_dispatch(
             storage_deadline = current->storage.deadline;
             clear_bytes(&current->storage, sizeof(current->storage));
         }
-        if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_READ)) {
+        if ((path_read && !(current->afs_rights & AETHER_TASK_RIGHT_AFS_READ)) ||
+            (!path_read && !task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_READ))) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -1835,14 +1861,15 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
             return frame;
         }
-        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
-        int64_t name_result = copy_user_filename(current, frame->rdi,
-                                                  name_length, name);
+        char name[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
+        int64_t name_result = path_read ?
+            copy_user_afs_path(current, frame->rdi, name_length, name) :
+            copy_user_filename(current, frame->rdi, name_length, name);
         if (name_result != 0) {
             frame->rax = (uint64_t)name_result;
             return frame;
         }
-        if (!task_has_afs_right(current, name, AETHER_TASK_RIGHT_AFS_READ)) {
+        if (!path_read && !task_has_afs_right(current, name, AETHER_TASK_RIGHT_AFS_READ)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -1856,14 +1883,16 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         /* Metadata is cached. Wait for the block slot before reading file data. */
-        if (user_interrupts_enabled && capacity &&
+        if (user_interrupts_enabled && (capacity || path_read) &&
             !aether_block_async_available(current->handle)) {
             current->storage.active = current->storage.deferred = true;
             current->storage.deadline = storage_deadline;
-            return storage_block(current, frame, AETHER_SYSCALL_AFS_READ);
+            return storage_block(current, frame, syscall_number);
         }
-        if (!aether_afs_file_lookup(name, &file)) {
-            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOENT;
+        int lookup = path_read ? aether_afs_path_lookup(name, &file) :
+            (aether_afs_file_lookup(name, &file) ? 0 : -(int)AETHER_SYSERR_ENOENT);
+        if (lookup) {
+            frame->rax = (uint64_t)(int64_t)lookup;
             return frame;
         }
         if (user_interrupts_enabled && capacity && frame->rdx < file.size) {
@@ -1891,6 +1920,25 @@ struct aether_exception_frame *aether_task_dispatch(
         frame->rax = bytes_read;
         return frame;
     }
+    case AETHER_SYSCALL_AFS_PATH_LIST: {
+        if (!(current->afs_rights & AETHER_TASK_RIGHT_AFS_READ)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        if (frame->r10 > AETHER_SYSCALL_MAX_AFS_LIST) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            return frame;
+        }
+        char path[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
+        int64_t result = copy_user_afs_path(current, frame->rdi, frame->rsi, path);
+        if (!result && !user_range(current, frame->rdx, frame->r10, true))
+            result = -(int64_t)AETHER_SYSERR_EFAULT;
+        uint32_t bytes = 0;
+        if (!result) result = aether_afs_path_list(path, (char *)(uintptr_t)frame->rdx,
+                                                   (uint32_t)frame->r10, &bytes);
+        frame->rax = result ? (uint64_t)result : bytes;
+        return frame;
+    }
     case AETHER_SYSCALL_AFS_LIST: {
         if ((current->afs_rights & AETHER_TASK_RIGHT_AFS_READ) == 0) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
@@ -1913,6 +1961,53 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         frame->rax = bytes;
         return frame;
+    }
+    case AETHER_SYSCALL_AFS_PATH_RENAME:
+    case AETHER_SYSCALL_AFS_PATH_DELETE: {
+        if (current->storage.active && current->storage.writing)
+            return storage_write_resume(current, frame);
+        bool rename = syscall_number == AETHER_SYSCALL_AFS_PATH_RENAME;
+        uint32_t right = rename ? (AETHER_TASK_RIGHT_AFS_RENAME | AETHER_TASK_RIGHT_AFS_WRITE) :
+                                  AETHER_TASK_RIGHT_AFS_DELETE;
+        if (!(current->afs_rights & right)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        char source[AETHER_SYSCALL_MAX_AFS_PATH + 1u], dest[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
+        int64_t result = copy_user_afs_path(current, frame->rdi, frame->rsi, source);
+        if (!result && rename) result = copy_user_afs_path(current, frame->rdx, frame->r10, dest);
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        if (!user_interrupts_enabled) {
+            frame->rax = (uint64_t)(int64_t)aether_afs_path_mutation(source, rename ? dest : 0);
+            return frame;
+        }
+        result = aether_afs_path_mutation_begin(current->handle, source, rename ? dest : 0);
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        current->storage = (struct storage_operation){
+            .active = true, .writing = true, .total = 0, .deadline = clock_ticks + 1000u
+        };
+        return storage_write_resume(current, frame);
+    }
+    case AETHER_SYSCALL_AFS_MKDIR: {
+        if (current->storage.active && current->storage.writing)
+            return storage_write_resume(current, frame);
+        if (!(current->afs_rights & AETHER_TASK_RIGHT_AFS_WRITE)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        char path[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
+        int64_t result = copy_user_afs_path(current, frame->rdi, frame->rsi, path);
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        if (!user_interrupts_enabled) {
+            frame->rax = (uint64_t)(int64_t)aether_afs_path_mkdir(path);
+            return frame;
+        }
+        result = aether_afs_mkdir_begin(current->handle, path);
+        if (result) { frame->rax = (uint64_t)result; return frame; }
+        current->storage = (struct storage_operation){
+            .active = true, .writing = true, .total = 0, .deadline = clock_ticks + 1000u
+        };
+        return storage_write_resume(current, frame);
     }
     case AETHER_SYSCALL_AFS_DELETE: {
         if (current->storage.active && current->storage.writing)
@@ -1966,10 +2061,13 @@ struct aether_exception_frame *aether_task_dispatch(
         };
         return storage_write_resume(current, frame);
     }
+    case AETHER_SYSCALL_AFS_PATH_WRITE:
     case AETHER_SYSCALL_AFS_WRITE: {
+        bool path_write = syscall_number == AETHER_SYSCALL_AFS_PATH_WRITE;
         if (current->storage.active && current->storage.writing)
             return storage_write_resume(current, frame);
-        if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_WRITE)) {
+        if ((path_write && !(current->afs_rights & AETHER_TASK_RIGHT_AFS_WRITE)) ||
+            (!path_write && !task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_WRITE))) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -1979,14 +2077,15 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
             return frame;
         }
-        char name[AETHER_SYSCALL_MAX_TASK_NAME + 1u];
-        int64_t name_result = copy_user_filename(current, frame->rdi,
-                                                  name_length, name);
+        char name[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
+        int64_t name_result = path_write ?
+            copy_user_afs_path(current, frame->rdi, name_length, name) :
+            copy_user_filename(current, frame->rdi, name_length, name);
         if (name_result != 0) {
             frame->rax = (uint64_t)name_result;
             return frame;
         }
-        if (!task_has_afs_right(current, name, AETHER_TASK_RIGHT_AFS_WRITE)) {
+        if (!path_write && !task_has_afs_right(current, name, AETHER_TASK_RIGHT_AFS_WRITE)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -1995,7 +2094,11 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         if (user_interrupts_enabled) {
-            if (!aether_afs_write_begin(current->handle, name,
+            if (path_write) {
+                int result = aether_afs_path_write_begin(current->handle, name,
+                    (const void *)(uintptr_t)frame->rdx, size);
+                if (result) { frame->rax = (uint64_t)(int64_t)result; return frame; }
+            } else if (!aether_afs_write_begin(current->handle, name,
                     (const void *)(uintptr_t)frame->rdx, size)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
                 return frame;
@@ -2005,6 +2108,11 @@ struct aether_exception_frame *aether_task_dispatch(
                 .deadline = clock_ticks + 1000u
             };
             return storage_write_resume(current, frame);
+        }
+        if (path_write) {
+            int result = aether_afs_path_write(name, (const void *)(uintptr_t)frame->rdx, size);
+            frame->rax = result ? (uint64_t)(int64_t)result : size;
+            return frame;
         }
         if (!aether_afs_is_mounted() || !aether_afs_file_write(name,
                 (const void *)(uintptr_t)frame->rdx, size)) {

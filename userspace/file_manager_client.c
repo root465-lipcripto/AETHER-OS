@@ -12,8 +12,12 @@
 #define FILE_MANAGER_VISIBLE_ROWS 4u
 #define FILE_MANAGER_LIST_TOP 39u
 #define PREVIEW_HISTORY 128u
+#define FILE_MANAGER_PATH_SIZE 913u
 
 static char names[FILE_MANAGER_MAX_FILES][FILE_MANAGER_NAME_SIZE];
+static bool directories[FILE_MANAGER_MAX_FILES];
+static char current_path[FILE_MANAGER_PATH_SIZE];
+static size_t current_path_length;
 static char list_buffer[4096];
 static uint8_t preview_data[AETHER_PREVIEW_READ_SIZE];
 static struct aether_preview_page preview_page;
@@ -27,11 +31,22 @@ static const char *dialog_error;
 static uint32_t file_count, selected_file, first_visible, window_slot;
 static struct aether_window_client client;
 static struct aether_window_reply reply;
+static bool navigate_directory(bool up);
 
 static size_t text_length(const char *text) {
     size_t length = 0;
     while (text[length]) ++length;
     return length;
+}
+
+static bool entry_path(char *output, const char *name, size_t length) {
+    size_t prefix = current_path_length ? current_path_length + 1u : 0u;
+    if (prefix + length >= FILE_MANAGER_PATH_SIZE) return false;
+    for (size_t i = 0; i < current_path_length; ++i) output[i] = current_path[i];
+    if (prefix) output[current_path_length] = '/';
+    for (size_t i = 0; i < length; ++i) output[prefix + i] = name[i];
+    output[prefix + length] = 0;
+    return true;
 }
 
 static void log_file(const char *prefix, const char *name) {
@@ -101,6 +116,7 @@ static bool draw_frame(void) {
         size_t shown = length > 27u ? 27u : length;
         for (size_t i = 0; i < shown; ++i) name[i] = names[index][i];
         if (length > 27u) name[24] = name[25] = name[26] = '.';
+        else if (directories[index] && shown < 27u) name[shown++] = '/';
         name[shown] = 0;
         if (!fill(4, y, 112, FILE_MANAGER_ROW_HEIGHT - 1u,
                   index == selected_file ? UINT32_C(0xff285a9c) : UINT32_C(0xff182333)) ||
@@ -135,7 +151,15 @@ static bool draw_frame(void) {
                 return false;
         if (!preview_page.consumed &&
             !text(136, 39, "EMPTY FILE", UINT32_C(0xff8fa3b8))) return false;
-    } else if (!text(136, 39, "ENTER TO OPEN", UINT32_C(0xff8fa3b8))) return false;
+    } else {
+        char shown[36];
+        size_t n = current_path_length > 34u ? 34u : current_path_length;
+        shown[0] = '/';
+        for (size_t i = 0; i < n; ++i) shown[i + 1u] = current_path[i];
+        shown[n + 1u] = 0;
+        if (!text(136, 39, shown, UINT32_C(0xffdce7ef)) ||
+            !text(136, 51, "ENTER OPEN  BKSP UP", UINT32_C(0xff8fa3b8))) return false;
+    }
     return fill(0, 105, FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d)) &&
         text(6, 109, (renaming || deleting) ? "ESC CANCEL" : "Q CLOSE", UINT32_C(0xffffffff)) &&
         text(136, 109, deleting ? "ENTER DELETE" : renaming ? "ENTER SAVE" : "P PREV", UINT32_C(0xffffffff)) &&
@@ -156,8 +180,9 @@ static bool select_file(uint32_t index) {
 }
 
 static bool load_preview(uint64_t offset, bool first, bool *found) {
-    const char *name = names[selected_file];
-    int64_t length = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)name, text_length(name),
+    char path[FILE_MANAGER_PATH_SIZE];
+    if (!entry_path(path, names[selected_file], text_length(names[selected_file]))) return false;
+    int64_t length = aether_syscall6(AETHER_SYS_AFS_PATH_READ, (uintptr_t)path, text_length(path),
         offset, (uintptr_t)preview_data, sizeof(preview_data), 0);
     if (length < 0 || (uint64_t)length > sizeof(preview_data)) {
         preview_error = true;
@@ -177,6 +202,7 @@ static bool load_preview(uint64_t offset, bool first, bool *found) {
 static bool open_preview(void) {
     bool found;
     if (!file_count) return true;
+    if (directories[selected_file]) return navigate_directory(false);
     if (!load_preview(0, true, &found)) {
         preview_open = false;
         preview_depth = 0;
@@ -217,14 +243,22 @@ static bool page_preview(bool next) {
 }
 
 static bool load_directory(void) {
-    int64_t length = aether_syscall6(AETHER_SYS_AFS_LIST,
-        (uintptr_t)list_buffer, sizeof(list_buffer), 0, 0, 0, 0);
+    const char *path = current_path_length ? current_path : "/";
+    int64_t length = aether_syscall6(AETHER_SYS_AFS_PATH_LIST, (uintptr_t)path, text_length(path),
+        (uintptr_t)list_buffer, sizeof(list_buffer), 0, 0);
     if (length < 0 || length > (int64_t)sizeof(list_buffer)) return false;
     file_count = 0;
+    directories[0] = false;
     uint32_t name_length = 0;
     for (int64_t i = 0; i <= length; ++i) {
         if (i != length && list_buffer[i] != '\n') {
-            if (file_count >= FILE_MANAGER_MAX_FILES || name_length >= FILE_MANAGER_NAME_SIZE - 1u)
+            if (file_count >= FILE_MANAGER_MAX_FILES) return false;
+            if (list_buffer[i] == '/') {
+                if (!name_length || i + 1 >= length || list_buffer[i + 1] != '\n') return false;
+                directories[file_count] = true;
+                continue;
+            }
+            if (name_length >= FILE_MANAGER_NAME_SIZE - 1u || directories[file_count])
                 return false;
             names[file_count][name_length++] = list_buffer[i];
             continue;
@@ -233,8 +267,31 @@ static bool load_directory(void) {
         names[file_count][name_length] = 0;
         ++file_count;
         name_length = 0;
+        if (file_count < FILE_MANAGER_MAX_FILES) directories[file_count] = false;
     }
     return true;
+}
+
+static bool navigate_directory(bool up) {
+    if (up) {
+        if (!current_path_length) return true;
+        while (current_path_length && current_path[current_path_length - 1u] != '/') --current_path_length;
+        if (current_path_length) --current_path_length;
+        current_path[current_path_length] = 0;
+    } else {
+        if (!file_count || !directories[selected_file]) return false;
+        char next[FILE_MANAGER_PATH_SIZE];
+        if (!entry_path(next, names[selected_file], text_length(names[selected_file]))) return false;
+        current_path_length = text_length(next);
+        for (size_t i = 0; i <= current_path_length; ++i) current_path[i] = next[i];
+    }
+    selected_file = first_visible = 0;
+    preview_open = preview_error = false;
+    preview_depth = 0;
+    if (!load_directory()) return false;
+    aether_write("AETHER FILE MANAGER DIRECTORY CHANGED\n",
+                 sizeof("AETHER FILE MANAGER DIRECTORY CHANGED\n") - 1u);
+    return draw_frame();
 }
 
 static bool begin_rename(void) {
@@ -252,9 +309,11 @@ static bool save_rename(void) {
         dialog_error = "NAME IS EMPTY";
         return draw_frame();
     }
-    const char *source = names[selected_file];
-    int64_t result = aether_syscall6(AETHER_SYS_AFS_RENAME, (uintptr_t)source,
-        text_length(source), (uintptr_t)rename_name, rename_length, 0, 0);
+    char source[FILE_MANAGER_PATH_SIZE], destination[FILE_MANAGER_PATH_SIZE];
+    if (!entry_path(source, names[selected_file], text_length(names[selected_file])) ||
+        !entry_path(destination, rename_name, rename_length)) return false;
+    int64_t result = aether_syscall6(AETHER_SYS_AFS_PATH_RENAME, (uintptr_t)source,
+        text_length(source), (uintptr_t)destination, text_length(destination), 0, 0);
     if (result < 0) {
         dialog_error = result == -AETHER_EEXIST ? "NAME ALREADY EXISTS" :
             result == -AETHER_EACCES ? "PERMISSION DENIED" : "RENAME FAILED";
@@ -314,9 +373,12 @@ static bool begin_delete(void) {
 
 static bool confirm_delete(void) {
     const char *name = names[selected_file];
-    int64_t result = aether_call2(AETHER_SYS_AFS_DELETE, (uintptr_t)name, text_length(name));
+    char path[FILE_MANAGER_PATH_SIZE];
+    if (!entry_path(path, name, text_length(name))) return false;
+    int64_t result = aether_call2(AETHER_SYS_AFS_PATH_DELETE, (uintptr_t)path, text_length(path));
     if (result < 0) {
-        dialog_error = result == -AETHER_EACCES ? "PERMISSION DENIED" : "DELETE FAILED";
+        dialog_error = result == -AETHER_EACCES ? "PERMISSION DENIED" :
+                       result == -39 ? "DIRECTORY NOT EMPTY" : "DELETE FAILED";
         aether_write("AETHER FILE MANAGER DELETE FAILED\n",
                      sizeof("AETHER FILE MANAGER DELETE FAILED\n") - 1u);
         return draw_frame();
@@ -376,6 +438,8 @@ int64_t aether_main(void) {
                 if (!select_file(selected_file - 1u)) return 5;
             } else if (key == '\r' || key == '\n') {
                 if (!open_preview()) return 6;
+            } else if (key == 8u || key == 127u) {
+                if (!navigate_directory(true)) return 14;
             } else if (key == 'r') {
                 if (!begin_rename()) return 12;
             } else if (key == 'd') {

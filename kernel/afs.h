@@ -13,6 +13,14 @@ bool aether_afs_mount(void);
 bool aether_afs_is_mounted(void);
 uint64_t aether_afs_block_count(void);
 bool aether_afs_file_lookup(const char *name, struct aether_afs_file *file_out);
+int aether_afs_path_lookup(const char *path, struct aether_afs_file *file_out);
+int aether_afs_path_list(const char *path, char *buffer, uint32_t capacity, uint32_t *bytes_out);
+int aether_afs_path_mkdir(const char *path);
+int aether_afs_mkdir_begin(uint64_t owner, const char *path);
+int aether_afs_path_write(const char *path, const void *data, uint64_t size);
+int aether_afs_path_write_begin(uint64_t owner, const char *path, const void *data, uint64_t size);
+int aether_afs_path_mutation(const char *source, const char *destination);
+int aether_afs_path_mutation_begin(uint64_t owner, const char *source, const char *destination);
 bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
                           void *buffer, uint32_t capacity, uint32_t *bytes_read_out);
 /* Snapshot the validated contiguous extent while the kernel lock is held. */
