@@ -23,6 +23,7 @@
 #include "virtio_net.h"
 #include "framebuffer.h"
 #include "compositor.h"
+#include "fpu.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -950,6 +951,11 @@ static void cpu_vendor(char out[13]) {
 void kernel_main(struct aether_boot_info *boot_info) {
     char vendor[13];
     serial_init();
+    if (!aether_fpu_init_cpu()) {
+        serial_puts("AETHER requires x87, FXSR, SSE and SSE2\n");
+        kernel_halt();
+    }
+    serial_puts("AETHER FPU: x87/SSE2 context enabled\n");
     uint32_t pci_devices = aether_pci_scan();
     serial_puts("AETHER PCI inventory devices=");
     serial_put_u64(pci_devices);

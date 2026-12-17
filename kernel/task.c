@@ -9,6 +9,7 @@
 #include "heap.h"
 #include "memory.h"
 #include "user_memory.h"
+#include "fpu.h"
 #include "syscall.h"
 #include "lapic.h"
 #include "smp.h"
@@ -64,6 +65,7 @@ struct task_memory {
 
 struct task_control {
     struct task_memory *memory;
+    struct aether_fpu_state fpu;
     uint64_t stack_pages[TASK_STACK_PAGES_MAX];
     uint32_t stack_page_count;
     uint64_t stack_base;
@@ -126,6 +128,20 @@ static void reset_task_cpus(void) {
 }
 static uint32_t task_switches;
 static bool prepared;
+void aether_task_fpu_save(const struct aether_exception_frame *frame) {
+    if (frame && (frame->cs & 3u) == 3u && prepared && current_task >= 0)
+        aether_fpu_save(&tasks[current_task].fpu);
+}
+
+void aether_task_fpu_restore(const struct aether_exception_frame *frame) {
+    if (frame && (frame->cs & 3u) == 3u && prepared && current_task >= 0)
+        aether_fpu_restore(&tasks[current_task].fpu);
+}
+
+void aether_task_fpu_restore_initial(void) {
+    if (prepared && current_task >= 0) aether_fpu_restore(&tasks[current_task].fpu);
+    else aether_fpu_restore_default();
+}
 static bool preemption_enabled;
 static bool user_interrupts_enabled;
 static bool passed;
@@ -485,6 +501,7 @@ static bool cleanup_task(struct task_control *task) {
 
 static bool create_task(struct task_control *task, uint64_t handle,
                         uint64_t peer, uint64_t entry_offset) {
+    aether_fpu_state_init(&task->fpu);
     task->handle = handle;
     task->peer_handle = peer;
     task->memory = allocate_task_memory();
@@ -616,6 +633,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     for (uint32_t i = 0; i < file_cap_count; ++i)
         task->afs_file_caps[i] = file_caps[i];
     task->executable = true;
+    aether_fpu_state_init(&task->fpu);
     task->memory = allocate_task_memory();
     if (!task->memory) goto fail;
     if (!aether_vm_space_create(&task->memory->space)) goto fail;
@@ -854,6 +872,7 @@ static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
         return -(int64_t)AETHER_SYSERR_EIO;
     }
     clear_bytes(thread, sizeof(*thread));
+    aether_fpu_state_init(&thread->fpu);
     thread->handle = ++next_aex_handle;
     thread->parent_handle = parent->handle;
     thread->memory = parent->memory;

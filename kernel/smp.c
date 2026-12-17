@@ -2,6 +2,7 @@
 #include "lapic.h"
 #include "memory.h"
 #include "vm.h"
+#include "fpu.h"
 #include <stddef.h>
 
 #define AP_STACK_PAGES 4u
@@ -95,6 +96,10 @@ static uint32_t local_id(void) {
 
 __attribute__((noreturn, noinline))
 static void ap_entry(struct ap_mailbox *mailbox) {
+    if (!aether_fpu_init_cpu()) {
+        __atomic_store_n(&mailbox->status, AP_BAD_ID, __ATOMIC_RELEASE);
+        for (;;) __asm__ volatile("cli; hlt" ::: "memory");
+    }
     uintptr_t base = (uintptr_t)mailbox;
     __asm__ volatile("wrmsr" : : "c"(0xc0000101u), "a"((uint32_t)base),
                      "d"((uint32_t)(base >> 32)) : "memory");

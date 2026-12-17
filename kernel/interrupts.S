@@ -9,6 +9,9 @@
 .extern aether_kernel_unlock
 .extern aether_smp_cpu_index
 .extern aether_tlb_interrupt
+.extern aether_task_fpu_save
+.extern aether_task_fpu_restore
+.extern aether_task_fpu_restore_initial
 
 .macro AETHER_ISR_NO_ERROR vector
 .global aether_isr_\vector
@@ -140,6 +143,8 @@ aether_exception_common:
     movq %rsp, %rdi
     movq %rsp, %rbx
     andq $-16, %rsp
+    call aether_task_fpu_save
+    movq %rbx, %rdi
     call aether_exception_dispatch
     movq %rbx, %rsp
     testq %rax, %rax
@@ -197,6 +202,8 @@ aether_irq_common:
     andq $-16, %rsp
     call aether_kernel_lock
     movq %rbx, %rdi
+    call aether_task_fpu_save
+    movq %rbx, %rdi
     call aether_interrupt_dispatch
     jmp aether_locked_return
 .Ltlb_interrupt:
@@ -210,7 +217,10 @@ aether_locked_return:
     testq %rax, %rax
     jz .Llocked_abort
     movq %rax, %r12
-    movq %rax, %rsp
+    movq %rax, %rdi
+    andq $-16, %rsp
+    call aether_task_fpu_restore
+    movq %r12, %rsp
     andq $-16, %rsp
     call aether_kernel_unlock
     movq %r12, %rsp
@@ -286,6 +296,8 @@ aether_syscall_gate:
     andq $-16, %rsp
     call aether_kernel_lock
     movq %rbx, %rdi
+    call aether_task_fpu_save
+    movq %rbx, %rdi
     call aether_syscall_dispatch
     jmp aether_locked_return
 .size aether_syscall_gate, .-aether_syscall_gate
@@ -301,10 +313,17 @@ aether_enter_ring3:
     pushq %r14
     pushq %r15
     movq %rsp, aether_ring3_saved_rsp(%rip)
-    movq %rdi, %r8
-    movq %rsi, %r9
-    movq %rdx, %r12
-    movq %rcx, %r10
+    movq %rdi, %r12
+    movq %rsi, %r13
+    movq %rdx, %r14
+    movq %rcx, %r15
+    subq $8, %rsp
+    call aether_task_fpu_restore_initial
+    addq $8, %rsp
+    movq %r12, %r8
+    movq %r13, %r9
+    movq %r14, %r12
+    movq %r15, %r10
     movw $0x33, %ax
     movw %ax, %ds
     movw %ax, %es

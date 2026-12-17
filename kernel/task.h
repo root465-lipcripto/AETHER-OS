@@ -36,5 +36,9 @@ const struct aether_vm_space *aether_task_address_space(void);
 uintptr_t aether_task_kernel_stack_top(void);
 uint64_t aether_task_first_entry(void);
 uint64_t aether_task_first_user_stack(void);
+/* Called by the entry/return assembly while kernel code uses integer registers only. */
+void aether_task_fpu_save(const struct aether_exception_frame *frame);
+void aether_task_fpu_restore(const struct aether_exception_frame *frame);
+void aether_task_fpu_restore_initial(void);
 
 #endif

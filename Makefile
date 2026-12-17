@@ -264,3 +264,7 @@ test: user-memory-test
 .PHONY: futex-qemu-test
 futex-qemu-test: build uefi-build
 	python3 scripts/test-futex-qemu.py
+
+.PHONY: fpu-qemu-test
+fpu-qemu-test: build uefi-build
+	python3 scripts/test-fpu-qemu.py
