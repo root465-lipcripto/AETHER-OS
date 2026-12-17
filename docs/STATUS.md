@@ -212,3 +212,20 @@ Host tests cover expiry, case normalization, server isolation, replacement
 and clock wrap. BIOS and UEFI QEMU tests resolve a name through the network
 and repeat it with different capitalization without another DNS response.
 Automatic search and RDNSS helpers remain uncached.
+
+## 2026-12-16 — DNS over TCP and TIME-WAIT retention
+
+The resolver retries validated truncated UDP replies over TCP. It reads the
+two-byte length prefix and supports messages up to 65,535 bytes using a
+per-process workspace. Automatic and cached resolution use this fallback.
+The explicit UDP API remains available for callers that need UDP only.
+
+Released closing streams can finish in the network service. Released
+TIME-WAIT connections use a separate 32-entry table and retain their ports
+for 120 seconds. Duplicate FINs are acknowledged and restart the timer.
+
+Host tests cover maximum-length DNS messages and duplicate FINs. BIOS and
+UEFI QEMU tests cover split length prefixes, replies larger than the UDP limit,
+invalid lengths, mismatched transaction IDs, repeated active closes and
+duplicate FIN acknowledgement. TCP still has bounded stream and TIME-WAIT
+capacity, and the resolver is not reentrant within one process.

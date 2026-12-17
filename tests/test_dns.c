@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint8_t packet[1232], query[512];
+static uint8_t packet[AETHER_DNS_MAX_TCP_MESSAGE + 1], query[512], padding[AETHER_DNS_MAX_TCP_MESSAGE];
 static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
 static size_t record(size_t at, unsigned owner, unsigned type, unsigned ttl,
                      const uint8_t *data, unsigned size) {
@@ -48,6 +48,14 @@ int main(void) {
     put16(packet + 6, 1);
     n = record(q, 12, 5, 10, self, sizeof(self));
     assert(aether_dns_parse_aaaa(packet, n, "example.test", 0x1234, &a) == AETHER_DNS_ALIAS_LIMIT);
+    memcpy(packet, query, q);
+    put16(packet + 2, 0x8180); put16(packet + 6, 1); put16(packet + 10, 1);
+    n = record(q, 12, 28, 60, address, sizeof(address));
+    n = record(n, 12, 65280, 60, padding, AETHER_DNS_MAX_TCP_MESSAGE - n - 12);
+    assert(n == AETHER_DNS_MAX_TCP_MESSAGE);
+    assert(aether_dns_parse_aaaa(packet, n, "example.test", 0x1234, &a) == AETHER_DNS_OK);
+    assert(a.count == 1 && a.ttl == 60);
+    assert(aether_dns_parse_aaaa(packet, n + 1, "example.test", 0x1234, &a) == AETHER_DNS_INVALID);
     puts("DNS query, compressed answers, bounds and alias tests passed");
     return 0;
 }

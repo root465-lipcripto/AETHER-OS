@@ -48,7 +48,10 @@ int main(void) {
     p = input(106, 8, AETHER_TCP_FIN | AETHER_TCP_ACK, 0);
     aether_tcp_input(&s, &p, 330);
     assert(s.state == AETHER_TCP_TIME_WAIT && aether_tcp_poll(&s, 330, &out));
-    assert(!aether_tcp_poll(&s, 330 + AETHER_TCP_TIME_WAIT_TICKS, &out) && s.state == AETHER_TCP_CLOSED);
+    p = input(103, 8, AETHER_TCP_FIN | AETHER_TCP_ACK, "llo");
+    aether_tcp_input(&s, &p, 331);
+    assert(aether_tcp_poll(&s, 331, &out) && out.acknowledgement == 107);
+    assert(!aether_tcp_poll(&s, 331 + AETHER_TCP_TIME_WAIT_TICKS, &out) && s.state == AETHER_TCP_CLOSED);
 
     aether_tcp_listen(&s, 500);
     p = input(700, 0, AETHER_TCP_SYN, 0); aether_tcp_input(&s, &p, 0);

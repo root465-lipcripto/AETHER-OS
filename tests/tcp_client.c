@@ -82,6 +82,24 @@ int aether_main(void) {
     if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
     message[0] = AETHER_TCP_RELEASE;
     if (!ok(1, AETHER_TCP_RELEASE_RESULT)) return 1;
+    /* More active closes than there are full stream slots exercise TIME-WAIT
+       retention while new connections continue to open. */
+    for (unsigned i = 0; i < 6; ++i) {
+        message[0] = AETHER_TCP_OPEN; put16(message + 1, 40100 + i);
+        for (unsigned j = 0; j < 16; ++j) message[3 + j] = route.destination[j];
+        put16(message + 19, 8080);
+        if (!ok(21, AETHER_TCP_OPEN_RESULT) || !wait_state(AETHER_TCP_ESTABLISHED)) return 1;
+        message[0] = AETHER_TCP_CLOSE;
+        if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
+        message[0] = AETHER_TCP_RELEASE;
+        if (!ok(1, AETHER_TCP_RELEASE_RESULT)) return 1;
+        message[0] = AETHER_TCP_OPEN; put16(message + 1, 40100 + i);
+        if (exchange(21, AETHER_TCP_OPEN_RESULT) != 2 || reply[1] != AETHER_TCP_BUSY) return 1;
+    }
+    aether_write("AETHER TCP TIMEWAIT READY\n", 26);
+    uint64_t linger_start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - linger_start < 100)
+        (void)aether_call0(AETHER_SYS_YIELD);
     aether_write("AETHER TCP CLIENT PASS\n", 23);
     return 0;
 }

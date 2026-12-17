@@ -113,7 +113,8 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
         s->state = AETHER_TCP_ESTABLISHED;
     }
     if (s->state == AETHER_TCP_TIME_WAIT) {
-        if ((p->flags & AETHER_TCP_FIN) && p->sequence + 1 == s->rcv_nxt) {
+        if ((p->flags & AETHER_TCP_FIN) && !(p->flags & (AETHER_TCP_SYN | AETHER_TCP_RST)) &&
+            p->sequence + (uint32_t)p->length + 1 == s->rcv_nxt) {
             s->ack_pending = true; s->time_wait_since = now;
         }
         return;

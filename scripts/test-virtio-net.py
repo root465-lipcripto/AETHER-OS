@@ -355,8 +355,111 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     cached_response = bytearray(response)
     cached_response[:2] = cached_query[62:64]
     send_response(cached_response)
-    # The client repeats the lookup with different capitalization. Its PASS
-    # marker must arrive without another network response.
+    # The repeated cached lookup must not require a network response.
+    for port, ident, mode in ((40002, 0x4567, "valid"), (40003, 0x4568, "large"),
+                              (40004, 0x4569, "mismatch"), (40005, 0x4570, "short")):
+        truncated_query = frame_read(connection, 5)
+        if len(truncated_query) != 62 + len(query) or truncated_query[20] != 17 or \
+                struct.unpack_from("!HHH", truncated_query, 54) != (port, 53, 8 + len(query)) or \
+                struct.unpack_from("!H", truncated_query, 62)[0] != ident or truncated_query[64:] != query[2:]:
+            raise RuntimeError("invalid DNS fallback UDP query")
+        local_port = port
+        truncated = bytearray(truncated_query[62:])
+        struct.pack_into("!H", truncated, 2, 0x8380)
+        send_response(truncated)
+        test_dns_tcp_exchange(connection, local, peer, peer_mac, truncated_query[62:], port, mode)
+
+
+def test_dns_tcp_exchange(connection: socket.socket, local: bytes, peer: bytes,
+                          peer_mac: bytes, query: bytes, port: int, mode: str) -> None:
+    def receive() -> tuple[int, int, int, bytes]:
+        frame = frame_read(connection, 5)
+        if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
+                frame[22:38] != local or frame[38:54] != peer:
+            raise RuntimeError("invalid DNS TCP frame")
+        tcp = frame[54:]
+        header = (tcp[12] >> 4) * 4
+        if header < 20 or header > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
+            raise RuntimeError("invalid DNS TCP checksum")
+        src, dst, seq, ack = struct.unpack_from("!HHII", tcp)
+        if (src, dst) != (port, 53):
+            raise RuntimeError("invalid DNS TCP ports")
+        return seq, ack, tcp[13], tcp[header:]
+
+    def send(seq: int, ack: int, flags: int, data: bytes = b"") -> None:
+        tcp = bytearray(struct.pack("!HHIIHHHH", 53, port, seq & 0xffffffff, ack & 0xffffffff,
+                                    (5 << 12) | flags, 4096, 0, 0) + data)
+        struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
+        header = bytearray(40)
+        header[0], header[6], header[7] = 0x60, 6, 64
+        struct.pack_into("!H", header, 4, len(tcp))
+        header[8:24], header[24:40] = peer, local
+        frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp)
+
+    seq, _, flags, data = receive()
+    if flags != 2 or data:
+        raise RuntimeError("missing DNS TCP SYN")
+    client = (seq + 1) & 0xffffffff
+    server = 12000
+    send(server, client, 0x12)
+    server += 1
+    for _ in range(8):
+        seq, ack, flags, data = receive()
+        if data:
+            break
+    else:
+        raise RuntimeError("missing DNS TCP query")
+    framed_query = struct.pack("!H", len(query)) + query
+    if seq != client or ack != server or data != framed_query:
+        raise RuntimeError("invalid length-prefixed DNS TCP query")
+    client = (client + len(data)) & 0xffffffff
+    response = bytearray(query)
+    struct.pack_into("!H", response, 2, 0x8180)
+    struct.pack_into("!H", response, 6, 1)
+    response += struct.pack("!HHHIH", 0xc00c, 28, 1, 60, 16) + ipaddress.IPv6Address("2001:db8::42").packed
+    if mode == "short":
+        framed = struct.pack("!H", 11)
+    else:
+        if mode == "mismatch":
+            response[0] ^= 1
+        if mode == "large":
+            # A valid additional TXT record makes this larger than a UDP packet.
+            txt = (bytes((250,)) + b"x" * 250) * 6
+            struct.pack_into("!H", response, 10, 1)
+            response += struct.pack("!HHHIH", 0xc00c, 16, 1, 60, len(txt)) + txt
+        framed = struct.pack("!H", len(response)) + response
+    if mode == "valid":
+        # Split the prefix, then coalesce its remainder and body.
+        send(server, client, 0x18, framed[:1])
+        server += 1
+        for _ in range(8):
+            _, ack, flags, data = receive()
+            if ack == server:
+                break
+        else:
+            raise RuntimeError("missing ACK for split DNS length")
+        framed = framed[1:]
+    while len(framed) > 700:
+        send(server, client, 0x18, framed[:700])
+        server += 700
+        framed = framed[700:]
+        for _ in range(8):
+            _, ack, _, _ = receive()
+            if ack == server:
+                break
+        else:
+            raise RuntimeError("missing ACK for DNS TCP response segment")
+    send(server, client, 0x19, framed)
+    server += len(framed) + 1
+    for _ in range(512):
+        seq, ack, flags, data = receive()
+        if flags & 1:
+            break
+    else:
+        raise RuntimeError(f"missing DNS TCP FIN in {mode} exchange")
+    if seq != client or ack != server or data:
+        raise RuntimeError("invalid DNS TCP close")
+    send(server, client + 1, 0x10)
 
 
 def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[bytes],
@@ -438,6 +541,34 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     final = until(0x10)
     if final[3] != 7006:
         raise RuntimeError("invalid passive connection final ACK")
+    last = None
+    for i in range(6):
+        port = 40100 + i
+        syn = until(2)
+        if syn[:2] != (port, 8080):
+            raise RuntimeError("invalid repeated TCP open")
+        remote = 8000 + i * 100
+        client = (syn[2] + 1) & 0xffffffff
+        send(8080, port, remote, client, 0x12)
+        fin = until(1)
+        if fin[:2] != (port, 8080) or fin[2] != client or fin[3] != remote + 1:
+            raise RuntimeError("invalid repeated TCP close")
+        client = (client + 1) & 0xffffffff
+        send(8080, port, remote + 1, client, 0x11)
+        for _ in range(16):
+            ack = until(0x10)
+            if ack[:2] == (port, 8080) and ack[3] == remote + 2:
+                break
+        else:
+            raise RuntimeError("missing repeated TCP final ACK")
+        last = port, remote, client
+    wait_serial(process, selector, serial, b"AETHER TCP TIMEWAIT READY", 5)
+    assert last is not None
+    port, remote, client = last
+    send(8080, port, remote + 1, client, 0x11)
+    ack = until(0x10)
+    if ack[:2] != (port, 8080) or ack[2] != client or ack[3] != remote + 2:
+        raise RuntimeError("TIME-WAIT did not acknowledge duplicate FIN")
 
 
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
@@ -486,8 +617,14 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     if neighbors or udp or random_test:
         for source, name in (("neighbor_init.c", "init.aex"),
                              ("random_client.c" if random_test else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
+            libraries = []
+            if source in ("dns_client.c", "random_client.c"):
+                libraries += ["dns.c", "dns_udp.c", "dns_tcp.c"]
+            if source == "dns_client.c":
+                libraries += ["dns_cache.c", "dns_cache_udp.c"]
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
-                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if source in ("dns_client.c", "random_client.c") else []) + ([str(ROOT / "userspace/dns_cache.c"), str(ROOT / "userspace/dns_cache_udp.c")] if source == "dns_client.c" else []), cwd=ROOT, check=True)
+                            str(directory / name), name] + [str(ROOT / "userspace" / lib) for lib in libraries],
+                           cwd=ROOT, check=True)
     else:
         subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
                     str(ROOT / "examples/init.S")], cwd=ROOT, check=True)

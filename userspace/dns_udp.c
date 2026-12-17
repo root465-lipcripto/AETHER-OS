@@ -111,7 +111,7 @@ enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t l
         uint8_t server[16];
         for (unsigned i = 0; i < 16; ++i) server[i] = t.reply[4 + i];
         struct aether_dns_stats attempt;
-        last = aether_dns_resolve_aaaa(service, server, local_port, id, name, timeout_ticks, answers, &attempt);
+        last = aether_dns_resolve_aaaa_with_tcp(service, server, local_port, id, name, timeout_ticks, answers, &attempt);
         if (stats) stats->ignored = UINT32_MAX - stats->ignored < attempt.ignored
             ? UINT32_MAX : stats->ignored + attempt.ignored;
         if (last != AETHER_DNS_TIMEOUT && last != AETHER_DNS_TRANSPORT) return last;

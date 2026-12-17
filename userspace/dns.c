@@ -97,7 +97,7 @@ enum aether_dns_status aether_dns_parse_aaaa(const uint8_t *p, size_t length,
     struct dns_name expected, question;
     if (!answers) return AETHER_DNS_INVALID;
     answers->count = 0; answers->ttl = 0;
-    if (!p || length < 12 || length > AETHER_DNS_MAX_MESSAGE || !from_text(text, &expected))
+    if (!p || length < 12 || length > AETHER_DNS_MAX_TCP_MESSAGE || !from_text(text, &expected))
         return AETHER_DNS_INVALID;
     uint16_t flags = get16(p + 2);
     if (get16(p) != id || !(flags & 0x8000u) || (flags & 0x7800u)) return AETHER_DNS_MISMATCH;

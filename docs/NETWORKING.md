@@ -245,12 +245,27 @@ The system helper samples a 16-bit transaction ID and a port in
 server failover may reuse the selected pair. It reports
 `AETHER_DNS_NO_ENTROPY` when the random syscall fails and
 `AETHER_DNS_BUSY` when all binding attempts collide. A shared DNS cache,
-DNSSEC validation, EDNS, TCP fallback
-and IPv4 transport remain open. A truncated reply is reported to the caller.
+DNSSEC validation, EDNS, and IPv4 transport remain open. The explicit UDP API
+reports a truncated reply to the caller.
+
+The [TCP fallback](../userspace/dns_tcp.c) retries a validated UDP response
+with the TC flag over TCP. The automatic, search, system and cached helpers
+use this fallback. `aether_dns_resolve_aaaa_with_tcp` exposes it for an
+explicit server and port. The timeout applies separately to UDP and TCP.
+TCP uses the two-byte network-order length field and accepts messages up to
+65,535 bytes. The resolver validates the transaction and question using the
+same parser as UDP. See [RFC 7766](https://datatracker.ietf.org/doc/html/rfc7766).
+
+The TCP resolver uses a 65,535-byte static workspace per AEX process and is
+not reentrant within a process. Link `dns.c`, `dns_udp.c` and `dns_tcp.c`
+with applications using the automatic resolver. The optional cache also
+requires `dns_cache.c` and `dns_cache_udp.c`.
 
 Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
 exchanges with an independent IPv6 peer. The QEMU test checks a mismatched
 transaction, compressed CNAME and AAAA answers, port reuse, and timeout.
+It also exercises TCP fallback with a split length prefix, a response larger
+than the UDP limit, a mismatched transaction and an invalid length.
 
 ## DNS cache
 
@@ -351,13 +366,19 @@ and status. Verify the IPC sender before using a reply.
 | `READ` | none | up to 62 data bytes |
 | `CLOSE` | none | none |
 | `RELEASE` | none | none |
+| `ABORT` | none | none |
 
 State values are in [tcp_stream.h](../userspace/tcp_stream.h). Writes return
 busy until the previous buffer is acknowledged. Reads return empty when
 there is no data yet and EOF after the peer closes its sending side.
 `CLOSE` requests a graceful close after queued data is acknowledged.
-`RELEASE` accepts closed, failed or TIME-WAIT connections. A released
-TIME-WAIT entry remains reserved until its timer expires.
+`RELEASE` accepts closed, failed, TIME-WAIT or closing connections. Closing
+connections continue in the service after release, with a 60-second limit.
+Released TIME-WAIT connections move to a separate table of 32 entries and
+retain their ports for 120 seconds. Duplicate FINs are acknowledged and
+restart the timer. If the table is full, the connection retains its stream
+slot until space becomes available or the timer expires.
+`ABORT` immediately frees the local slot without sending a reset.
 
 Build the service with `make network-service` to produce
 `build/ipv6-control.aex`. The network test harness installs it in its

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define AETHER_DNS_MAX_MESSAGE 1232u
+#define AETHER_DNS_MAX_TCP_MESSAGE 65535u
 #define AETHER_DNS_MAX_ADDRESSES 4u
 #define AETHER_DNS_MAX_ALIASES 8u
 
@@ -28,6 +29,11 @@ struct aether_dns_stats { unsigned ignored; };
 /* Uses a temporary queued UDP binding. The caller supplies a server, unused
    local port and transaction ID. Timeout is in clock ticks. */
 enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t server[16],
+    uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+/* Tries UDP first, then TCP when the UDP reply has the TC bit set.
+   The timeout applies separately to each transport. */
+enum aether_dns_status aether_dns_resolve_aaaa_with_tcp(uint64_t service, const uint8_t server[16],
     uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
 /* Tries the currently advertised RDNSS servers in order. The timeout applies

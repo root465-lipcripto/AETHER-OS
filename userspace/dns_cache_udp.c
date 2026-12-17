@@ -15,7 +15,7 @@ enum aether_dns_status aether_dns_resolve_aaaa_cached(struct aether_dns_cache *c
             return AETHER_DNS_NO_ENTROPY;
         uint16_t port = (uint16_t)(49152u + (((unsigned)random[0] << 8 | random[1]) & 0x3fffu));
         uint16_t id = (uint16_t)((unsigned)random[2] << 8 | random[3]);
-        enum aether_dns_status status = aether_dns_resolve_aaaa(service, server, port, id, name,
+        enum aether_dns_status status = aether_dns_resolve_aaaa_with_tcp(service, server, port, id, name,
                                                                   timeout_ticks, answers, stats);
         if (status == AETHER_DNS_BUSY) continue;
         if (status == AETHER_DNS_OK)

@@ -94,6 +94,20 @@ int aether_main(void) {
         "EXAMPLE.TEST.", 200, &answers, &stats);
     if (status != AETHER_DNS_OK || answers.count != 1 || answers.ttl > 60 ||
         answers.addresses[0][15] != 0x42 || stats.ignored) return 1;
+    status = aether_dns_resolve_aaaa_with_tcp(service, discovered.address, 40002, 0x4567,
+        "example.test", 300, &answers, &stats);
+    if (status != AETHER_DNS_OK || answers.count != 1 || answers.ttl != 60 ||
+        answers.addresses[0][15] != 0x42) return 1;
+    status = aether_dns_resolve_aaaa_with_tcp(service, discovered.address, 40003, 0x4568,
+        "example.test", 300, &answers, &stats);
+    if (status != AETHER_DNS_OK || answers.count != 1 || answers.ttl != 60 ||
+        answers.addresses[0][15] != 0x42) return 1;
+    status = aether_dns_resolve_aaaa_with_tcp(service, discovered.address, 40004, 0x4569,
+        "example.test", 300, &answers, &stats);
+    if (status != AETHER_DNS_MISMATCH) return 1;
+    status = aether_dns_resolve_aaaa_with_tcp(service, discovered.address, 40005, 0x4570,
+        "example.test", 300, &answers, &stats);
+    if (status != AETHER_DNS_INVALID) return 1;
     aether_write("AETHER DNS CLIENT PASS\n", 23);
     return 0;
 }
