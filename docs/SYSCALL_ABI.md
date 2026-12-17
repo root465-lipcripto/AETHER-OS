@@ -44,6 +44,8 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 37 | `THREAD_CREATE` | RDI: executable user entry, RSI: first argument, RDX: stack pages, R10: second argument | child thread handle, or a negative error |
 | 38 | `MEMORY_MAP` | RDI: page count, 1–256 | zero-filled writable NX mapping base, or a negative error |
 | 39 | `MEMORY_UNMAP` | RDI: exact mapping base | 0, or a negative error |
+| 40 | `FUTEX_WAIT` | RDI: aligned writable 32-bit word, RSI: expected value | blocks while equal, then returns 0 or a negative error |
+| 41 | `FUTEX_WAKE` | RDI: aligned writable 32-bit word, RSI: maximum waiters | number woken, or a negative error |
 
 `CONSOLE_READ_INTERRUPTIBLE` uses the same line editing and input routing as
 `CONSOLE_READ`. A pending IPC message interrupts the read only while the
@@ -108,3 +110,5 @@ The scheduler runs user tasks on available CPUs during normal AFS sessions and s
 See [User threads](THREADS.md) for shared address-space ownership, stack guards, joining and current limitations.
 
 See [Dynamic user memory](USER_MEMORY.md) for mapping ownership and the C allocator.
+
+See [Synchronization](SYNCHRONIZATION.md) for futex and mutex semantics.

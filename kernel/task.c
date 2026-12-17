@@ -51,7 +51,7 @@ enum task_state {
 };
 enum task_block_reason {
     TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC,
-    TASK_BLOCK_EVENT, TASK_BLOCK_SEND
+    TASK_BLOCK_EVENT, TASK_BLOCK_SEND, TASK_BLOCK_FUTEX
 };
 
 struct task_memory {
@@ -75,6 +75,7 @@ struct task_control {
     uint32_t ipc_send_cap_count;
     uint64_t waiting_child_handle;
     uint64_t waiting_send_handle;
+    uint64_t waiting_futex;
     uint64_t event_deadline;
     uint64_t entry;
     uint64_t user_stack;
@@ -430,6 +431,25 @@ static int64_t copy_user_task_args(struct task_control *task, uint64_t address,
 
 static int32_t find_handle(uint64_t handle);
 
+/* Waiters are keyed by address space and virtual address. The kernel lock
+   serializes the value check, queue insertion, wake and unmap operations. */
+static uint32_t wake_futex(struct task_memory *memory, uint64_t start,
+                           uint64_t end, uint64_t limit, int64_t result) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < TASK_COUNT && count < limit; ++i) {
+        struct task_control *task = &tasks[i];
+        if (task->memory != memory || task->state != TASK_BLOCKED ||
+            task->block_reason != TASK_BLOCK_FUTEX ||
+            task->waiting_futex < start || task->waiting_futex >= end) continue;
+        task->waiting_futex = 0;
+        task->block_reason = TASK_BLOCK_NONE;
+        task->saved_frame->rax = (uint64_t)result;
+        task->state = TASK_READY;
+        ++count;
+    }
+    return count;
+}
+
 static bool cleanup_task(struct task_control *task) {
     if (!release_graphics_surface(task)) return false;
     struct task_memory *memory = task->memory;
@@ -448,6 +468,9 @@ static bool cleanup_task(struct task_control *task) {
         /* Siblings may still be running this root. Remove only this stack,
            including its guards, and complete the remote shootdown first. */
         if (!aether_vm_space_region_remove(&memory->space, task->stack_base)) return false;
+        (void)wake_futex(memory, task->stack_base,
+                         task->stack_base + task->stack_page_count * AETHER_VM_PAGE_SIZE,
+                         UINT64_MAX, -(int64_t)AETHER_SYSERR_EFAULT);
     }
     task->stack_base = 0;
     for (uint32_t i = 0; i < task->stack_page_count; ++i) {
@@ -1045,14 +1068,49 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_FUTEX_WAIT:
+    case AETHER_SYSCALL_FUTEX_WAKE: {
+        uint64_t address = frame->rdi;
+        if (address & (sizeof(uint32_t) - 1u)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (!user_range(current, address, sizeof(uint32_t), true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (syscall_number == AETHER_SYSCALL_FUTEX_WAKE) {
+            frame->rax = wake_futex(current->memory, address, address + sizeof(uint32_t),
+                                     frame->rsi, 0);
+        } else if (frame->rsi > UINT32_MAX) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (__atomic_load_n((uint32_t *)(uintptr_t)address, __ATOMIC_ACQUIRE) !=
+                   (uint32_t)frame->rsi) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+        } else {
+            current->waiting_futex = address;
+            current->block_reason = TASK_BLOCK_FUTEX;
+            current->state = TASK_BLOCKED;
+            frame->rax = 0;
+            return switch_to(select_next());
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_MEMORY_MAP:
         frame->rax = (uint64_t)aether_user_memory_map(&current->memory->dynamic,
                                                        &current->memory->space, frame->rdi);
         return frame;
-    case AETHER_SYSCALL_MEMORY_UNMAP:
-        frame->rax = (uint64_t)aether_user_memory_unmap(&current->memory->dynamic,
-                                                         &current->memory->space, frame->rdi);
+    case AETHER_SYSCALL_MEMORY_UNMAP: {
+        uint64_t base = frame->rdi, size = 0;
+        for (uint32_t i = 0; i < AETHER_USER_MEMORY_MAX_MAPPINGS; ++i) {
+            const struct aether_user_mapping *mapping = &current->memory->dynamic.mappings[i];
+            if (mapping->base && mapping->base == base)
+                size = mapping->pages * AETHER_VM_PAGE_SIZE;
+        }
+        int64_t result = aether_user_memory_unmap(&current->memory->dynamic,
+                                                    &current->memory->space, base);
+        if (result == 0 && size)
+            (void)wake_futex(current->memory, base, base + size, UINT64_MAX,
+                             -(int64_t)AETHER_SYSERR_EFAULT);
+        frame->rax = (uint64_t)result;
         return frame;
+    }
     case AETHER_SYSCALL_THREAD_CREATE:
         frame->rax = (uint64_t)create_user_thread(current, frame->rdi, frame->rsi,
                                                   frame->rdx, frame->r10);

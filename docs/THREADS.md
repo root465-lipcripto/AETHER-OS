@@ -30,8 +30,8 @@ Threads share code, data, BSS and the address-space mappings. Each has its own
 stack, saved integer registers, kernel stack, mailbox, task handle and child
 list. Stacks are writable by other threads in the same address space. Use
 atomic operations or other synchronization for shared data. Thread-local
-storage, floating-point/SIMD context switching and a userspace mutex library
-are not implemented.
+storage and floating-point/SIMD context switching are not implemented. The
+process-private mutex API is described in [Synchronization](SYNCHRONIZATION.md).
 
 The creating task owns the thread handle and can use the existing
 `TASK_WAIT`, `TASK_STATUS` and `TASK_TERMINATE` operations. The wait

@@ -1,5 +1,6 @@
 #include "include/stdlib.h"
 #include "include/aether.h"
+#include "include/aether_mutex.h"
 
 #define ALIGNMENT 16u
 #define MIN_ARENA_PAGES 16u
@@ -20,15 +21,14 @@ _Static_assert(sizeof(struct block) % ALIGNMENT == 0, "block alignment");
 _Static_assert(sizeof(struct arena) % ALIGNMENT == 0, "arena alignment");
 
 static struct arena *arenas;
-static unsigned heap_lock;
+static struct aether_mutex heap_lock = AETHER_MUTEX_INIT;
 
 static void lock_heap(void) {
-    while (__atomic_exchange_n(&heap_lock, 1u, __ATOMIC_ACQUIRE))
-        (void)aether_call0(AETHER_SYS_YIELD);
+    aether_mutex_lock(&heap_lock);
 }
 
 static void unlock_heap(void) {
-    __atomic_store_n(&heap_lock, 0u, __ATOMIC_RELEASE);
+    aether_mutex_unlock(&heap_lock);
 }
 
 static size_t aligned_size(size_t size) {

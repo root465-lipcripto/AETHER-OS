@@ -260,3 +260,7 @@ user-memory-test:
 	./build/test-user-memory
 
 test: user-memory-test
+
+.PHONY: futex-qemu-test
+futex-qemu-test: build uefi-build
+	python3 scripts/test-futex-qemu.py

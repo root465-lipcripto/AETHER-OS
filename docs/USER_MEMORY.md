@@ -26,7 +26,7 @@ Link `userspace/stdlib.c` into an AEX program to use the declarations in
 `calloc` and `realloc`, with 16-byte alignment, block splitting, adjacent
 block coalescing and release of empty arenas. A failed `realloc` leaves the
 original allocation intact. The allocator is shared across threads and uses
-an atomic lock with cooperative yielding during contention. Terminating a
+a process-private mutex that blocks with futexes during contention. Terminating a
 thread while it holds that lock can leave the allocator locked.
 
 For example, build a program with

@@ -43,6 +43,8 @@
 #define AETHER_SYS_THREAD_CREATE 37u
 #define AETHER_SYS_MEMORY_MAP 38u
 #define AETHER_SYS_MEMORY_UNMAP 39u
+#define AETHER_SYS_FUTEX_WAIT 40u
+#define AETHER_SYS_FUTEX_WAKE 41u
 #define AETHER_MEMORY_MAX_PAGES 256u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -151,6 +153,14 @@ static inline void *aether_memory_map(size_t pages) {
 }
 static inline int64_t aether_memory_unmap(void *base) {
     return aether_call1(AETHER_SYS_MEMORY_UNMAP, (uintptr_t)base);
+}
+
+/* Private to the current address space. The word must be aligned and writable. */
+static inline int64_t aether_futex_wait(uint32_t *word, uint32_t expected) {
+    return aether_call2(AETHER_SYS_FUTEX_WAIT, (uintptr_t)word, expected);
+}
+static inline int64_t aether_futex_wake(uint32_t *word, unsigned count) {
+    return aether_call2(AETHER_SYS_FUTEX_WAKE, (uintptr_t)word, count);
 }
 
 #endif
