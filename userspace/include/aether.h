@@ -40,6 +40,7 @@
 #define AETHER_SYS_WAIT_EVENT 34u
 #define AETHER_SYS_IPC_REVOKE 35u
 #define AETHER_SYS_IPC_SEND_BLOCKING 36u
+#define AETHER_SYS_THREAD_CREATE 37u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
 #define AETHER_TASK_ARGS_MAX 8u
 #define AETHER_TASK_ARG_SIZE 64u
@@ -117,9 +118,26 @@ static inline int64_t aether_call4(uint64_t number, uint64_t arg1, uint64_t arg2
 static inline void aether_write(const char *text, size_t length) {
     (void)aether_call2(AETHER_SYS_CONSOLE_WRITE, (uintptr_t)text, length);
 }
-static inline void aether_exit(int64_t status) {
+static inline __attribute__((noreturn)) void aether_exit(int64_t status) {
     (void)aether_call1(AETHER_SYS_TASK_EXIT, (uint64_t)status);
     for (;;) __asm__ volatile("pause");
+}
+
+/* A new thread starts in the same address space and returns its result to
+   TASK_WAIT. The kernel supplies a separate guarded stack. */
+typedef uint64_t (*aether_thread_function)(void *argument);
+static __attribute__((noinline, noreturn, unused)) void
+aether_thread_start(uint64_t function, uint64_t argument) {
+    aether_thread_function entry = (aether_thread_function)(uintptr_t)function;
+    aether_exit((int64_t)entry((void *)(uintptr_t)argument));
+}
+static inline int64_t aether_thread_create(aether_thread_function function,
+                                          void *argument, unsigned stack_pages) {
+    return aether_call4(AETHER_SYS_THREAD_CREATE, (uintptr_t)aether_thread_start,
+                        (uintptr_t)function, stack_pages, (uintptr_t)argument);
+}
+static inline int64_t aether_thread_join(uint64_t handle) {
+    return aether_call1(AETHER_SYS_TASK_WAIT, handle);
 }
 
 #endif

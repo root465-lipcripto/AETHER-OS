@@ -1,12 +1,18 @@
 # AETHER OS — session status
 
-Date: 2026-12-12
+Date: 2026-12-17
 
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.
 
 ## Confirmed state
+
+- User threads share their creator's address space and use separate guarded
+  stacks. The kernel retains the address space until its last task is reaped.
+  `make threads-qemu-test` verifies joining, shared data, stack faults,
+  termination and lifetime under BIOS and UEFI with 1, 2, 4 and 8 virtual CPUs.
+  See [User threads](THREADS.md) for limits and ownership.
 
 - Custom BIOS stage 1 and stage 2 boot a freestanding kernel through QEMU/SeaBIOS.
 - The original UEFI PE32+ loader reads a separate kernel file, captures the UEFI memory map, exits boot services, and enters the kernel under QEMU/OVMF. BIOS and UEFI startup also enumerate PCI configuration mechanism #1 read-only, with up to 128 recorded functions.

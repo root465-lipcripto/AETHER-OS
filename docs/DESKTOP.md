@@ -49,7 +49,7 @@ nearest-neighbor scaling.
 
 `userspace/include/desktop_icons.h` contains the icon drawing and hit testing.
 The compositor advances the hover frame using the kernel clock and repaints
-the affected icon rectangle. Frames advance every 25 PIT ticks (nominally
+the affected icon rectangle. Frames advance every 25 kernel timer ticks (nominally
 250 ms). Only the hovered icon advances. The timing is defined in
 `desktop_icons.h`.
 
@@ -98,7 +98,7 @@ and the theme and reduced-motion setting after reboot in OVMF/QEMU. It also
 clicks all three icons, closes their windows, and checks that a partially typed
 shell command survives a launch request.
 
-The motion preference follows the general accessibility guidance in
+The resting frame stays visible when the pointer leaves the icon. The native implementation uses the same general principle of allowing interaction-triggered motion to be disabled described in
 [W3C Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions).
 This is a native implementation and has no web media-query dependency.
 

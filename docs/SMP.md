@@ -51,7 +51,7 @@ acknowledgement halts the requesting CPU rather than allowing unsafe reuse.
 The kernel disables global translations and PCIDs when installing its page
 tables. It tracks each CPU's active user root and refuses to destroy a root
 still in use. The VM layer invalidates active user mappings when changed.
-The current process API still gives each task a private address space.
+New AEX programs start with a private address space. Threads created inside a program share that address space. See [User threads](THREADS.md).
 Kernel execution remains serialized, and AP timers use the BSP's calibration.
 x2APIC IDs above 254 and CPU hotplug are unsupported. Physical hardware remains
 unverified.

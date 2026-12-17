@@ -31,6 +31,8 @@
 #define TASK_AEX_CODE_VA (AETHER_VM_USER_BASE + UINT64_C(0x10000))
 #define TASK_AEX_DATA_VA (AETHER_VM_USER_BASE + UINT64_C(0x50000))
 #define TASK_AEX_STACK_VA (AETHER_VM_USER_BASE + UINT64_C(0xa0000))
+#define TASK_THREAD_STACK_BASE (AETHER_VM_USER_BASE + UINT64_C(0x200000))
+#define TASK_THREAD_STACK_STRIDE UINT64_C(0x10000)
 #define TASK_AEX_EXIT_MARKER UINT64_C(0x4145582d52554e31)
 #define TASK_UART_COM1 0x3f8u
 #define TASK_FILE_CAPS_MAX AETHER_TASK_FILE_CAPS_MAX
@@ -51,14 +53,18 @@ enum task_block_reason {
     TASK_BLOCK_EVENT, TASK_BLOCK_SEND
 };
 
-struct task_control {
+struct task_memory {
     struct aether_vm_space space;
     uint64_t code_pages[TASK_CODE_PAGES_MAX];
     uint64_t data_pages[TASK_DATA_PAGES_MAX];
+    uint32_t code_page_count, data_page_count, references;
+};
+
+struct task_control {
+    struct task_memory *memory;
     uint64_t stack_pages[TASK_STACK_PAGES_MAX];
-    uint32_t code_page_count;
-    uint32_t data_page_count;
     uint32_t stack_page_count;
+    uint64_t stack_base;
     uint64_t handle;
     uint64_t peer_handle;
     uint64_t parent_handle;
@@ -96,6 +102,8 @@ struct task_control {
 };
 
 static struct task_control tasks[TASK_COUNT];
+/* Address spaces outlive their initial task when threads still reference them. */
+static struct task_memory task_memories[TASK_COUNT];
 static uint8_t idle_kernel_stack[4096] __attribute__((aligned(16)));
 struct task_cpu_state {
     int32_t current;
@@ -159,6 +167,16 @@ extern uint8_t aether_task_code_end[];
 static void clear_bytes(void *target, size_t length) {
     uint8_t *bytes = target;
     for (size_t i = 0; i < length; ++i) bytes[i] = 0;
+}
+
+static struct task_memory *allocate_task_memory(void) {
+    for (uint32_t i = 0; i < TASK_COUNT; ++i) {
+        if (task_memories[i].references) continue;
+        clear_bytes(&task_memories[i], sizeof(task_memories[i]));
+        task_memories[i].references = 1;
+        return &task_memories[i];
+    }
+    return 0;
 }
 
 static int32_t graphics_foreground_task(void) {
@@ -277,7 +295,7 @@ static bool user_range(struct task_control *task, uint64_t address,
     uint64_t end = address + length;
     for (uint64_t cursor = address; cursor < end;) {
         uint64_t flags = 0;
-        if (!aether_vm_space_translate(&task->space, cursor, 0, &flags) ||
+        if (!aether_vm_space_translate(&task->memory->space, cursor, 0, &flags) ||
             (flags & AETHER_VM_USER) == 0 ||
             (write_access && (flags & AETHER_VM_WRITE) == 0)) return false;
         uint64_t next = (cursor & ~(AETHER_VM_PAGE_SIZE - 1u)) +
@@ -412,23 +430,30 @@ static int32_t find_handle(uint64_t handle);
 
 static bool cleanup_task(struct task_control *task) {
     if (!release_graphics_surface(task)) return false;
-    if (task->space.root_physical && !aether_vm_space_destroy(&task->space))
-        return false;
-    for (uint32_t i = 0; i < task->code_page_count; ++i) {
-        if (task->code_pages[i] && !aether_page_free(task->code_pages[i])) return false;
-        task->code_pages[i] = 0;
+    struct task_memory *memory = task->memory;
+    if (memory && memory->references == 1u) {
+        if (memory->space.root_physical && !aether_vm_space_destroy(&memory->space)) return false;
+        for (uint32_t i = 0; i < memory->code_page_count; ++i) {
+            if (memory->code_pages[i] && !aether_page_free(memory->code_pages[i])) return false;
+            memory->code_pages[i] = 0;
+        }
+        for (uint32_t i = 0; i < memory->data_page_count; ++i) {
+            if (memory->data_pages[i] && !aether_page_free(memory->data_pages[i])) return false;
+            memory->data_pages[i] = 0;
+        }
+    } else if (memory && task->stack_base) {
+        /* Siblings may still be running this root. Remove only this stack,
+           including its guards, and complete the remote shootdown first. */
+        if (!aether_vm_space_region_remove(&memory->space, task->stack_base)) return false;
     }
-    for (uint32_t i = 0; i < task->data_page_count; ++i) {
-        if (task->data_pages[i] && !aether_page_free(task->data_pages[i])) return false;
-        task->data_pages[i] = 0;
-    }
+    task->stack_base = 0;
     for (uint32_t i = 0; i < task->stack_page_count; ++i) {
         if (task->stack_pages[i] && !aether_page_free(task->stack_pages[i])) return false;
         task->stack_pages[i] = 0;
     }
-    task->code_page_count = 0;
-    task->data_page_count = 0;
     task->stack_page_count = 0;
+    if (memory) --memory->references;
+    task->memory = 0;
     return true;
 }
 
@@ -436,17 +461,19 @@ static bool create_task(struct task_control *task, uint64_t handle,
                         uint64_t peer, uint64_t entry_offset) {
     task->handle = handle;
     task->peer_handle = peer;
-    task->code_pages[0] = aether_page_alloc();
-    if (task->code_pages[0]) task->code_page_count = 1;
+    task->memory = allocate_task_memory();
+    if (!task->memory) return false;
+    task->memory->code_pages[0] = aether_page_alloc();
+    if (task->memory->code_pages[0]) task->memory->code_page_count = 1;
     task->stack_pages[0] = aether_page_alloc();
     if (task->stack_pages[0]) task->stack_page_count = 1;
-    if (!task->code_pages[0] || !task->stack_pages[0] ||
-        !aether_vm_space_create(&task->space)) return false;
+    if (!task->memory->code_pages[0] || !task->stack_pages[0] ||
+        !aether_vm_space_create(&task->memory->space)) return false;
     size_t code_size = (size_t)(aether_task_code_end - aether_task_sender);
     if (code_size == 0 || code_size > AETHER_VM_PAGE_SIZE ||
         entry_offset >= code_size) return false;
     const uint8_t *source = aether_task_sender;
-    uint8_t *code = (uint8_t *)(uintptr_t)task->code_pages[0];
+    uint8_t *code = (uint8_t *)(uintptr_t)task->memory->code_pages[0];
     for (size_t i = 0; i < code_size; ++i) code[i] = source[i];
     uint8_t *user_stack = (uint8_t *)(uintptr_t)task->stack_pages[0];
     clear_bytes(user_stack, AETHER_VM_PAGE_SIZE);
@@ -455,15 +482,16 @@ static bool create_task(struct task_control *task, uint64_t handle,
     else
         *(uint64_t *)(uintptr_t)(user_stack + 0x108u) = UINT64_C(0x41434b2d41455448);
 
-    if (!aether_vm_space_region_add(&task->space, TASK_CODE_VA, 1,
+    if (!aether_vm_space_region_add(&task->memory->space, TASK_CODE_VA, 1,
                                     AETHER_VM_EXECUTE, 0, 0) ||
-        !aether_vm_space_region_add(&task->space, TASK_STACK_VA, 1,
+        !aether_vm_space_region_add(&task->memory->space, TASK_STACK_VA, 1,
                                     AETHER_VM_WRITE, 1, 0) ||
-        !aether_vm_space_map_page(&task->space, TASK_CODE_VA,
-                                  task->code_pages[0], AETHER_VM_EXECUTE) ||
-        !aether_vm_space_map_page(&task->space, TASK_STACK_VA,
+        !aether_vm_space_map_page(&task->memory->space, TASK_CODE_VA,
+                                  task->memory->code_pages[0], AETHER_VM_EXECUTE) ||
+        !aether_vm_space_map_page(&task->memory->space, TASK_STACK_VA,
                                   task->stack_pages[0], AETHER_VM_WRITE)) return false;
 
+    task->stack_base = TASK_STACK_VA;
     task->entry = TASK_CODE_VA + entry_offset;
     task->user_stack = TASK_STACK_VA + AETHER_VM_PAGE_SIZE - 16u;
     uintptr_t top = (uintptr_t)(task->kernel_stack + sizeof(task->kernel_stack));
@@ -501,7 +529,7 @@ bool aether_task_prepare(void) {
     if (!create_task(&tasks[0], TASK_HANDLE_SENDER, TASK_HANDLE_RECEIVER, 0) ||
         !create_task(&tasks[1], TASK_HANDLE_RECEIVER, TASK_HANDLE_SENDER,
                      receiver_offset) ||
-        tasks[0].space.root_physical == tasks[1].space.root_physical) {
+        tasks[0].memory->space.root_physical == tasks[1].memory->space.root_physical) {
         aether_vm_activate_kernel();
         cleanup_succeeded = cleanup_task(&tasks[0]) && cleanup_succeeded;
         cleanup_succeeded = cleanup_task(&tasks[1]) && cleanup_succeeded;
@@ -562,7 +590,9 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     for (uint32_t i = 0; i < file_cap_count; ++i)
         task->afs_file_caps[i] = file_caps[i];
     task->executable = true;
-    if (!aether_vm_space_create(&task->space)) goto fail;
+    task->memory = allocate_task_memory();
+    if (!task->memory) goto fail;
+    if (!aether_vm_space_create(&task->memory->space)) goto fail;
 
     uint32_t code_pages = (image.code_size + (uint32_t)AETHER_VM_PAGE_SIZE - 1u) /
                           (uint32_t)AETHER_VM_PAGE_SIZE;
@@ -570,50 +600,51 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     uint32_t data_pages = (data_memory_size + (uint32_t)AETHER_VM_PAGE_SIZE - 1u) /
                           (uint32_t)AETHER_VM_PAGE_SIZE;
     uint64_t stack_bytes = (uint64_t)image.stack_pages * AETHER_VM_PAGE_SIZE;
-    if (!aether_vm_space_region_add(&task->space, TASK_AEX_CODE_VA, code_pages,
+    if (!aether_vm_space_region_add(&task->memory->space, TASK_AEX_CODE_VA, code_pages,
                                     AETHER_VM_EXECUTE, 0, 0) ||
-        (data_pages && !aether_vm_space_region_add(&task->space, TASK_AEX_DATA_VA,
+        (data_pages && !aether_vm_space_region_add(&task->memory->space, TASK_AEX_DATA_VA,
                                     data_pages, AETHER_VM_WRITE, 0, 0)) ||
-        !aether_vm_space_region_add(&task->space, TASK_AEX_STACK_VA,
+        !aether_vm_space_region_add(&task->memory->space, TASK_AEX_STACK_VA,
                                     image.stack_pages, AETHER_VM_WRITE, 1, 1))
         goto fail;
 
+    task->stack_base = TASK_AEX_STACK_VA;
     for (uint32_t i = 0; i < code_pages; ++i) {
-        task->code_pages[i] = aether_page_alloc();
-        if (!task->code_pages[i]) goto fail;
-        ++task->code_page_count;
-        if (!aether_vm_space_map_page(&task->space,
+        task->memory->code_pages[i] = aether_page_alloc();
+        if (!task->memory->code_pages[i]) goto fail;
+        ++task->memory->code_page_count;
+        if (!aether_vm_space_map_page(&task->memory->space,
                 TASK_AEX_CODE_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
-                task->code_pages[i], AETHER_VM_EXECUTE)) goto fail;
+                task->memory->code_pages[i], AETHER_VM_EXECUTE)) goto fail;
     }
     for (uint32_t i = 0; i < data_pages; ++i) {
-        task->data_pages[i] = aether_page_alloc();
-        if (!task->data_pages[i]) goto fail;
-        ++task->data_page_count;
-        if (!aether_vm_space_map_page(&task->space,
+        task->memory->data_pages[i] = aether_page_alloc();
+        if (!task->memory->data_pages[i]) goto fail;
+        ++task->memory->data_page_count;
+        if (!aether_vm_space_map_page(&task->memory->space,
                 TASK_AEX_DATA_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
-                task->data_pages[i], AETHER_VM_WRITE)) goto fail;
+                task->memory->data_pages[i], AETHER_VM_WRITE)) goto fail;
     }
     for (uint32_t i = 0; i < image.stack_pages; ++i) {
         task->stack_pages[i] = aether_page_alloc();
         if (!task->stack_pages[i]) goto fail;
         ++task->stack_page_count;
-        if (!aether_vm_space_map_page(&task->space,
+        if (!aether_vm_space_map_page(&task->memory->space,
                 TASK_AEX_STACK_VA + (uint64_t)i * AETHER_VM_PAGE_SIZE,
                 task->stack_pages[i], AETHER_VM_WRITE)) goto fail;
     }
     for (uint32_t i = 0; i < code_pages; ++i)
-        clear_bytes((void *)(uintptr_t)task->code_pages[i], AETHER_VM_PAGE_SIZE);
+        clear_bytes((void *)(uintptr_t)task->memory->code_pages[i], AETHER_VM_PAGE_SIZE);
     for (uint32_t i = 0; i < data_pages; ++i)
-        clear_bytes((void *)(uintptr_t)task->data_pages[i], AETHER_VM_PAGE_SIZE);
+        clear_bytes((void *)(uintptr_t)task->memory->data_pages[i], AETHER_VM_PAGE_SIZE);
     for (uint32_t i = 0; i < image.stack_pages; ++i)
         clear_bytes((void *)(uintptr_t)task->stack_pages[i], AETHER_VM_PAGE_SIZE);
     for (uint32_t i = 0; i < image.code_size; ++i)
-        ((uint8_t *)(uintptr_t)task->code_pages[i / AETHER_VM_PAGE_SIZE])
+        ((uint8_t *)(uintptr_t)task->memory->code_pages[i / AETHER_VM_PAGE_SIZE])
             [i % AETHER_VM_PAGE_SIZE] = bytes[image.code_offset + i];
     if (image.data_size) {
         for (uint32_t i = 0; i < image.data_size; ++i)
-            ((uint8_t *)(uintptr_t)task->data_pages[i / AETHER_VM_PAGE_SIZE])
+            ((uint8_t *)(uintptr_t)task->memory->data_pages[i / AETHER_VM_PAGE_SIZE])
                 [i % AETHER_VM_PAGE_SIZE] = bytes[image.data_offset + i];
     }
     task->entry = TASK_AEX_CODE_VA + image.entry_offset;
@@ -775,6 +806,73 @@ static int32_t find_free_child_slot(const struct task_control *parent) {
     return -1;
 }
 
+/* Called under the kernel lock. Each thread has its own saved registers and
+   guarded stack while the address space is reference counted. */
+static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
+                                  uint64_t arg1, uint64_t pages, uint64_t arg2) {
+    if (pages == 0 || pages > TASK_STACK_PAGES_MAX)
+        return -(int64_t)AETHER_SYSERR_EINVAL;
+    uint64_t flags = 0;
+    if (!aether_vm_space_translate(&parent->memory->space, entry, 0, &flags) ||
+        !(flags & AETHER_VM_USER) || (flags & AETHER_VM_NX))
+        return -(int64_t)AETHER_SYSERR_EFAULT;
+    int32_t child_slot = find_free_child_slot(parent);
+    uint32_t slot = 2;
+    while (slot < TASK_COUNT && tasks[slot].state != TASK_UNUSED &&
+           tasks[slot].state != TASK_DEAD) ++slot;
+    if (child_slot < 0 || slot == TASK_COUNT || next_aex_handle == UINT64_MAX)
+        return -(int64_t)AETHER_SYSERR_EAGAIN;
+    struct task_control *thread = &tasks[slot];
+    if (thread->state == TASK_DEAD && !cleanup_task(thread)) {
+        cleanup_succeeded = false;
+        return -(int64_t)AETHER_SYSERR_EIO;
+    }
+    clear_bytes(thread, sizeof(*thread));
+    thread->handle = ++next_aex_handle;
+    thread->parent_handle = parent->handle;
+    thread->memory = parent->memory;
+    ++thread->memory->references;
+    thread->afs_rights = parent->afs_rights;
+    thread->network_right = parent->network_right;
+    thread->afs_file_cap_count = parent->afs_file_cap_count;
+    for (uint32_t i = 0; i < thread->afs_file_cap_count; ++i)
+        thread->afs_file_caps[i] = parent->afs_file_caps[i];
+    uint64_t base = TASK_THREAD_STACK_BASE + slot * TASK_THREAD_STACK_STRIDE;
+    if (!aether_vm_space_region_add(&thread->memory->space, base, pages,
+                                    AETHER_VM_WRITE, 1, 1)) goto fail;
+    thread->stack_base = base;
+    for (uint32_t i = 0; i < pages; ++i) {
+        uint64_t page = aether_page_alloc();
+        if (!page) goto fail;
+        thread->stack_pages[thread->stack_page_count++] = page;
+        clear_bytes((void *)(uintptr_t)page, AETHER_VM_PAGE_SIZE);
+        if (!aether_vm_space_map_page(&thread->memory->space,
+                base + i * AETHER_VM_PAGE_SIZE, page, AETHER_VM_WRITE)) goto fail;
+    }
+    /* System V x86-64 function entry expects RSP mod 16 == 8. */
+    uint64_t *last = (uint64_t *)(uintptr_t)thread->stack_pages[pages - 1u];
+    last[AETHER_VM_PAGE_SIZE / sizeof(*last) - 1u] = 0;
+    thread->entry = entry;
+    thread->user_stack = base + pages * AETHER_VM_PAGE_SIZE - 8u;
+    uintptr_t top = (uintptr_t)(thread->kernel_stack + sizeof(thread->kernel_stack));
+    thread->saved_frame = (struct aether_exception_frame *)(top - sizeof(*thread->saved_frame));
+    clear_bytes(thread->saved_frame, sizeof(*thread->saved_frame));
+    thread->saved_frame->rip = entry;
+    thread->saved_frame->rdi = arg1;
+    thread->saved_frame->rsi = arg2;
+    thread->saved_frame->cs = 0x2bu;
+    thread->saved_frame->rflags = user_interrupts_enabled ? 0x202u : 0x2u;
+    thread->saved_frame->user_rsp = thread->user_stack;
+    thread->saved_frame->user_ss = 0x33u;
+    parent->child_handles[child_slot] = thread->handle;
+    thread->state = TASK_READY;
+    return (int64_t)thread->handle;
+fail:
+    if (!cleanup_task(thread)) cleanup_succeeded = false;
+    else clear_bytes(thread, sizeof(*thread));
+    return -(int64_t)AETHER_SYSERR_ENOMEM;
+}
+
 static bool task_can_send_to(const struct task_control *sender,
                              uint64_t receiver_handle) {
     if (receiver_handle == sender->peer_handle ||
@@ -838,9 +936,9 @@ static struct aether_exception_frame *switch_to(int32_t next) {
         return 0;
     }
     if (current_task >= 0 && tasks[current_task].state == TASK_DEAD) {
-        if (!aether_vm_space_activate(&tasks[next].space)) return 0;
+        if (!aether_vm_space_activate(&tasks[next].memory->space)) return 0;
         if (!cleanup_task(&tasks[current_task])) return 0;
-    } else if (!aether_vm_space_activate(&tasks[next].space)) {
+    } else if (!aether_vm_space_activate(&tasks[next].memory->space)) {
         return 0;
     }
     current_task = next;
@@ -944,6 +1042,10 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_THREAD_CREATE:
+        frame->rax = (uint64_t)create_user_thread(current, frame->rdi, frame->rsi,
+                                                  frame->rdx, frame->r10);
+        return frame;
     case AETHER_SYSCALL_WAIT_EVENT: {
         uint64_t delay = frame->rdi;
         if (delay > 1000u) {
@@ -1813,7 +1915,7 @@ uint64_t aether_task_executable_diagnostic(void) {
 }
 uint64_t aether_task_first_bad_exit(void) { return aex_first_bad_exit; }
 const struct aether_vm_space *aether_task_address_space(void) {
-    return current_task < 0 ? 0 : &tasks[current_task].space;
+    return current_task < 0 ? 0 : &tasks[current_task].memory->space;
 }
 uintptr_t aether_task_kernel_stack_top(void) {
     return current_task < 0 ? 0 :

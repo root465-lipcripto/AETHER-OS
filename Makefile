@@ -244,3 +244,7 @@ ioapic-qemu-test: lapic-qemu-test
 smp-qemu-test:
 	./scripts/build-uefi.sh
 	python3 scripts/test-smp-qemu.py
+
+.PHONY: threads-qemu-test
+threads-qemu-test: build uefi-build
+	python3 scripts/test-threads-qemu.py
