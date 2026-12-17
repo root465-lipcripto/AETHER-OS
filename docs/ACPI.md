@@ -1,7 +1,7 @@
 # ACPI hardware discovery
 
 The UEFI loader selects the ACPI 2.0 configuration-table GUID when present,
-falling back to the ACPI 1.0 GUID. Boot-info v3 passes the physical RSDP
+falling back to the ACPI 1.0 GUID. Boot-info v4 passes the physical RSDP
 address to the kernel. BIOS searches the first KiB of the EBDA and the
 0xe0000–0xfffff legacy area on 16-byte boundaries.
 
@@ -21,9 +21,10 @@ only the specified low-memory search areas and the EBDA pointer. Firmware
 tables are never modified by the parser.
 
 The discovered topology is available through `aether_acpi_topology()` after
-successful initialization. Discovery itself does not program an interrupt controller. The bootstrap CPU
-can use the [local APIC timer](LAPIC.md) after discovery. AML interpretation,
-[I/O APIC routing](IOAPIC.md) uses the discovered interrupt overrides. SMP startup remains future work.
+successful initialization. Discovery itself does not program an interrupt
+controller. The kernel uses the topology for the [local APIC timer](LAPIC.md),
+[I/O APIC routing](IOAPIC.md), and [secondary processor startup](SMP.md).
+AML interpretation remains unimplemented.
 
 ## Verification
 

@@ -10,4 +10,10 @@ bool aether_lapic_timer_active(void);
 uint32_t aether_lapic_timer_period(void);
 uint8_t aether_lapic_id(void);
 void aether_lapic_eoi(void);
+/* BSP only, with interrupts disabled. Uses PIT channel 2 for bounded delays. */
+bool aether_lapic_send_init(uint8_t destination);
+bool aether_lapic_send_startup(uint8_t destination, uint8_t vector);
+bool aether_lapic_delay_us(uint32_t microseconds);
+/* Called on an AP with interrupts disabled and its own IDT installed. */
+bool aether_lapic_secondary_timer_init(void);
 #endif

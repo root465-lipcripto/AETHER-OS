@@ -434,3 +434,19 @@ failures restore modified entries, and a failed restoration halts the kernel.
 `make ioapic-qemu-test` checks BIOS/UEFI routing, serial input, QMP keyboard
 and mouse input, and the legacy PIC fallback. See [IOAPIC.md](IOAPIC.md)
 for limits and firmware requirements.
+
+## 2026-12-17 — Secondary processor startup
+
+Boot-info v4 adds a firmware-reserved low-memory startup area. BIOS selects
+usable E820 pages and UEFI reserves them before ExitBootServices. The kernel
+starts enabled secondary processors through xAPIC INIT and STARTUP IPIs.
+Each AP establishes a private GDT, TSS, kernel stack and IST stack, verifies
+an IST switch, and receives periodic local timer interrupts. A bounded mailbox
+runs independent kernel text checksums on the APs and verifies them on the
+bootstrap CPU.
+
+The [SMP verification](SMP.md) boots BIOS and UEFI with 1, 2, 4 and 8 virtual
+CPUs. Four-CPU runs also verify user-task preemption on the bootstrap CPU
+while secondary timers are active. APs execute bounded kernel work and idle
+between jobs.
+Synchronized scheduling, TLB shootdowns and physical AMD testing remain open.

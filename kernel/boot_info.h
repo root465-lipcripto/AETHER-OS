@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #define AETHER_BOOT_INFO_MAGIC UINT64_C(0x4145544845524249)
-#define AETHER_BOOT_INFO_VERSION 3u
+#define AETHER_BOOT_INFO_VERSION 4u
 #define AETHER_FIRMWARE_BIOS 1u
 #define AETHER_FIRMWARE_UEFI 2u
 
@@ -30,6 +30,8 @@ struct aether_boot_info {
     uint32_t framebuffer_pixels_per_scanline;
     uint32_t framebuffer_pixel_format;
     uint64_t acpi_rsdp_address;
+    /* Two reserved low pages for application processor startup, or zero. */
+    uint64_t ap_startup_address;
 };
 
 #endif

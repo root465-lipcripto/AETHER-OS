@@ -29,7 +29,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
 - Keep a BIOS image only if it remains useful for compatibility and testing.
 
-**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v3 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean boots and broader malformed-header cases remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
+**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean boots and broader malformed-header cases remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
 
 ## Milestone 2 — CPU foundation
 
@@ -48,7 +48,8 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add a calibrated xAPIC periodic timer with a legacy PIT/PIC fallback, and verify preemption on BIOS and UEFI in QEMU.
 - [x] Route keyboard, serial and optional PS/2 mouse interrupts through the I/O APIC using MADT overrides, with validated fallback and rollback.
 - [x] Discover and validate RSDP, RSDT/XSDT and MADT tables, retaining bounded processor, I/O APIC and interrupt override records without writing firmware tables.
-- Start with one CPU. Add SMP only after locking and interrupt behavior are specified.
+- [x] Start enabled secondary processors in long mode with private GDT/TSS, stacks and local timer interrupts. See [SMP](SMP.md).
+- [ ] Add synchronized multi-CPU scheduling, per-CPU task state and TLB shootdowns before running user tasks on secondary processors.
 
 **Acceptance so far:** QEMU/SeaBIOS and QEMU/OVMF delivered `#UD` (`vector=6`), `#DE` (`vector=0`), general `#PF` (`vector=14`, expected CR2), a read-only 4 KiB write `#PF`, and `#DF` (`vector=8`) with `DOUBLE FAULT IST=ok`. Separate BIOS QEMU runs prove PIT preemption through CPU-bound parent/child ordering and COM1 IRQ4 delivery through received-byte counts in the shell test. Timer and UART stability and AMD physical hardware remain unverified; IRQs other than PIT IRQ0 and COM1 IRQ4 remain masked.
 

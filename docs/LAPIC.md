@@ -27,7 +27,8 @@ require an APIC for its own startup, so its fallback test leaves the virtual
 APIC available to firmware. The host suite and UEFI compositor test cover
 other scheduler and input paths.
 
-This driver covers one CPU in xAPIC mode. It does not configure x2APIC,
-interprocessor interrupts, or secondary processors.
+The bootstrap CPU calibrates the timer. [Secondary processors](SMP.md) use the
+same count for their local timers and receive INIT and STARTUP IPIs.
+Independent AP timer calibration and x2APIC support remain open.
 Physical AMD timer accuracy and interrupt routing remain unverified.
 The register model follows the [AMD64 system programming manual](https://docs.amd.com/v/u/en-US/24593_3.44_APM_Vol2).

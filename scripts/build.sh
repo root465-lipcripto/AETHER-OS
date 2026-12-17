@@ -35,6 +35,7 @@ if [[ "$boot_size" -ne 512 ]]; then
 fi
 
 as --64 -o "$BUILD/kernel-entry.o" "$ROOT/kernel/entry.S"
+as --64 -o "$BUILD/kernel-ap-trampoline.o" "$ROOT/kernel/ap_trampoline.S"
 as --64 -o "$BUILD/kernel-interrupts.o" "$ROOT/kernel/interrupts.S"
 as --64 -o "$BUILD/kernel-user-test.o" "$ROOT/kernel/user_test.S"
 as --64 -o "$BUILD/kernel-task-test.o" "$ROOT/kernel/task_test.S"
@@ -133,14 +134,14 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
-for source in acpi acpi_platform lapic ioapic ioapic_platform; do
+for source in acpi acpi_platform lapic ioapic ioapic_platform smp; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/$source.c" \
         -o "$BUILD/kernel-$source.o"
 done
 ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
-    -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-interrupts.o" \
+    -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-ap-trampoline.o" "$BUILD/kernel-interrupts.o" \
     "$BUILD/kernel-user-test.o" \
     "$BUILD/kernel-task-test.o" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
@@ -150,7 +151,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
-    "$BUILD/kernel-lapic.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
+    "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

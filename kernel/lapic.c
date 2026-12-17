@@ -124,3 +124,56 @@ bool aether_lapic_timer_active(void) { return period != 0; }
 uint32_t aether_lapic_timer_period(void) { return period; }
 uint8_t aether_lapic_id(void) { return period ? (uint8_t)(read_reg(REG_ID) >> 24) : 0xff; }
 void aether_lapic_eoi(void) { if (registers) write_reg(REG_EOI, 0); }
+
+#define REG_ICR_LOW 0x300u
+#define REG_ICR_HIGH 0x310u
+static bool icr_idle(void) {
+    for (unsigned i = 0; i < 1000000u; ++i) {
+        if (!(read_reg(REG_ICR_LOW) & (1u << 12))) return true;
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+static bool send_ipi(uint8_t destination, uint32_t command) {
+    if (!period || destination == 0xffu || !icr_idle()) return false;
+    write_reg(REG_ICR_HIGH, (uint32_t)destination << 24);
+    write_reg(REG_ICR_LOW, command);
+    return icr_idle();
+}
+bool aether_lapic_send_init(uint8_t destination) {
+    return send_ipi(destination, 0xc500u);
+}
+bool aether_lapic_send_startup(uint8_t destination, uint8_t vector) {
+    return send_ipi(destination, 0x4600u | vector);
+}
+bool aether_lapic_delay_us(uint32_t microseconds) {
+    if (!microseconds || microseconds > 50000u) return false;
+    uint32_t count = (uint32_t)(((uint64_t)PIT_HZ * microseconds + 999999u) / 1000000u);
+    uint8_t saved = inb(0x61);
+    outb(0x61, (uint8_t)(saved & ~3u));
+    outb(0x43, 0xb0);
+    outb(0x42, (uint8_t)count);
+    outb(0x42, (uint8_t)(count >> 8));
+    outb(0x61, (uint8_t)((saved & ~2u) | 1u));
+    unsigned i;
+    for (i = 0; i < SAMPLE_POLLS; ++i)
+        if (inb(0x61) & 0x20u) break;
+    outb(0x61, saved);
+    return i != SAMPLE_POLLS;
+}
+
+bool aether_lapic_secondary_timer_init(void) {
+    if (!period || !registers) return false;
+    uint64_t base = rdmsr(IA32_APIC_BASE);
+    if (!(base & APIC_ENABLE) || (base & APIC_X2) ||
+        (base & APIC_BASE_MASK) != (uintptr_t)registers) return false;
+    uint32_t version = read_reg(REG_VERSION);
+    if ((version & 0xffu) < 0x10u || ((version >> 16) & 0xffu) < 3u) return false;
+    uint32_t svr = read_reg(REG_SVR);
+    write_reg(REG_SVR, (svr & ~(0xffu | (1u << 12))) | 0x100u | AETHER_LAPIC_SPURIOUS_VECTOR);
+    write_reg(REG_TIMER, TIMER_MASK | AETHER_LAPIC_TIMER_VECTOR);
+    write_reg(REG_DIVIDE, 3u);
+    write_reg(REG_INITIAL, period);
+    write_reg(REG_TIMER, TIMER_PERIODIC | AETHER_LAPIC_TIMER_VECTOR);
+    return true;
+}

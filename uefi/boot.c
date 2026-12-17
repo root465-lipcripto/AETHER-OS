@@ -275,6 +275,12 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     info->kernel_file_size = kernel_file_size;
     info->kernel_memory_size = kernel_memory_size;
     info->acpi_rsdp_address = find_acpi_rsdp(st);
+    /* Reserve the SIPI trampoline and its mailbox before ExitBootServices.
+       Failure leaves the machine usable with one processor. */
+    uint64_t ap_startup = UINT64_C(0x9ffff);
+    efi_allocate_pages_fn allocate = (efi_allocate_pages_fn)bs->slots[EFI_BS_ALLOCATE_PAGES];
+    if (!(allocate(EFI_ALLOCATE_MAX_ADDRESS, EFI_LOADER_DATA, 2, &ap_startup) & EFI_ERROR_BIT))
+        info->ap_startup_address = ap_startup;
     capture_framebuffer(bs, info);
 
     (void)output(st, handoff_message);

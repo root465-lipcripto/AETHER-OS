@@ -53,6 +53,9 @@ bool aether_vm_kernel_region_selftest(void);
 bool aether_vm_map_page(uint64_t virtual_address, uint64_t physical_address,
                         uint64_t flags);
 bool aether_vm_unmap_page(uint64_t virtual_address);
+/* Seal a reserved low-memory AP trampoline read-only and executable.
+   Call before starting any secondary processor. */
+bool aether_vm_seal_ap_trampoline(uint64_t physical_address);
 /* Mark one existing identity-mapped device page uncacheable. */
 bool aether_vm_mark_mmio(uint64_t physical_address);
 bool aether_vm_translate(uint64_t virtual_address, uint64_t *physical_address,

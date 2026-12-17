@@ -1084,3 +1084,11 @@ bool aether_vm_selftest(void) {
             physical == AETHER_VM_DIRECT_MAP_LIMIT - VM_PAGE_SIZE && valid;
     return valid;
 }
+
+bool aether_vm_seal_ap_trampoline(uint64_t address) {
+    if (!initialized || address < 0x20000u || address > 0x9e000u ||
+        (address & (VM_PAGE_SIZE - 1u))) return false;
+    if (!protect_identity_range(address, address + VM_PAGE_SIZE, 0)) return false;
+    invalidate_page(address);
+    return true;
+}

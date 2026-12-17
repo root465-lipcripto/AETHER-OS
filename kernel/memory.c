@@ -224,6 +224,45 @@ bool aether_memory_init(const struct aether_boot_info *info,
     return true;
 }
 
+/* The BIOS has no page allocation service after handoff. Use only a pair
+   explicitly covered by usable E820 RAM and not overlapped by a reserved entry.
+   UEFI reserves its pair through AllocatePages before ExitBootServices. */
+uint64_t aether_memory_ap_startup_address(const struct aether_boot_info *info) {
+    if (!initialized || !info || info->magic != AETHER_BOOT_INFO_MAGIC ||
+        info->version != AETHER_BOOT_INFO_VERSION || info->size < sizeof(*info))
+        return 0;
+    if (info->firmware_type == AETHER_FIRMWARE_UEFI) {
+        uint64_t address = info->ap_startup_address;
+        if (address < 0x20000u || address > 0x9e000u || (address & 0xfffu))
+            return 0;
+        const uint8_t *map = (const uint8_t *)(uintptr_t)info->memory_map_address;
+        for (uint64_t off = 0; off < info->memory_map_size; off += info->memory_descriptor_size) {
+            const struct uefi_memory_descriptor_v1 *d =
+                (const struct uefi_memory_descriptor_v1 *)(const void *)(map + off);
+            if (d->type == 2u && d->number_of_pages <= UINT64_MAX / AETHER_PAGE_SIZE &&
+                address >= d->physical_start &&
+                address - d->physical_start <= d->number_of_pages * AETHER_PAGE_SIZE &&
+                2u * AETHER_PAGE_SIZE <= d->number_of_pages * AETHER_PAGE_SIZE -
+                    (address - d->physical_start)) return address;
+        }
+        return 0;
+    }
+    if (info->firmware_type != AETHER_FIRMWARE_BIOS) return 0;
+    for (uint64_t address = 0x80000u; address <= 0x8e000u; address += AETHER_PAGE_SIZE) {
+        bool usable = false, reserved = false;
+        uint64_t end = address + 2u * AETHER_PAGE_SIZE;
+        for (uint32_t i = 0; i < region_count; ++i) {
+            const struct aether_memory_region *r = &regions[i];
+            if (r->type == AETHER_MEMORY_REGION_USABLE) {
+                if (address >= r->base && end - r->base <= r->length) usable = true;
+            } else if (r->base < end && (r->base >= address || address - r->base < r->length))
+                reserved = true;
+        }
+        if (usable && !reserved) return address;
+    }
+    return 0;
+}
+
 uint64_t aether_page_alloc(void) {
     return aether_page_alloc_from(AETHER_LOW_RESERVED_LIMIT);
 }

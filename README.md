@@ -20,12 +20,13 @@ The project is being built as a long-running system, with small milestones that 
 | AFS v1 | Host tools; root-file lookup/read and journaled create/replace from ring 3 | BIOS QEMU user-session boot, multi-block read/write, persistence, and recovery checks pass; one root directory |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
-| UEFI GOP console | Versioned boot-info v3 handoff, bounded RGBX/BGRX validation, static boot screen, caret, 16-color ANSI SGR, and scrolling ring-3 text console | `make runtime-console-test` checks text, caret, color, and scrolling pixels under OVMF; physical displays remain untested |
+| UEFI GOP console | Versioned boot-info v4 handoff, bounded RGBX/BGRX validation, static boot screen, caret, 16-color ANSI SGR, and scrolling ring-3 text console | `make runtime-console-test` checks text, caret, color, and scrolling pixels under OVMF; physical displays remain untested |
 | AEX graphics and input | One kernel-owned surface per task; copied ARGB updates; foreground PS/2 keyboard and relative mouse events | UEFI EPYC-v4 QEMU checks composition, input focus/delivery, cursor pixels and movement, and surface cleanup; BIOS GOP and physical-display support remain untested |
 | Console input | Buffered COM1 IRQ4 and optional PS/2 IRQ1 with translated set-1 US keyboard input | BIOS QEMU QMP test enters `version` and `exit` from keyboard and verifies IRQ1 counts; physical keyboards remain untested |
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
 | User shell and startup | COM1 and optional PS/2 input, synchronous `run <aex>`, concurrent `start <aex>`, read-only `start-read <aex>`, network access with `start-net <aex>`, child management, and optional [`services.cfg`](docs/SERVICES.md) startup list | BIOS QEMU checks service bounds, default-deny and read-only launches, child state/wait/reap/stop, COM1 IRQ4 and QMP keyboard IRQ1 input, and clean session exit |
+| Secondary processors | [xAPIC startup](docs/SMP.md), per-CPU GDT/TSS and stacks, local timer interrupts, and bounded kernel work | BIOS/UEFI QEMU with 1, 2, 4 and 8 CPUs passes; user tasks still run on the bootstrap CPU |
 | LAPIC, PIT and COM1 interrupts | Calibrated xAPIC periodic timer with 100 Hz target, legacy PIT/PIC fallback, and UART receive on IRQ4 | BIOS/UEFI QEMU verifies timer preemption in both modes; shell tests verify IRQ4 input |
 | User-space window service | Optional `compositor` service, reusable window and basic text headers, a read-only AFS file manager, and a [per-file text editor](docs/EDITOR.md) | `make uefi-compositor-service-test` verifies compositor behavior, file access restrictions, keyboard selection, and editor save/discard under OVMF/QEMU |
 | Desktop | [Persistent themes and reduced motion](docs/DESKTOP.md), three clickable icons with hover animation, and a settings window | OVMF/QEMU checks launches, live changes, hover pixels, access restrictions, and settings after reboot |
@@ -114,3 +115,5 @@ docs/       architecture, development, status, and milestone notes
 scripts/    local build, image checks, and emulator smoke tests
 build/      generated artifacts; ignored by Git
 ```
+
+For secondary processor startup and its current scheduling limits, see [SMP](docs/SMP.md).

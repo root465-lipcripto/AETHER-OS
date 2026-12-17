@@ -230,3 +230,8 @@ ioapic-test:
 ioapic-qemu-test: lapic-qemu-test
 	AETHER_EXPECT_IOAPIC=1 $(MAKE) blocking-input-test uefi-compositor-service-test
 	AETHER_FORCE_PIC=1 AETHER_EXPECT_PIC=1 $(MAKE) blocking-input-test
+
+.PHONY: smp-qemu-test
+smp-qemu-test:
+	./scripts/build-uefi.sh
+	python3 scripts/test-smp-qemu.py

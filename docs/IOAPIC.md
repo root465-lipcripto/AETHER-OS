@@ -24,8 +24,9 @@ legacy interrupt routing.
 The current implementation requires xAPIC mode, a 4 GiB direct map, and
 page-aligned I/O APIC addresses in the high MMIO aperture starting at
 0xf0000000. It supports up to eight controllers and 120 pins per controller.
-Indirect register accesses are serialized by the single-CPU kernel with
-interrupts disabled. SMP will require locking around those accesses.
+Indirect register accesses currently occur on the bootstrap CPU with
+interrupts disabled. Allowing other CPUs to configure the I/O APIC will
+require locking around those accesses.
 
 ## Verification
 
@@ -38,5 +39,6 @@ uses QMP input and framebuffer pixel checks.
 
 The register layout follows the [I/O APIC redirection table documentation](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/6-chipset-c200-chipset-datasheet.pdf)
 and the [ACPI MADT specification](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html).
-Physical AMD hardware, PCI interrupt routing, MSI/MSI-X, x2APIC and SMP
-remain unverified or unimplemented.
+Physical AMD hardware, PCI interrupt routing, MSI/MSI-X and x2APIC remain
+unverified or unimplemented. [Secondary processors](SMP.md) currently handle
+their local timer interrupts only.

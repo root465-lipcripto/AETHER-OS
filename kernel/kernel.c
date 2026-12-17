@@ -3,6 +3,7 @@
 #include "boot_info.h"
 #include "acpi.h"
 #include "lapic.h"
+#include "smp.h"
 #include "ioapic.h"
 #include "interrupts.h"
 #include "memory.h"
@@ -953,6 +954,28 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Kernel heap self-test: PASS\n");
+            const struct aether_acpi_topology *smp_topology = aether_acpi_topology();
+            if (!AETHER_FORCE_PIC && smp_topology && smp_topology->cpu_count > 1u &&
+                aether_lapic_timer_init(smp_topology->lapic_address)) {
+                struct aether_smp_result smp = aether_smp_start(boot_info, smp_topology);
+                for (uint32_t i = 0; i < smp_topology->cpu_count; ++i) {
+                    uint32_t id;
+                    uint64_t stack, cr3, ticks, ist;
+                    if (!aether_smp_cpu_observed(i, &id, &stack, &cr3, &ticks, &ist)) continue;
+                    serial_puts("AETHER SMP AP id="); serial_put_u64(id);
+                    serial_puts(" stack="); serial_put_hex_u64(stack);
+                    serial_puts(" cr3="); serial_put_hex_u64(cr3);
+                    serial_puts(" ticks="); serial_put_u64(ticks);
+                    serial_puts(" ist="); serial_put_hex_u64(ist); serial_puts("\n");
+                }
+                serial_puts("AETHER SMP online="); serial_put_u64(smp.online);
+                serial_puts(" attempted="); serial_put_u64(smp.attempted);
+                serial_puts(" failed="); serial_put_u64(smp.failed);
+                serial_puts(" unsupported="); serial_put_u64(smp.unsupported);
+                serial_puts(" work_verified="); serial_put_u64(smp.work_verified);
+                serial_puts(" work_failed="); serial_put_u64(smp.work_failed);
+                serial_puts(smp.trampoline_ready ? " trampoline=ready\n" : " trampoline=unavailable\n");
+            }
             uint32_t compositor_selftest_error = aether_compositor_selftest();
             if (compositor_selftest_error != 0) {
                 serial_puts("AETHER 2D COMPOSITOR SELFTEST FAILED\n");
