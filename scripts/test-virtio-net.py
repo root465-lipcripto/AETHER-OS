@@ -183,6 +183,13 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
     frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
     for _ in range(3):
         check_neighbor_probe(connection, 2)
+    frame = frame_read(connection, 45)
+    if len(frame) < 86 or frame[:6] != peer_mac or frame[6:12] != MAC or \
+            frame[22:38] != local or frame[38:54] != peer or frame[20:22] != bytes((58, 255)) or \
+            frame[54:56] != bytes((135, 0)) or frame[62:78] != peer or \
+            checksum(local + peer + struct.pack("!I3xB", 32, 58) + frame[54:86]):
+        raise RuntimeError(f"invalid unicast reachability probe: {frame.hex()}")
+    frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
 
 
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
@@ -317,7 +324,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_neighbor_resolution(connection)
-            wait_serial(process, selector, serial, b"AETHER NEIGHBOR CLIENT PASS", 10)
+            wait_serial(process, selector, serial, b"AETHER NEIGHBOR CLIENT PASS", 15)
             print(f"IPv6 neighbor resolution, cache and timeout passed under QEMU {firmware.upper()}")
             return
         wait_serial(process, selector, serial, b"aether> ", 10)

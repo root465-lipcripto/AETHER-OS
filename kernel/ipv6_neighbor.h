@@ -9,17 +9,27 @@
 #define AETHER_NEIGHBOR_REACHABLE_TICKS 3000u
 #define AETHER_NEIGHBOR_RETRY_TICKS 100u
 #define AETHER_NEIGHBOR_MAX_PROBES 3u
+#define AETHER_NEIGHBOR_DELAY_TICKS 500u
+
+enum aether_neighbor_state {
+    AETHER_NEIGHBOR_REACHABLE, AETHER_NEIGHBOR_STALE,
+    AETHER_NEIGHBOR_DELAY, AETHER_NEIGHBOR_PROBE
+};
 
 struct aether_neighbor_entry {
     uint8_t address[16];
     uint8_t mac[6];
-    uint64_t confirmed_at;
+    uint64_t state_since;
+    uint64_t last_probe;
+    enum aether_neighbor_state state;
+    unsigned probes;
     bool valid;
 };
 
 struct aether_neighbor_cache {
     struct aether_neighbor_entry entries[AETHER_NEIGHBOR_CACHE_SIZE];
     unsigned next;
+    unsigned poll_next;
 };
 
 bool aether_neighbor_on_link(const uint8_t address[16]);
@@ -32,4 +42,13 @@ bool aether_neighbor_lookup(struct aether_neighbor_cache *cache, const uint8_t a
                              uint64_t now, uint8_t mac[6]);
 void aether_neighbor_confirm(struct aether_neighbor_cache *cache, const uint8_t address[16],
                               const uint8_t mac[6], uint64_t now);
+bool aether_neighbor_reachability(struct aether_neighbor_cache *cache,
+                                    const uint8_t address[16], const uint8_t mac[6], uint64_t now);
+/* Returns one due unicast probe, or zero. Call repeatedly in the service loop. */
+size_t aether_neighbor_poll(struct aether_neighbor_cache *cache, uint64_t now,
+                             const uint8_t mac[6], const uint8_t local[16],
+                             uint8_t *frame, size_t capacity);
+bool aether_neighbor_refresh(struct aether_neighbor_cache *cache, const uint8_t *frame,
+                               size_t length, const uint8_t mac[6], const uint8_t local[16],
+                               uint64_t now);
 #endif

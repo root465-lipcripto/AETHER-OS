@@ -146,12 +146,13 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
 - [x] Add a Ring 3 ICMPv6 service for link-local echo replies and responses to Neighbor Solicitations. Verify checksums and replies through QEMU on BIOS and UEFI.
 - [x] Resolve link-local neighbors through IPC, with a bounded cache, expiration, solicitation retries and timeout. Verify the exchange on BIOS and UEFI.
+- [x] Track neighbor reachability through REACHABLE, STALE, DELAY and PROBE, including unicast probes, expiry after failed probes, and trusted upper-layer confirmation.
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.
 - Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 configuration and reachability state, reassembly, DHCP, DNS, TCP, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
+**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, DNS, TCP, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 

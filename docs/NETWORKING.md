@@ -46,15 +46,28 @@ handle and the response operation. Invalid targets, exhausted retries and
 device errors have distinct status values.
 
 The service currently resolves link-local unicast addresses only. It keeps
-eight confirmed entries for up to 3,000 PIT ticks and sends at most three
-multicast solicitations, one per 100 ticks, on a cache miss. A solicited
+eight entries and sends at most three multicast solicitations, one per 100 ticks,
+on a cache miss. A solicited
 advertisement must match the pending target, local destination, hop limit,
 checksum and target link-layer option. The service handles one outstanding
-resolution at a time. It does not implement the full reachability state
-machine, router discovery, or authentication of neighbors. See
+resolution at a time. An entry becomes stale after 3,000 ticks. The next use
+returns the cached MAC and starts a 500-tick delay. If no confirmation arrives,
+the service sends up to three unicast probes, 100 ticks apart, then removes
+the entry. Valid advertisements and trusted upper-layer confirmations can
+restore reachability. Changed bindings honor the Override flag. The fixed
+reachable interval is a lab default and does not implement randomized timing.
+
+For upper-layer confirmation, send the 23-byte
+`AETHER_NEIGHBOR_CONFIRM` message with the IPv6 address and the six-byte MAC
+actually used. The service accepts it only if the cached binding still matches.
+Only report confirmation after receiving evidence of forward-path progress.
+IPC grants should be restricted to trusted clients. Router discovery and
+authentication of neighbors remain unimplemented. See
 [RFC 4861 sections 7.2 and 7.3](https://www.rfc-editor.org/rfc/rfc4861#section-7.2).
 
 Run `make ipv6-neighbor-test` for cache expiry and eviction tests and
 `make neighbor-qemu-test` for BIOS and UEFI integration. The latter exercises
 IPC grants, solicitation and advertisement, cache hits, invalid requests,
-and retry exhaustion through the QEMU socket backend.
+retry exhaustion, delayed unicast reachability probes and confirmation through
+the QEMU socket backend. Host tests also cover probe exhaustion and binding
+changes.

@@ -15,6 +15,25 @@ static int resolve(uint64_t service, struct aether_neighbor_request *request,
     return result != sizeof(*response) || sender != service || response->operation != AETHER_NEIGHBOR_RESULT;
 }
 
+static void wait_ticks(uint64_t ticks) {
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < ticks)
+        (void)aether_call0(AETHER_SYS_YIELD);
+}
+
+static int confirm(uint64_t service, const struct aether_neighbor_request *request, uint8_t status) {
+    struct aether_neighbor_confirmation message = {.operation = AETHER_NEIGHBOR_CONFIRM};
+    const uint8_t mac[6] = {2, 0, 0, 0, 0, status == AETHER_NEIGHBOR_OK ? 1 : 2};
+    for (unsigned i = 0; i < 16; ++i) message.address[i] = request->address[i];
+    for (unsigned i = 0; i < 6; ++i) message.mac[i] = mac[i];
+    if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)&message, sizeof(message)) != sizeof(message)) return 1;
+    struct aether_neighbor_result result;
+    uint64_t sender = 0;
+    if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result,
+                     sizeof(result), (uintptr_t)&sender) != sizeof(result)) return 1;
+    return sender != service || result.operation != AETHER_NEIGHBOR_RESULT || result.status != status;
+}
+
 int aether_main(void) {
     uint64_t service = 0, sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service,
@@ -27,11 +46,19 @@ int aether_main(void) {
         if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
         for (unsigned i = 0; i < 6; ++i) if (response.mac[i] != expected[i]) return 1;
     }
+    if (confirm(service, &request, AETHER_NEIGHBOR_OK) ||
+        confirm(service, &request, AETHER_NEIGHBOR_INVALID)) return 1;
     request.address[0] = 0xff;
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_INVALID) return 1;
     request.address[0] = 0xfe;
     request.address[15] = 2;
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_TIMEOUT) return 1;
+    request.address[15] = 1;
+    wait_ticks(31 * AETHER_CLOCK_HZ);
+    if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
+    wait_ticks(7 * AETHER_CLOCK_HZ);
+    if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
+    for (unsigned i = 0; i < 6; ++i) if (response.mac[i] != expected[i]) return 1;
     aether_write("AETHER NEIGHBOR CLIENT PASS\n", 28);
     return 0;
 }

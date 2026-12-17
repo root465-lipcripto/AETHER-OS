@@ -42,23 +42,36 @@ int aether_main(void) {
     bool resolving = false, responding = false;
     for (;;) {
         uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+        size_t probe = aether_neighbor_poll(&cache, now, mac, address, outgoing, sizeof(outgoing));
+        if (probe && aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, probe) != (int64_t)probe) {
+            aether_write("AETHER IPV6 CONTROL SEND FAILED\n", 32);
+            return 1;
+        }
         if (!resolving && !responding) {
             int64_t received = aether_call3(AETHER_SYS_IPC_RECEIVE_FROM,
                 (uintptr_t)message, sizeof(message), (uintptr_t)&requester);
             if (received >= 0) {
                 response = (struct aether_neighbor_result){.operation = AETHER_NEIGHBOR_RESULT};
                 responding = true;
-                if (received == sizeof(request)) {
+                bool resolve = received == sizeof(request) && message[0] == AETHER_NEIGHBOR_RESOLVE;
+                bool confirm = received == sizeof(struct aether_neighbor_confirmation) &&
+                               message[0] == AETHER_NEIGHBOR_CONFIRM;
+                if (resolve || confirm) {
                     request.operation = message[0];
                     for (unsigned i = 0; i < 16; ++i) request.address[i] = message[i + 1];
                 }
-                if (received != sizeof(request) || request.operation != AETHER_NEIGHBOR_RESOLVE ||
-                    !aether_neighbor_on_link(request.address)) {
+                if ((!resolve && !confirm) || !aether_neighbor_on_link(request.address)) {
                     response.status = AETHER_NEIGHBOR_INVALID;
                 } else {
                     bool self = true;
                     for (unsigned i = 0; i < 16; ++i) if (request.address[i] != address[i]) self = false;
                     if (self) response.status = AETHER_NEIGHBOR_INVALID;
+                    else if (confirm) {
+                        response.status = aether_neighbor_reachability(&cache, request.address, message + 17, now)
+                            ? AETHER_NEIGHBOR_OK : AETHER_NEIGHBOR_INVALID;
+                        if (response.status == AETHER_NEIGHBOR_OK)
+                            for (unsigned i = 0; i < 6; ++i) response.mac[i] = message[17 + i];
+                    }
                     else if (aether_neighbor_lookup(&cache, request.address, now, response.mac))
                         response.status = AETHER_NEIGHBOR_OK;
                     else {
@@ -109,6 +122,7 @@ int aether_main(void) {
             resolving = false; responding = true;
             continue;
         }
+        if (aether_neighbor_refresh(&cache, incoming, (size_t)length, mac, address, now)) continue;
         size_t reply_length = 0;
         if (!aether_ipv6_control_reply(incoming, (size_t)length, mac, address,
                                        outgoing, sizeof(outgoing), &reply_length)) continue;
