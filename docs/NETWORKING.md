@@ -221,3 +221,28 @@ bidirectional transfers against an independently constructed peer, including
 checksum rejection and invalid requests. See
 [RFC 768](https://www.rfc-editor.org/rfc/rfc768) and
 [RFC 8200 section 8.1](https://www.rfc-editor.org/rfc/rfc8200#section-8.1).
+
+## DNS over IPv6 UDP
+
+The [DNS library](../userspace/dns.h) builds recursive IN AAAA queries and
+parses replies following [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035)
+and [RFC 3596](https://www.rfc-editor.org/rfc/rfc3596). It validates the
+transaction ID and question, bounds name compression and CNAME traversal,
+and returns up to four addresses with the minimum TTL of the selected chain.
+It reports truncation, name errors, server errors and missing data separately.
+
+The [UDP resolver](../userspace/dns_udp.c) uses a temporary queued binding
+and checks the response source address and port. It ignores mismatched or
+malformed responses until the supplied timeout expires. The caller supplies
+the service handle, IPv6 server, unused local port, transaction ID and timeout
+in clock ticks. The binding is closed on completion and failure. The
+[client test](../tests/dns_client.c) shows the call.
+
+The test uses a fixed port and ID for reproducibility. Applications should
+supply unpredictable values when an entropy source is available. Automatic
+server discovery, a shared DNS cache, DNSSEC validation, EDNS, TCP fallback
+and IPv4 transport remain open. A truncated reply is reported to the caller.
+
+Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
+exchanges with an independent IPv6 peer. The QEMU test checks a mismatched
+transaction, compressed CNAME and AAAA answers, port reuse, and timeout.

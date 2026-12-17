@@ -153,7 +153,9 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Select IPv6 next hops and source addresses through IPC, and resolve global neighbors covered by an on-link prefix. Verify direct and routed destinations in QEMU.
 - [x] Solicit routers and retain validated default-router and prefix advertisements with lifetimes and an IPC query interface. Check discovery on BIOS and UEFI.
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.
-- Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
+- [x] Add a bounded DNS AAAA resolver over IPv6 UDP, validate compressed names and CNAME chains, and test replies and timeout in QEMU.
+- Extend DNS with server discovery, caching, entropy-backed IDs and ports, and TCP fallback.
+- Implement DHCP, TCP, and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 

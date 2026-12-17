@@ -1,0 +1,89 @@
+#include "dns.h"
+#include "include/aether.h"
+#include "include/udp_protocol.h"
+
+struct dns_transport {
+    uint64_t service;
+    uint8_t message[64], reply[64];
+};
+static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
+static unsigned get16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; }
+static int exchange(struct dns_transport *t, size_t size, uint8_t op) {
+    uint64_t sender = 0;
+    if (aether_call3(AETHER_SYS_IPC_SEND, t->service, (uintptr_t)t->message, size) != (int64_t)size) return -1;
+    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)t->reply,
+                            sizeof(t->reply), (uintptr_t)&sender);
+    return sender == t->service && n >= 2 && t->reply[0] == op ? (int)n : -1;
+}
+static bool ok(struct dns_transport *t, size_t size, uint8_t op) {
+    return exchange(t, size, op) == 2 && t->reply[1] == AETHER_UDP_OK;
+}
+static bool same(const uint8_t *a, const uint8_t *b) {
+    for (unsigned i = 0; i < 16; ++i) if (a[i] != b[i]) return false;
+    return true;
+}
+
+enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t server[16],
+    uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats) {
+    uint8_t packet[AETHER_DNS_MAX_MESSAGE];
+    struct dns_transport t = {.service = service};
+    if (stats) stats->ignored = 0;
+    if (!service || !server || !local_port || !timeout_ticks || !answers) return AETHER_DNS_INVALID;
+    answers->count = 0; answers->ttl = 0;
+    size_t length = aether_dns_query_aaaa(name, id, packet, sizeof(packet));
+    if (!length) return AETHER_DNS_INVALID;
+    t.message[0] = AETHER_UDP_BIND_QUEUED;
+    put16(t.message + 1, local_port);
+    if (!ok(&t, 3, AETHER_UDP_BIND_QUEUED_RESULT)) return AETHER_DNS_TRANSPORT;
+    enum aether_dns_status status = AETHER_DNS_TRANSPORT;
+    t.message[0] = AETHER_UDP_BEGIN;
+    for (unsigned i = 0; i < 16; ++i) t.message[1 + i] = server[i];
+    put16(t.message + 17, 53); put16(t.message + 19, (unsigned)length);
+    if (!ok(&t, 21, AETHER_UDP_BEGIN_RESULT)) goto close;
+    for (size_t offset = 0; offset < length;) {
+        size_t count = length - offset;
+        if (count > AETHER_UDP_CHUNK_MAX) count = AETHER_UDP_CHUNK_MAX;
+        t.message[0] = AETHER_UDP_CHUNK; put16(t.message + 1, (unsigned)offset);
+        for (size_t i = 0; i < count; ++i) t.message[3 + i] = packet[offset + i];
+        if (!ok(&t, 3 + count, AETHER_UDP_CHUNK_RESULT)) goto close;
+        offset += count;
+    }
+    t.message[0] = AETHER_UDP_COMMIT;
+    if (!ok(&t, 1, AETHER_UDP_COMMIT_RESULT)) goto close;
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    for (;;) {
+        if ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start >= timeout_ticks) {
+            status = AETHER_DNS_TIMEOUT; break;
+        }
+        t.message[0] = AETHER_UDP_RECV;
+        int n = exchange(&t, 1, AETHER_UDP_RECV_RESULT);
+        if (n == 2 && t.reply[1] == AETHER_UDP_EMPTY) {
+            (void)aether_call0(AETHER_SYS_YIELD);
+            continue;
+        }
+        if (n != 24 || t.reply[1] != AETHER_UDP_OK) goto close;
+        size_t size = get16(t.reply + 22);
+        bool valid = same(t.reply + 2, server) && get16(t.reply + 18) == 53 &&
+            get16(t.reply + 20) == local_port && size <= sizeof(packet);
+        if (valid) {
+            for (size_t offset = 0; offset < size;) {
+                t.message[0] = AETHER_UDP_READ; put16(t.message + 1, (unsigned)offset);
+                n = exchange(&t, 3, AETHER_UDP_READ_RESULT);
+                if (n < 5 || t.reply[1] != AETHER_UDP_OK || get16(t.reply + 2) != offset ||
+                    (size_t)(n - 4) > size - offset) goto close;
+                for (int i = 4; i < n; ++i) packet[offset++] = t.reply[i];
+            }
+            status = aether_dns_parse_aaaa(packet, size, name, id, answers);
+        }
+        t.message[0] = AETHER_UDP_RELEASE;
+        if (!ok(&t, 1, AETHER_UDP_RELEASE_RESULT)) { status = AETHER_DNS_TRANSPORT; goto close; }
+        if (valid && status != AETHER_DNS_MISMATCH && status != AETHER_DNS_INVALID) break;
+        if (stats && stats->ignored != UINT32_MAX) ++stats->ignored;
+        status = AETHER_DNS_TRANSPORT;
+    }
+close:
+    t.message[0] = AETHER_UDP_CLOSE;
+    if (!ok(&t, 1, AETHER_UDP_CLOSE_RESULT)) status = AETHER_DNS_TRANSPORT;
+    return status;
+}

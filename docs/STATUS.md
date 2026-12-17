@@ -127,3 +127,16 @@ cancellation and queue reuse. BIOS and UEFI QEMU tests exchange complete
 The service has eight bindings, drops queued arrivals when the slot is full,
 and does not support IPv6 fragment reassembly or full socket semantics.
 Physical network hardware remains unverified.
+
+## 2026-12-16 — DNS AAAA resolution
+
+A user-space resolver builds and validates DNS queries over the queued IPv6
+UDP interface. It follows bounded CNAME chains, returns AAAA addresses and
+TTL, checks the sender and transaction, and closes its binding after success
+or timeout. Host tests cover malformed names, compression, truncation,
+negative answers and alias loops. BIOS and UEFI QEMU tests use an independent
+peer to exercise mismatched replies, compressed answers and timeout.
+
+The caller configures the server, port and transaction ID. Automatic
+discovery, cache, DNSSEC, EDNS, TCP fallback and entropy-backed selection
+remain open.

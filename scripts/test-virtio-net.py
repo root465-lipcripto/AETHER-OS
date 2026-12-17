@@ -275,6 +275,57 @@ def test_udp_transport(connection: socket.socket, process: subprocess.Popen[byte
     frame_write(connection, ethernet + header + udp)
 
 
+def test_dns_transport(connection: socket.socket, process: subprocess.Popen[bytes],
+                       selector: selectors.BaseSelector, serial: bytearray) -> None:
+    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    peer = ipaddress.IPv6Address("2001:db8:1::1").packed
+    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    peer_mac = bytes.fromhex("020000000001")
+    solicitation = frame_read(connection, 5)
+    if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
+        raise RuntimeError("DNS query did not resolve the server")
+    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
+    frame = frame_read(connection, 5)
+    query = bytes.fromhex("123401000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
+    if len(frame) != 62 + len(query) or frame[:6] != peer_mac or frame[20] != 17 or \
+            frame[22:38] != local or frame[38:54] != peer or \
+            struct.unpack_from("!HHH", frame, 54) != (40000, 53, 8 + len(query)) or frame[62:] != query or \
+            checksum(local + peer + struct.pack("!I3xB", 8 + len(query), 17) + frame[54:]):
+        raise RuntimeError("invalid DNS query datagram")
+    wait_serial(process, selector, serial, b"AETHER DNS QUERY START", 5)
+    response = bytearray(query)
+    struct.pack_into("!H", response, 2, 0x8180)
+    struct.pack_into("!H", response, 6, 2)
+    alias_offset = len(response) + 12
+    alias = b"\x05alias\xc0\x14"
+    response += struct.pack("!HHHIH", 0xc00c, 5, 1, 60, len(alias)) + alias
+    address = ipaddress.IPv6Address("2001:db8::42").packed
+    response += struct.pack("!HHHIH", 0xc000 | alias_offset, 28, 1, 120, 16) + address
+    def send_response(data: bytes) -> None:
+        udp = bytearray(struct.pack("!HHHH", 53, 40000, 8 + len(data), 0) + data)
+        struct.pack_into("!H", udp, 6, checksum(peer + local + struct.pack("!I3xB", len(udp), 17) + udp) or 0xffff)
+        header = bytearray(40)
+        header[0], header[6], header[7] = 0x60, 17, 64
+        struct.pack_into("!H", header, 4, len(udp))
+        header[8:24], header[24:40] = peer, local
+        frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + udp)
+    wrong = bytearray(response)
+    wrong[1] ^= 1
+    send_response(wrong)
+    # The receive slot must be released before the second datagram arrives.
+    time.sleep(0.5)
+    send_response(response)
+    wait_serial(process, selector, serial, b"AETHER DNS RESOLVE PASS", 5)
+    retry = frame_read(connection, 5)
+    if len(retry) != 62 + len(query) or retry[20] != 17 or \
+            struct.unpack_from("!HHH", retry, 54) != (40000, 53, 8 + len(query)) or \
+            retry[62:] != b"\x12\x35" + query[2:] or \
+            checksum(local + peer + struct.pack("!I3xB", 8 + len(query), 17) + retry[54:]):
+        raise RuntimeError("DNS timeout query did not reuse the released binding")
+    # The peer deliberately does not respond to the second query.
+
+
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
                 serial: bytearray, marker: bytes, timeout: float) -> None:
     deadline = time.monotonic() + timeout
@@ -299,13 +350,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
@@ -326,9 +377,9 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(ROOT / "userspace/udp_endpoint.c")], cwd=ROOT, check=True)
     if neighbors or udp:
         for source, name in (("neighbor_init.c", "init.aex"),
-                             ("udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
+                             ("dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
-                            str(directory / name), name], cwd=ROOT, check=True)
+                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if dns and source == "dns_client.c" else []), cwd=ROOT, check=True)
     else:
         subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
                     str(ROOT / "examples/init.S")], cwd=ROOT, check=True)
@@ -411,6 +462,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_router_discovery(connection, global_echo=False)
+            if dns:
+                test_dns_transport(connection, process, selector, serial)
+                wait_serial(process, selector, serial, b"AETHER DNS CLIENT PASS", 10)
+                print(f"IPv6 DNS query, mismatch rejection and compressed AAAA resolution passed under QEMU {firmware.upper()}")
+                return
             test_udp_transport(connection, process, selector, serial, large)
             wait_serial(process, selector, serial, b"AETHER UDP LARGE CLIENT PASS" if large else b"AETHER UDP CLIENT PASS", 10)
             print(f"IPv6 UDP bind, route, send, receive and checksum rejection passed under QEMU {firmware.upper()}")
@@ -500,10 +556,11 @@ def main() -> int:
     parser.add_argument("--neighbors", action="store_true")
     parser.add_argument("--udp", action="store_true")
     parser.add_argument("--udp-large", action="store_true")
+    parser.add_argument("--dns", action="store_true")
     args = parser.parse_args()
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors, args.udp or args.udp_large, args.udp_large)
+        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns, args.udp_large, args.dns)
     return 0
 
 

@@ -1,0 +1,32 @@
+#ifndef AETHER_DNS_H
+#define AETHER_DNS_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define AETHER_DNS_MAX_MESSAGE 1232u
+#define AETHER_DNS_MAX_ADDRESSES 4u
+#define AETHER_DNS_MAX_ALIASES 8u
+
+enum aether_dns_status {
+    AETHER_DNS_OK, AETHER_DNS_INVALID, AETHER_DNS_MISMATCH, AETHER_DNS_TRUNCATED,
+    AETHER_DNS_NXDOMAIN, AETHER_DNS_SERVER_ERROR, AETHER_DNS_NO_DATA, AETHER_DNS_ALIAS_LIMIT,
+    AETHER_DNS_TIMEOUT, AETHER_DNS_TRANSPORT
+};
+struct aether_dns_answers {
+    uint8_t addresses[AETHER_DNS_MAX_ADDRESSES][16];
+    size_t count;
+    uint32_t ttl;
+};
+/* Builds a recursive IN AAAA query. Returns zero for invalid names or capacity. */
+size_t aether_dns_query_aaaa(const char *name, uint16_t id, uint8_t *out, size_t capacity);
+/* Validates the transaction and question, then follows bounded CNAME chains. */
+enum aether_dns_status aether_dns_parse_aaaa(const uint8_t *packet, size_t length,
+    const char *name, uint16_t id, struct aether_dns_answers *answers);
+struct aether_dns_stats { unsigned ignored; };
+/* Uses a temporary queued UDP binding. The caller supplies a server, unused
+   local port and transaction ID. Timeout is in clock ticks. */
+enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t server[16],
+    uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+#endif
