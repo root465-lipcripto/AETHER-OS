@@ -12,7 +12,7 @@ struct aether_volume {
 };
 typedef bool (*aether_gpt_read)(void *, uint64_t, void *, size_t);
 bool aether_gpt_select(aether_gpt_read read, void *context, uint64_t sectors,
-                       uint32_t logical_bytes, const uint8_t *boot_esp,
+                       uint32_t logical_bytes, const uint8_t *boot_esp, const uint8_t *boot_disk,
                        struct aether_volume *volume);
 bool aether_gpt_same(const struct aether_volume *a, const struct aether_volume *b);
 #endif

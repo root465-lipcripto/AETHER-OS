@@ -637,3 +637,7 @@ from the same disk and check writes, remounts, unrelated disks and damaged boot
 files. See [System disk](SYSTEM_DISK.md) for limits and build instructions.
 The system image can also be built with 4 KiB logical sectors. OVMF boots
 that image from NVMe and verifies AFS persistence in QEMU.
+
+## 2026-12-17 — BIOS GPT boot and VBE graphics
+
+The 512-byte GPT system disk now boots through BIOS and UEFI. BIOS stage 1.5 validates both GPT copies and passes the disk identity to the kernel. VBE supplies a validated linear framebuffer when a supported mode is available. QEMU tests exercise VirtIO and NVMe boot, persistent AFS writes and remount, unrelated and duplicate disks, damaged GPT tables, and desktop hover and application interaction. The 4 KiB image remains UEFI-only. See [System disk](SYSTEM_DISK.md) for limits and commands.

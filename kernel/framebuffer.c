@@ -101,7 +101,10 @@ static const uint8_t *glyph_for(char value) {
 bool aether_framebuffer_validate(const struct aether_boot_info *info) {
     if (!info || info->magic != AETHER_BOOT_INFO_MAGIC ||
         info->version != AETHER_BOOT_INFO_VERSION ||
-        info->size < sizeof(*info) || info->firmware_type != AETHER_FIRMWARE_UEFI ||
+        info->size < sizeof(*info) ||
+        (info->firmware_type != AETHER_FIRMWARE_UEFI &&
+         !(info->firmware_type == AETHER_FIRMWARE_BIOS &&
+           (info->boot_device_flags & AETHER_BOOT_HAS_VBE))) ||
         info->framebuffer_address == 0 || info->framebuffer_size == 0 ||
         info->framebuffer_width == 0 || info->framebuffer_height == 0 ||
         info->framebuffer_width > FB_MAX_DIMENSION ||

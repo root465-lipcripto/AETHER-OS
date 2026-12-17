@@ -4,8 +4,10 @@
 #include <stdint.h>
 
 #define AETHER_BOOT_INFO_MAGIC UINT64_C(0x4145544845524249)
-#define AETHER_BOOT_INFO_VERSION 5u
+#define AETHER_BOOT_INFO_VERSION 6u
 #define AETHER_BOOT_HAS_ESP 1u
+#define AETHER_BOOT_HAS_DISK 2u
+#define AETHER_BOOT_HAS_VBE 4u
 #define AETHER_FIRMWARE_BIOS 1u
 #define AETHER_FIRMWARE_UEFI 2u
 
@@ -33,9 +35,10 @@ struct aether_boot_info {
     uint64_t acpi_rsdp_address;
     /* Two reserved low pages for application processor startup, or zero. */
     uint64_t ap_startup_address;
-    /* GPT partition signature from the UEFI loaded-image device path. */
+    /* Firmware handoff flags and optional GPT identities. */
     uint64_t boot_device_flags;
     uint8_t boot_esp_guid[16];
+    uint8_t boot_disk_guid[16];
 };
 
 #endif

@@ -11,12 +11,18 @@ static uint64_t physical_sectors;
 static bool layout_valid;
 static bool probe_rejected;
 static bool require_boot_esp;
-static uint8_t boot_esp[16];
+static bool require_boot_disk;
+static uint8_t boot_esp[16], boot_disk[16];
 
 void aether_block_set_boot_esp(const uint8_t guid[16]) {
     if (selected != NONE || !guid) return;
     for (unsigned i=0; i<16; ++i) boot_esp[i]=guid[i];
     require_boot_esp=true;
+}
+void aether_block_set_boot_disk(const uint8_t guid[16]) {
+    if (selected != NONE || !guid) return;
+    for (unsigned i=0; i<16; ++i) boot_disk[i]=guid[i];
+    require_boot_disk=true;
 }
 
 static uint64_t raw_count(void) {
@@ -34,7 +40,8 @@ static bool select_volume(bool recovering) {
     uint32_t logical = selected == NVME ? aether_nvme_lba_size() : 512u;
     layout_valid = false;
     if (!count || (recovering && count != physical_sectors) ||
-        !aether_gpt_select(raw_read, 0, count, logical, require_boot_esp ? boot_esp : 0, &candidate) ||
+        !aether_gpt_select(raw_read, 0, count, logical, require_boot_esp ? boot_esp : 0,
+                           require_boot_disk ? boot_disk : 0, &candidate) ||
         (recovering && !aether_gpt_same(&volume, &candidate))) return false;
     volume = candidate;
     physical_sectors = count;
@@ -50,7 +57,7 @@ static bool translate(uint64_t *sector, size_t count) {
 
 bool aether_block_init(void) {
     if (selected != NONE) return layout_valid && raw_count() == physical_sectors;
-    if (require_boot_esp) {
+    if (require_boot_esp || require_boot_disk) {
         /* Only reads are permitted while probing. Reset rejected devices
            before trying the next PCI function. Cloned ESP GUIDs are
            ambiguous, so inspect every supported controller before binding. */

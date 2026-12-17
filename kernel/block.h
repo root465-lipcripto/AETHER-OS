@@ -8,6 +8,7 @@
 bool aether_block_init(void);
 /* Set once before initialization when UEFI booted from a GPT ESP. */
 void aether_block_set_boot_esp(const uint8_t guid[16]);
+void aether_block_set_boot_disk(const uint8_t guid[16]);
 bool aether_block_recover(void);
 const char *aether_block_name(void);
 bool aether_block_layout_rejected(void);

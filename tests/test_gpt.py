@@ -20,13 +20,15 @@ class Volume(c.Structure):
 
 Read = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint64, c.c_void_p, c.c_size_t)
 lib = c.CDLL(str(ROOT / "build/libaether-gpt-test.so"))
-lib.aether_gpt_select.argtypes = [Read, c.c_void_p, c.c_uint64, c.c_uint32, c.c_void_p, c.POINTER(Volume)]
+lib.aether_gpt_select.argtypes = [Read, c.c_void_p, c.c_uint64, c.c_uint32, c.c_void_p, c.c_void_p, c.POINTER(Volume)]
 lib.aether_gpt_select.restype = c.c_bool
 lib.aether_gpt_same.argtypes = [c.POINTER(Volume), c.POINTER(Volume)]
 lib.aether_gpt_same.restype = c.c_bool
+lib.aether_bios_disk_guid.argtypes = [c.c_void_p, c.c_void_p]
+lib.aether_bios_disk_guid.restype = c.c_bool
 
 
-def select(data, logical, boot_esp=None):
+def select(data, logical, boot_esp=None, boot_disk=None):
     @Read
     def read(_, sector, target, count):
         begin, end = sector * 512, (sector + count) * 512
@@ -35,7 +37,7 @@ def select(data, logical, boot_esp=None):
         c.memmove(target, bytes(data[begin:end]), end - begin)
         return True
     volume = Volume()
-    ok = lib.aether_gpt_select(read, None, len(data) // 512, logical, boot_esp, c.byref(volume))
+    ok = lib.aether_gpt_select(read, None, len(data) // 512, logical, boot_esp, boot_disk, c.byref(volume))
     return volume if ok else None
 
 
@@ -53,6 +55,23 @@ def reseal(data, logical):
 
 
 class GPTTests(unittest.TestCase):
+    def test_bios_handoff_record(self):
+        guid = bytes(range(1, 17))
+        body = b"AETHBIOS" + guid
+        record = body + struct.pack("<I", zlib.crc32(body)) + bytes(4)
+        result = c.create_string_buffer(16)
+        self.assertTrue(lib.aether_bios_disk_guid(record, result))
+        self.assertEqual(result.raw, guid)
+        for index in range(len(record)):
+            damaged = bytearray(record)
+            damaged[index] ^= 1
+            self.assertFalse(lib.aether_bios_disk_guid(bytes(damaged), result), index)
+        body = b"AETHBIOS" + bytes(16)
+        empty = body + struct.pack("<I", zlib.crc32(body)) + bytes(4)
+        self.assertFalse(lib.aether_bios_disk_guid(empty, result))
+        self.assertFalse(lib.aether_bios_disk_guid(None, result))
+        self.assertFalse(lib.aether_bios_disk_guid(record, None))
+
     def test_layouts_and_corruption(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
             root = Path(tmp)
@@ -111,6 +130,9 @@ class GPTTests(unittest.TestCase):
             data = disk.read_bytes()
             guid = data[2 * 512 + 16:2 * 512 + 32]
             self.assertIsNotNone(select(data, 512, guid))
+            disk_guid = data[512 + 56:512 + 72]
+            self.assertIsNotNone(select(data, 512, boot_disk=disk_guid))
+            self.assertIsNone(select(data, 512, boot_disk=bytes(16)))
             self.assertIsNone(select(data, 512, bytes(16)))
             self.assertIsNone(select(data, 512, data[2 * 512 + 144:2 * 512 + 160]))
 

@@ -171,7 +171,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
     -DAETHER_TEST_STORAGE_WAIT="$TEST_STORAGE_WAIT" -DAETHER_TEST_JOURNAL_HOLD="$TEST_JOURNAL_HOLD" -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
-for source in block nvme gpt; do
+for source in block nvme gpt bios_boot; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_NVME_FAULT="$TEST_NVME_FAULT" \
@@ -213,7 +213,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-rtc.o" "$BUILD/kernel-rtc_platform.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
-    "$BUILD/kernel-virtio-pci.o" "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" "$BUILD/kernel-block.o" "$BUILD/kernel-nvme.o" "$BUILD/kernel-gpt.o" \
+    "$BUILD/kernel-virtio-pci.o" "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" "$BUILD/kernel-block.o" "$BUILD/kernel-nvme.o" "$BUILD/kernel-gpt.o" "$BUILD/kernel-bios_boot.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
     "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-kernel_lock.o" "$BUILD/kernel-tlb.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
@@ -246,6 +246,15 @@ stage2_size=$(stat -c %s "$BUILD/stage2.raw")
 if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then
     echo "stage 2 code exceeds its reserved $STAGE2_CAPACITY bytes ($stage2_size bytes)" >&2
     exit 1
+fi
+
+# The GPT MBR and its bootstrap are also built for system-disk images.
+as --32 -o "$BUILD/gpt-boot.o" "$ROOT/boot/gpt_boot.S"
+ld -m elf_i386 -T "$ROOT/boot/gpt_boot.ld" --oformat binary -o "$BUILD/gpt-boot.bin" "$BUILD/gpt-boot.o"
+as --32 -o "$BUILD/gpt-stage.o" "$ROOT/boot/gpt_stage.S"
+ld -m elf_i386 -T "$ROOT/boot/gpt_stage.ld" --oformat binary -o "$BUILD/gpt-stage.bin" "$BUILD/gpt-stage.o"
+if (( $(stat -c %s "$BUILD/gpt-stage.bin") > 4096 )); then
+    echo "GPT bootstrap exceeds its 4096-byte load window" >&2; exit 1
 fi
 
 # Stage 1 reads the payload in bounded 64-sector transfers.

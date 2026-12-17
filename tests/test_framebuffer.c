@@ -39,6 +39,8 @@ int main(void) {
     info = valid_info();
     info.firmware_type = AETHER_FIRMWARE_BIOS;
     require(!aether_framebuffer_validate(&info), "BIOS cannot advertise a UEFI GOP framebuffer");
+    info.boot_device_flags = AETHER_BOOT_HAS_VBE;
+    require(aether_framebuffer_validate(&info), "validated BIOS VBE framebuffer accepted");
     info = valid_info();
     info.framebuffer_pixel_format = 3;
     require(!aether_framebuffer_validate(&info), "unknown pixel format rejected");

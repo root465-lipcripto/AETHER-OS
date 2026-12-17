@@ -398,7 +398,7 @@ journal-async-qemu-test:
 test: gpt-test
 gpt-test:
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Ikernel kernel/gpt.c -o build/libaether-gpt-test.so
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Ikernel kernel/gpt.c kernel/bios_boot.c -o build/libaether-gpt-test.so
 	python3 tests/test_gpt.py
 
 gpt-qemu-test: uefi-build gpt-test
@@ -406,11 +406,17 @@ gpt-qemu-test: uefi-build gpt-test
 
 .PHONY: system-disk system-disk-qemu-test
 system-disk: desktop-image
-	python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs build/AETHER-system.raw --replace
+	python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs build/AETHER-system.raw --replace \
+		--bios-mbr build/gpt-boot.bin --bios-stage build/gpt-stage.bin --bios-payload build/stage2.bin
 
 system-disk-qemu-test: system-disk
 	python3 scripts/test-system-disk-qemu.py
 	python3 scripts/test-desktop-image-qemu.py --system-disk
+
+.PHONY: bios-system-disk-qemu-test
+bios-system-disk-qemu-test: system-disk
+	python3 scripts/test-bios-system-disk-qemu.py
+	python3 scripts/test-desktop-image-qemu.py --system-disk --bios
 
 .PHONY: system-disk-4k system-disk-4k-qemu-test
 system-disk-4k: desktop-image

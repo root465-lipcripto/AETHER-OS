@@ -99,7 +99,8 @@ static bool table_read(aether_gpt_read read, void *ctx, const struct header *h,
     return ~crc==h->crc && (!select || (found && found_esp));
 }
 bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
-                       uint32_t logical, const uint8_t *boot_esp, struct aether_volume *v) {
+                       uint32_t logical, const uint8_t *boot_esp, const uint8_t *boot_disk,
+                       struct aether_volume *v) {
     if (!read || !v || (logical!=512 && logical!=4096)) return false;
     uint32_t unit=logical/512;
     if (sectors<2u*unit || sectors%unit || !read(ctx,0,page,unit)) return false;
@@ -114,7 +115,7 @@ bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
     if (!read(ctx,unit,page,unit)) return false;
     bool magic=equal(page,signature,8);
     if (!mbr || !protective) {
-        if (boot_esp || magic || (mbr && (other || protective))) return false;
+        if (boot_esp || boot_disk || magic || (mbr && (other || protective))) return false;
         v->start=0; v->sectors=sectors; v->gpt=false;
         for (unsigned i=0; i<16; ++i) v->disk_id[i]=v->partition_id[i]=0;
         return true;
@@ -126,7 +127,8 @@ bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
         !header_read(read,ctx,total-1,1,total,unit,&backup) ||
         primary.first!=backup.first || primary.last!=backup.last ||
         primary.count!=backup.count || primary.crc!=backup.crc ||
-        !equal(primary.id,backup.id,16)) return false;
+        !equal(primary.id,backup.id,16) ||
+        (boot_disk && !equal(primary.id,boot_disk,16))) return false;
     if (!table_read(read,ctx,&primary,unit,true,boot_esp,v) ||
         !table_read(read,ctx,&backup,unit,false,0,v)) return false;
     v->gpt=true; copy(v->disk_id,primary.id,16);

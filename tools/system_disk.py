@@ -25,11 +25,18 @@ def make_esp(boot: Path, kernel: Path, output: Path, logical=4096):
     subprocess.run(["fsck.fat", "-n", output], check=True, stdout=subprocess.DEVNULL)
 
 
-def build(esp: Path, volume: Path, output: Path, replace=False, logical=512):
+def build(esp: Path, volume: Path, output: Path, replace=False, logical=512,
+          bios_mbr=None, bios_stage=None, bios_payload=None):
     if not esp.is_file() or not volume.is_file():
         raise ValueError("ESP and AFS inputs must be regular files")
     if output.resolve() in (esp.resolve(), volume.resolve()):
         raise ValueError("output must differ from both inputs")
+    bios_inputs = (bios_mbr, bios_stage, bios_payload)
+    if any(bios_inputs) and (not all(bios_inputs) or logical != 512 or
+                             any(not path.is_file() for path in bios_inputs)):
+        raise ValueError("BIOS boot requires three regular files and 512-byte sectors")
+    if any(path and path.resolve() == output.resolve() for path in bios_inputs):
+        raise ValueError("output must differ from BIOS inputs")
     if logical not in (512, 4096) or esp.stat().st_size % logical:
         raise ValueError("ESP size must match the logical sector size")
     with esp.open("rb") as image:
@@ -46,10 +53,21 @@ def build(esp: Path, volume: Path, output: Path, replace=False, logical=512):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".system-disk-") as tmp:
         image = Path(tmp) / "disk.raw"
-        gpt.create_partitioned_image(image, logical, [
+        contents = [
             (gpt.ESP_TYPE, "AETHER EFI", esp),
             (gpt.AFS_TYPE, "AETHER AFS", volume),
-        ])
+        ]
+        mbr = None
+        if bios_mbr:
+            stage = bios_stage.read_bytes()
+            payload = bios_payload.read_bytes()
+            if not stage or len(stage) > 4096 or len(payload) != 512 * 512:
+                raise ValueError("invalid BIOS stage or payload size")
+            boot_partition = Path(tmp) / "bios.bin"
+            boot_partition.write_bytes(stage.ljust(4096, b"\0") + payload)
+            contents.insert(0, (gpt.BIOS_TYPE, "AETHER BIOS", boot_partition))
+            mbr = bios_mbr.read_bytes()
+        gpt.create_partitioned_image(image, logical, contents, mbr)
         if replace:
             os.replace(image, output)
         else:
@@ -63,8 +81,12 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--replace", action="store_true", help="replace an existing regular output file")
     parser.add_argument("--logical-size", type=int, choices=(512, 4096), default=512)
+    parser.add_argument("--bios-mbr", type=Path)
+    parser.add_argument("--bios-stage", type=Path)
+    parser.add_argument("--bios-payload", type=Path)
     args = parser.parse_args()
-    build(args.esp, args.afs, args.output, args.replace, args.logical_size)
+    build(args.esp, args.afs, args.output, args.replace, args.logical_size,
+          args.bios_mbr, args.bios_stage, args.bios_payload)
     print(f"AETHER system disk: {args.output}")
 
 

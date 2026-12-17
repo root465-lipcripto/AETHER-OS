@@ -12,6 +12,7 @@ import afs
 AFS_TYPE = uuid.UUID("2126eaea-99d3-4046-88db-6d907e4c5c6d")
 DATA_TYPE = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
 ESP_TYPE = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
+BIOS_TYPE = uuid.UUID("21686148-6449-6e6f-744e-656564454649")
 ENTRIES = 128
 ENTRY_SIZE = 128
 ZERO_CHUNK = bytes(1024 * 1024)
@@ -56,7 +57,7 @@ def create_image(source: Path, output: Path, logical=512, other=None):
     create_partitioned_image(output, logical, contents)
 
 
-def create_partitioned_image(output: Path, logical: int, contents):
+def create_partitioned_image(output: Path, logical: int, contents, mbr_boot=None):
     """Write a new GPT image from regular files, aligned to 1 MiB."""
     if logical not in (512, 4096) or not 1 <= len(contents) <= ENTRIES:
         raise ValueError("unsupported logical size or partition count")
@@ -82,6 +83,18 @@ def create_partitioned_image(output: Path, logical: int, contents):
     struct.pack_into("<B3sB3sII", pmbr, 446, 0, b"\x00\x02\x00", 0xee,
                      b"\xff\xff\xff", 1, min(last_lba, 0xffffffff))
     pmbr[510:512] = b"\x55\xaa"
+    if mbr_boot is not None:
+        if logical != 512 or len(mbr_boot) != 512 or mbr_boot[510:] != b"\x55\xaa" or contents[0][0] != BIOS_TYPE:
+            raise ValueError("BIOS bootstrap requires a 512-byte disk and first BIOS boot partition")
+        code = bytearray(mbr_boot[:440])
+        marker = b"AELBA32!"
+        if code.count(marker) != 1:
+            raise ValueError("invalid BIOS MBR patch marker")
+        offset = code.index(marker) + len(marker)
+        if offset + 4 > len(code):
+            raise ValueError("invalid BIOS MBR patch offset")
+        struct.pack_into("<I", code, offset, partitions[0][1])
+        pmbr[:440] = code
     with output.open("xb") as image:
         image.truncate((last_lba + 1) * logical)
         def put(lba, data):

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import subprocess
@@ -11,26 +12,32 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+ppm = runpy.run_path(str(ROOT / "scripts/test-uefi-user-compositor.py"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--system-disk", action="store_true",
                         help="boot the GPT system disk instead of separate development images")
+    parser.add_argument("--bios", action="store_true", help="boot the system disk through BIOS")
     args = parser.parse_args()
+    if args.bios and not args.system_disk:
+        parser.error("--bios requires --system-disk")
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     code = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
     variables = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
     with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="desktop-") as temporary:
         work = Path(temporary)
-        shutil.copyfile(variables, work / "vars.fd")
+        if not args.bios:
+            shutil.copyfile(variables, work / "vars.fd")
         serial = work / "serial.log"
         qmp = work / "q"
-        command = [qemu, "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
+        command = [qemu, "-machine", "pc" if args.bios else "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
                    "-smp", "1", "-m", "256M", "-display", "none", "-monitor", "none",
-                   "-serial", f"file:{serial}", "-qmp", f"unix:{qmp},server=on,wait=off",
-                   "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
-                   "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}"]
+                   "-serial", f"file:{serial}", "-qmp", f"unix:{qmp},server=on,wait=off"]
+        if not args.bios:
+            command += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
+                        "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}"]
         if args.system_disk:
             command += ["-drive", f"if=none,id=system,format=raw,snapshot=on,file={ROOT / 'build/AETHER-system.raw'}",
                         "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
@@ -52,6 +59,8 @@ def main():
                     raise AssertionError(f"Missing {marker!r}: {data[-1500:]!r}")
 
                 wait_for(b"AETHER USER COMPOSITOR SERVICE READY")
+                if args.bios:
+                    wait_for(b"AETHER VBE framebuffer handoff: PASS")
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                     connection.settimeout(10)
                     connection.connect(str(qmp))
@@ -89,12 +98,29 @@ def main():
                         def key(name):
                             action("send-key", {"keys": [{"type": "qcode", "data": name}], "hold-time": 80})
 
+                        def border(y):
+                            shot = work / "screen.ppm"
+                            action("human-monitor-command", {"command-line": f"screendump {shot}"})
+                            frame = shot.read_bytes()
+                            header, offset = ppm["ppm_header"](frame)
+                            return ppm["pixel"](frame, offset, 8, y, int(header[1]), int(header[2]))
+
+                        def wait_border(y, highlighted):
+                            deadline = time.monotonic() + 8
+                            while time.monotonic() < deadline:
+                                if (border(y) == (100, 181, 255)) == highlighted:
+                                    return
+                                time.sleep(0.1)
+                            raise AssertionError(f"Icon hover at y={y} did not change")
+
                         action("qmp_capabilities", {})
                         for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
                             move(dx, dy)
                         for index, application in enumerate((b"FILE MANAGER", b"SETTINGS", b"EDITOR")):
                             if index:
                                 move(0, 54)
+                                wait_border(16 + (index - 1) * 54, False)
+                            wait_border(16 + index * 54, True)
                             click()
                             wait_for(b"AETHER " + application + b" READY")
                             if application == b"EDITOR":
@@ -102,8 +128,11 @@ def main():
                                 time.sleep(0.15)
                             key("q")
                             wait_for(b"AETHER " + application + b" CLOSED")
+                        move(100, 70)
+                        wait_border(16 + 2 * 54, False)
                 source = "GPT system disk" if args.system_disk else "development volume"
-                print(f"UEFI: Files, Settings and Editor launched and closed from the {source}")
+                firmware = "BIOS" if args.bios else "UEFI"
+                print(f"{firmware}: icon hover and application launch/close verified from the {source}")
             finally:
                 process.terminate()
                 try:

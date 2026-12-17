@@ -11,6 +11,7 @@ _start:
     movw %ax, %es
     movw %ax, %ss
     movw $0x7c00, %sp
+    movl $0, 0x4fe0           /* No GPT boot identity on the raw BIOS path. */
     sti
     movb %dl, boot_drive
 

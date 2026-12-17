@@ -1,61 +1,80 @@
-# UEFI system disk
+# GPT system disk
 
-`make system-disk` builds a disposable GPT disk image at
-`build/AETHER-system.raw`. It contains a FAT32 EFI System Partition with
-`EFI/BOOT/BOOTX64.EFI` and `AETHER/KERNEL.BIN`, followed by the AFS partition
-with the desktop, services and applications. The build replaces the previous
-generated image. No physical device is opened.
+`make system-disk` builds the disposable `build/AETHER-system.raw` image.
+It supports legacy BIOS and UEFI with 512-byte logical sectors. The build
+replaces the previous generated image and never opens a physical device.
 
-The ESP uses the standard UEFI partition type and fallback boot path.
-The loader reads the kernel from its own filesystem and validates the image
-header and checksum before handing control to the kernel. The checksum detects
-accidental corruption and provides no signature or authenticity guarantee.
+The image contains three GPT partitions.
 
-## Boot volume selection
+| Partition | Contents |
+| --- | --- |
+| BIOS boot | AETHER stage 1.5 and the BIOS kernel payload |
+| EFI system | FAT32 with `EFI/BOOT/BOOTX64.EFI` and `AETHER/KERNEL.BIN` |
+| AFS | Desktop, services and applications |
 
-The loader passes the GPT ESP's unique partition GUID in boot-info v5. The
-kernel probes supported VirtIO and NVMe PCI controllers using reads, checks
-their GPT layouts and selects the device containing that ESP and one AFS
-partition. A rejected probe is reset before its DMA memory is released.
-Duplicate matching ESPs are ambiguous and cause selection to fail. Recovery
-also revalidates the selected volume and device identity.
+The BIOS protective MBR loads stage 1.5 from the BIOS boot partition. Stage
+1.5 checks the primary and backup GPT headers and entry arrays, then passes
+the disk GUID to the kernel. The BIOS payload checks the kernel checksum.
+The UEFI loader reads the kernel from its own ESP and passes the ESP
+partition GUID. Its checksum detects accidental corruption and provides no
+signature or authenticity guarantee.
 
-This selection currently covers the first active namespace of each NVMe
+## Graphics and disk selection
+
+BIOS requests a VBE 2.0 or newer linear 32-bit direct-color mode and prefers
+1024×768. The kernel validates the framebuffer handoff. If no suitable mode
+is available, boot continues with the serial and legacy console paths.
+UEFI uses GOP. The desktop uses the same compositor and hover behavior on
+both firmware paths.
+
+The kernel probes supported VirtIO and NVMe controllers using reads and
+matches the boot identity against validated GPT layouts. A rejected probe
+is reset before its DMA memory is released. Duplicate matching identities
+are ambiguous and cause selection to fail. Recovery revalidates the selected
+volume and device identity.
+
+The NVMe driver currently covers the first active namespace of each
 controller. Other storage transports and multiple namespaces per controller
-are not supported. A standalone FAT boot image without a GPT hard-drive node
-continues to use the development volume selection path.
+are unsupported. BIOS boot requires firmware EDD disk access and a BIOS
+boot partition within the supported 32-bit LBA range. A standalone FAT boot
+image without a GPT hard-drive node continues to use the development
+volume selection path.
 
 ## Verification
 
-`make system-disk-qemu-test` builds the system image, boots it directly under
-OVMF using VirtIO and NVMe, and exercises the desktop through QMP. Additional
-boots use disposable AFS volumes and unrelated disks to verify selection,
-persistent writes, remount, and preservation of all bytes outside AFS. The
-suite checks duplicate ESP rejection and rejects missing or damaged kernels
-before kernel entry.
+`make bios-system-disk-qemu-test` boots the image under BIOS with VirtIO
+and NVMe. It checks VBE, desktop interaction, disk identity, writes and
+remounts with unrelated disks, duplicate identities, and independently
+damaged primary and backup GPT tables. The desktop test checks icon hover
+pixels and application launch and close through QMP.
 
-To assemble a disk from existing images, use the following command with a new
-output path.
+`make system-disk-qemu-test` boots under OVMF with VirtIO and NVMe and
+checks persistence, unrelated and duplicate disks, damaged or missing
+kernels, and desktop interaction.
+
+To assemble a new image from existing build files, use a new output path.
 
 ```sh
-python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs build/new-system.raw
+python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs build/new-system.raw \
+  --bios-mbr build/gpt-boot.bin --bios-stage build/gpt-stage.bin \
+  --bios-payload build/stage2.bin
 ```
 
-The tool accepts regular input files and creates a new output by default.
-`--replace` explicitly permits replacing a regular output file. The default
-system image uses 512-byte logical sectors. `make system-disk-4k` builds
-`build/AETHER-system-4k.raw` with a 4096-byte FAT32 ESP and GPT sectors.
-Use `make system-disk-4k-qemu-test` to verify direct NVMe boot, AFS writes,
-remount and preservation of bytes outside AFS. The 4 KiB ESP has a 300 MiB
-logical size to accommodate FAT32. The generated image uses sparse files
-where supported by the host filesystem.
+Omitting the three BIOS inputs creates a UEFI-only image. The tool accepts
+regular input files and creates a new output by default. `--replace`
+explicitly permits replacing a regular output file.
 
-To assemble an image with an existing matching ESP, pass `--logical-size 4096`.
-The tool checks the ESP's sector size. BIOS still uses the separate bootstrap
-image. Native BIOS boot from this GPT image, Secure Boot signing, an
-interactive installer and physical hardware
+`make system-disk-4k` builds `build/AETHER-system-4k.raw` with a 4096-byte
+FAT32 ESP and GPT sectors. This image supports UEFI only. Use
+`make system-disk-4k-qemu-test` to verify direct NVMe boot, AFS writes,
+remount and preservation of bytes outside AFS. The 4 KiB ESP has a 300 MiB
+logical size to accommodate FAT32. Generated images use sparse files where
+the host filesystem supports them.
+
+Secure Boot signing, an interactive installer and physical hardware
 validation remain open. Do not write the development image to a disk with
 valuable data.
 
-The layout follows the [UEFI media specification](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html)
-and [boot manager specification](https://uefi.org/specs/UEFI/2.10/03_Boot_Manager.html).
+The layout follows the [UEFI media specification](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html),
+[boot manager specification](https://uefi.org/specs/UEFI/2.10/03_Boot_Manager.html)
+and [VBE specification](https://pdos.csail.mit.edu/6.828/2012/readings/hardware/vbe3.pdf).

@@ -72,6 +72,7 @@ hash_kernel_advance:
     movw %bx, %es
     cmpl %es:(KERNEL_HEADER_OFFSET + 48), %eax
     jne bad_kernel_checksum
+    call vbe_init
 
     /* Collect a bounded E820 map in low memory for the kernel. */
     xorw %ax, %ax
@@ -243,3 +244,5 @@ checksum_error_text:
 cpu_error_text:
     .ascii "AetherBoot: CPU lacks long mode, PAE, or 2 MiB pages\r\nAETHER BOOT ERROR code="
     .asciz AETHER_BOOT_STRINGIFY(AETHER_BOOT_CPU)
+
+#include "vbe.inc"

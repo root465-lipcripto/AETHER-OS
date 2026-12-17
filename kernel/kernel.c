@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "boot_info.h"
+#include "bios_boot.h"
 #include "acpi.h"
 #include "lapic.h"
 #include "smp.h"
@@ -950,6 +951,25 @@ static struct aether_boot_info *prepare_bios_boot_info(void) {
     bios_boot_info.kernel_address = (uintptr_t)_start;
     bios_boot_info.kernel_file_size = 0;
     bios_boot_info.kernel_memory_size = (uintptr_t)kernel_end - (uintptr_t)_start;
+    volatile const uint32_t *vbe = (volatile const uint32_t *)(uintptr_t)0x4f80u;
+    if (vbe[0] == 0x42455641u && vbe[2] <= 8192u && vbe[4] <= 8192u) {
+        bios_boot_info.boot_device_flags |= AETHER_BOOT_HAS_VBE;
+        bios_boot_info.framebuffer_address = vbe[1];
+        bios_boot_info.framebuffer_pixels_per_scanline = vbe[2];
+        bios_boot_info.framebuffer_width = vbe[3];
+        bios_boot_info.framebuffer_height = vbe[4];
+        bios_boot_info.framebuffer_pixel_format = vbe[5];
+        bios_boot_info.framebuffer_size = (uint64_t)vbe[2] * vbe[4] * 4u;
+    }
+    volatile const uint32_t *gpt_marker = (volatile const uint32_t *)(uintptr_t)0x4fe0u;
+    if (*gpt_marker == 0x53494241u) {
+        volatile const uint8_t *source = (volatile const uint8_t *)(uintptr_t)0x4fc0u;
+        uint8_t record[32];
+        for (unsigned i=0; i<sizeof(record); ++i) record[i]=source[i];
+        bios_boot_info.boot_device_flags |= AETHER_BOOT_HAS_DISK;
+        /* An invalid record leaves a zero GUID, which cannot match a GPT disk. */
+        (void)aether_bios_disk_guid(record, bios_boot_info.boot_disk_guid);
+    }
     return &bios_boot_info;
 }
 
@@ -1087,6 +1107,12 @@ void kernel_main(struct aether_boot_info *boot_info) {
         aether_block_set_boot_esp(boot_info->boot_esp_guid);
         serial_puts("AETHER UEFI boot ESP identity bound\n");
     }
+    if (boot_info && boot_info->magic == AETHER_BOOT_INFO_MAGIC &&
+        boot_info->version == AETHER_BOOT_INFO_VERSION && boot_info->size >= sizeof(*boot_info) &&
+        (boot_info->boot_device_flags & AETHER_BOOT_HAS_DISK)) {
+        aether_block_set_boot_disk(boot_info->boot_disk_guid);
+        serial_puts("AETHER BIOS boot disk identity bound\n");
+    }
     aether_install_exceptions();
 
     serial_puts("AETHER OS BOOT OK\n");
@@ -1128,7 +1154,8 @@ void kernel_main(struct aether_boot_info *boot_info) {
             serial_puts("Virtual memory: NX or memory-map prerequisites unavailable\n");
         } else {
             if (aether_framebuffer_init(boot_info)) {
-                serial_puts("AETHER GOP framebuffer handoff: PASS ");
+                serial_puts(boot_info->firmware_type == AETHER_FIRMWARE_BIOS ?
+                            "AETHER VBE framebuffer handoff: PASS " : "AETHER GOP framebuffer handoff: PASS ");
                 serial_put_u64(boot_info->framebuffer_width);
                 serial_putc('x');
                 serial_put_u64(boot_info->framebuffer_height);
