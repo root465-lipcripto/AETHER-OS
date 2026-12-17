@@ -117,6 +117,12 @@ desktop-test:
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace/include tests/test_desktop.c -o build/test-desktop
 	./build/test-desktop
 
+.PHONY: file-preview-test
+file-preview-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace tests/test_file_preview.c -o build/test-file-preview
+	./build/test-file-preview
+
 editor-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/editor_buffer.c tests/test_editor.c -o build/test-editor

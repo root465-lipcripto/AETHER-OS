@@ -1,152 +1,212 @@
 #include "include/aether.h"
 #include "include/window_ui.h"
+#include "file_preview.h"
 
 #define FILE_MANAGER_WINDOW_X 40
 #define FILE_MANAGER_WINDOW_Y 40
-#define FILE_MANAGER_WINDOW_WIDTH 120u
+#define FILE_MANAGER_WINDOW_WIDTH 300u
 #define FILE_MANAGER_WINDOW_HEIGHT 120u
 #define FILE_MANAGER_MAX_FILES 64u
 #define FILE_MANAGER_NAME_SIZE 57u
 #define FILE_MANAGER_ROW_HEIGHT 16u
 #define FILE_MANAGER_VISIBLE_ROWS 4u
 #define FILE_MANAGER_LIST_TOP 39u
+#define PREVIEW_HISTORY 128u
 
 static char names[FILE_MANAGER_MAX_FILES][FILE_MANAGER_NAME_SIZE];
 static char list_buffer[4096];
-static uint8_t file_sample[256];
-static uint32_t file_count;
-static uint32_t selected_file;
-static uint32_t first_visible;
-static uint32_t window_slot;
+static uint8_t preview_data[AETHER_PREVIEW_READ_SIZE];
+static struct aether_preview_page preview_page;
+static uint64_t preview_offsets[PREVIEW_HISTORY];
+static size_t preview_depth;
+static bool preview_open, preview_binary, preview_more, preview_error, left_down;
+static uint32_t file_count, selected_file, first_visible, window_slot;
 static struct aether_window_client client;
 static struct aether_window_reply reply;
 
 static size_t text_length(const char *text) {
     size_t length = 0;
-    while (text[length] != '\0') ++length;
+    while (text[length]) ++length;
     return length;
 }
 
 static void log_file(const char *prefix, const char *name) {
-    size_t name_length = 0;
-    while (name[name_length] != '\0' && name_length < FILE_MANAGER_NAME_SIZE)
-        ++name_length;
     aether_write(prefix, text_length(prefix));
-    aether_write(name, name_length);
+    aether_write(name, text_length(name));
     aether_write("\n", 1);
 }
 
-static bool draw_row(uint32_t index) {
-    uint32_t visible_row = index - first_visible;
-    int32_t y = (int32_t)(FILE_MANAGER_LIST_TOP +
-                          visible_row * FILE_MANAGER_ROW_HEIGHT);
-    uint32_t background = index == selected_file ? UINT32_C(0xff285a9c) :
-                                                   UINT32_C(0xff182333);
-    uint32_t foreground = index == selected_file ? UINT32_C(0xffffffff) :
-                                                   UINT32_C(0xffc5d0dc);
-    char visible_name[28];
-    size_t name_length = text_length(names[index]);
-    size_t shown_length = name_length > 27u ? 27u : name_length;
-    for (size_t i = 0; i < shown_length; ++i)
-        visible_name[i] = names[index][i];
-    if (name_length > 27u) {
-        visible_name[24] = '.';
-        visible_name[25] = '.';
-        visible_name[26] = '.';
+static bool fill(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t color) {
+    return aether_window_client_buffer_fill(&client, window_slot, x, y, w, h, color, &reply);
+}
+
+/* Four glyphs fit in one window bitmap request. Present once after drawing. */
+static bool text(int32_t x, int32_t y, const char *value, uint32_t color) {
+    while (*value) {
+        struct aether_window_bitmap bitmap = {
+            .request = {.operation = AETHER_WINDOW_BITMAP,
+                .version = AETHER_WINDOW_PROTOCOL_VERSION, .window = window_slot,
+                .x = x, .y = y, .width = 16, .height = 5, .color = color}
+        };
+        bool any = false;
+        for (unsigned glyph = 0; glyph < 4 && *value; ++glyph, ++value) {
+            char c = *value;
+            if (!(c == ' ' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' ||
+                  c == ':' || c == '/' || c == '?')) c = '?';
+            uint8_t rows[5];
+            aether_window_ui_glyph(c, rows);
+            for (unsigned row = 0; row < 5; ++row) {
+                if (rows[row]) any = true;
+                bitmap.rows[row] |= (uint16_t)((uint16_t)rows[row] << (13u - glyph * 4u));
+            }
+        }
+        if (any && !aether_window_client_bitmap(&client, &bitmap, &reply)) return false;
+        x += 16;
     }
-    visible_name[shown_length] = '\0';
-    if (!aether_window_client_fill(&client, window_slot, 4, y, 112,
-            FILE_MANAGER_ROW_HEIGHT - 1u, background, &reply)) return false;
-    return aether_window_ui_text(&client, window_slot, 8, y + 5,
-        visible_name, foreground, 1, &reply);
+    return true;
+}
+
+static bool draw_offset(void) {
+    static const char hex[] = "0123456789ABCDEF";
+    char label[12] = {'A', 'T', ' '};
+    uint64_t offset = preview_offsets[preview_depth - 1u];
+    for (unsigned i = 0; i < 8; ++i)
+        label[3 + i] = hex[(offset >> ((7u - i) * 4u)) & 15u];
+    return text(216, 6, label, UINT32_C(0xff8fa3b8));
 }
 
 static bool draw_frame(void) {
-    if (!aether_window_client_fill(&client, window_slot, 0, 0,
-            FILE_MANAGER_WINDOW_WIDTH, FILE_MANAGER_WINDOW_HEIGHT,
-            UINT32_C(0xff101923), &reply)) return false;
-    if (!aether_window_client_fill(&client, window_slot, 0, 0,
-            FILE_MANAGER_WINDOW_WIDTH, 20, UINT32_C(0xff20344d), &reply))
-        return false;
-    if (!aether_window_ui_text(&client, window_slot, 6, 6, "AETHER FILES",
-            UINT32_C(0xffffffff), 1, &reply)) return false;
-    if (!aether_window_ui_text(&client, window_slot, 6, 26,
-            "J K ENTER Q", UINT32_C(0xff8fa3b8), 1, &reply))
-        return false;
-
+    if (!fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, FILE_MANAGER_WINDOW_HEIGHT, UINT32_C(0xff101923)) ||
+        !fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, 20, UINT32_C(0xff20344d)) ||
+        !text(6, 6, "AETHER FILES", UINT32_C(0xffffffff)) ||
+        !text(136, 6, preview_open ? (preview_binary ? "HEX PREVIEW" : "TEXT PREVIEW") : "PREVIEW",
+              UINT32_C(0xffffffff)) ||
+        !text(6, 26, "J K ENTER Q", UINT32_C(0xff8fa3b8)) ||
+        !text(136, 26, preview_error ? "READ FAILED - RET TO RETRY" : "N NEXT  P PREV",
+              UINT32_C(0xff8fa3b8)) ||
+        !fill(128, 20, 1, 85, UINT32_C(0xff20344d))) return false;
     for (uint32_t row = 0; row < FILE_MANAGER_VISIBLE_ROWS; ++row) {
         uint32_t index = first_visible + row;
-        int32_t y = (int32_t)(FILE_MANAGER_LIST_TOP + row *
-                              FILE_MANAGER_ROW_HEIGHT);
-        if (index < file_count) {
-            if (!draw_row(index)) return false;
-        } else if (!aether_window_client_fill(&client, window_slot, 4, y,
-                       112, FILE_MANAGER_ROW_HEIGHT - 1u,
-                       UINT32_C(0xff101923), &reply)) return false;
+        int32_t y = (int32_t)(FILE_MANAGER_LIST_TOP + row * FILE_MANAGER_ROW_HEIGHT);
+        if (index >= file_count) continue;
+        char name[28];
+        size_t length = text_length(names[index]);
+        size_t shown = length > 27u ? 27u : length;
+        for (size_t i = 0; i < shown; ++i) name[i] = names[index][i];
+        if (length > 27u) name[24] = name[25] = name[26] = '.';
+        name[shown] = 0;
+        if (!fill(4, y, 112, FILE_MANAGER_ROW_HEIGHT - 1u,
+                  index == selected_file ? UINT32_C(0xff285a9c) : UINT32_C(0xff182333)) ||
+            !text(8, y + 5, name, index == selected_file ? UINT32_C(0xffffffff) : UINT32_C(0xffc5d0dc)))
+            return false;
     }
-    if (!aether_window_client_fill(&client, window_slot, 0, 105,
-            FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d), &reply) ||
-        !aether_window_ui_text(&client, window_slot, 6, 109, "Q CLOSE",
-            UINT32_C(0xffffffff), 1, &reply)) return false;
-    return true;
+    if (!file_count && !text(8, 44, "EMPTY", UINT32_C(0xff8fa3b8))) return false;
+    if (preview_open) {
+        if (!draw_offset()) return false;
+        for (uint32_t row = 0; row < AETHER_PREVIEW_ROWS; ++row)
+            if (!text(136, 39 + (int32_t)row * 9, preview_page.rows[row], UINT32_C(0xffdce7ef)))
+                return false;
+        if (!preview_page.consumed &&
+            !text(136, 39, "EMPTY FILE", UINT32_C(0xff8fa3b8))) return false;
+    } else if (!text(136, 39, "ENTER TO OPEN", UINT32_C(0xff8fa3b8))) return false;
+    return fill(0, 105, FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d)) &&
+        text(6, 109, "Q CLOSE", UINT32_C(0xffffffff)) &&
+        text(136, 109, "P PREV", UINT32_C(0xffffffff)) &&
+        text(200, 109, "N NEXT", UINT32_C(0xffffffff)) &&
+        aether_window_client_present(&client, window_slot, &reply);
 }
 
 static bool select_file(uint32_t index) {
     if (index >= file_count) return false;
     selected_file = index;
+    preview_open = false;
+    preview_error = false;
+    preview_depth = 0;
     if (selected_file < first_visible) first_visible = selected_file;
     if (selected_file >= first_visible + FILE_MANAGER_VISIBLE_ROWS)
         first_visible = selected_file - FILE_MANAGER_VISIBLE_ROWS + 1u;
     return draw_frame();
 }
 
-static bool read_selected_file(void) {
+static bool load_preview(uint64_t offset, bool first, bool *found) {
     const char *name = names[selected_file];
-    size_t length = 0;
-    while (name[length] != '\0') ++length;
-    int64_t result = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)name,
-        length, 0, (uintptr_t)file_sample, sizeof(file_sample), 0);
-    if (result < 0) {
-        aether_write("AETHER FILE MANAGER READ FAILED\n",
-                     sizeof("AETHER FILE MANAGER READ FAILED\n") - 1u);
+    int64_t length = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)name, text_length(name),
+        offset, (uintptr_t)preview_data, sizeof(preview_data), 0);
+    if (length < 0 || (uint64_t)length > sizeof(preview_data)) {
+        preview_error = true;
+        aether_write("AETHER FILE MANAGER READ FAILED\n", sizeof("AETHER FILE MANAGER READ FAILED\n") - 1u);
         return false;
     }
-    if (!aether_window_client_fill(&client, window_slot, 0, 105,
-            FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d), &reply) ||
-        !aether_window_ui_text(&client, window_slot, 6, 109, "FILE READ OK",
-            UINT32_C(0xffffffff), 2, &reply)) return false;
-    log_file("AETHER FILE MANAGER OPENED ", name);
+    preview_error = false;
+    *found = length != 0;
+    if (!first && !*found) { preview_more = false; return true; }
+    if (first) preview_binary = aether_preview_is_binary(preview_data, (size_t)length);
+    aether_preview_format(preview_data, (size_t)length, preview_binary, &preview_page);
+    preview_more = preview_page.consumed < (size_t)length || (size_t)length == sizeof(preview_data);
+    preview_open = true;
+    return true;
+}
+
+static bool open_preview(void) {
+    bool found;
+    if (!file_count) return true;
+    if (!load_preview(0, true, &found)) {
+        preview_open = false;
+        preview_depth = 0;
+        return draw_frame();
+    }
+    preview_depth = 1;
+    preview_offsets[0] = 0;
+    if (!draw_frame()) return false;
+    log_file("AETHER FILE MANAGER OPENED ", names[selected_file]);
+    return true;
+}
+
+static bool page_preview(bool next) {
+    if (!preview_open || !preview_depth) return true;
+    bool found;
+    if (next) {
+        if (!preview_more || !preview_page.consumed) return true;
+        uint64_t offset = preview_offsets[preview_depth - 1u] + preview_page.consumed;
+        if (!load_preview(offset, false, &found)) return draw_frame();
+        if (!found) return true;
+        if (preview_depth == PREVIEW_HISTORY) {
+            for (size_t i = 1; i < PREVIEW_HISTORY; ++i)
+                preview_offsets[i - 1u] = preview_offsets[i];
+            preview_offsets[PREVIEW_HISTORY - 1u] = offset;
+        } else {
+            preview_offsets[preview_depth++] = offset;
+        }
+    } else {
+        if (preview_depth <= 1u) return true;
+        if (!load_preview(preview_offsets[preview_depth - 2u], false, &found)) return draw_frame();
+        --preview_depth;
+    }
+    if (!draw_frame()) return false;
+    aether_write(next ? "AETHER FILE MANAGER NEXT\n" : "AETHER FILE MANAGER PREV\n",
+                 next ? sizeof("AETHER FILE MANAGER NEXT\n") - 1u :
+                        sizeof("AETHER FILE MANAGER PREV\n") - 1u);
     return true;
 }
 
 static bool load_directory(void) {
     int64_t length = aether_syscall6(AETHER_SYS_AFS_LIST,
         (uintptr_t)list_buffer, sizeof(list_buffer), 0, 0, 0, 0);
-    if (length <= 0 || length > (int64_t)sizeof(list_buffer)) return false;
-
+    if (length < 0 || length > (int64_t)sizeof(list_buffer)) return false;
     uint32_t name_length = 0;
     for (int64_t i = 0; i <= length; ++i) {
         if (i != length && list_buffer[i] != '\n') {
-            if (name_length >= FILE_MANAGER_NAME_SIZE - 1u) return false;
+            if (file_count >= FILE_MANAGER_MAX_FILES || name_length >= FILE_MANAGER_NAME_SIZE - 1u)
+                return false;
             names[file_count][name_length++] = list_buffer[i];
             continue;
         }
-        if (name_length == 0) continue;
-        names[file_count][name_length] = '\0';
-        if (++file_count == FILE_MANAGER_MAX_FILES && i < length) break;
+        if (!name_length) continue;
+        names[file_count][name_length] = 0;
+        ++file_count;
         name_length = 0;
     }
-    return file_count != 0;
-}
-
-static bool verify_read_only_access(void) {
-    static const char probe[] = "AETHER FILE MANAGER MUST NOT WRITE\n";
-    int64_t result = aether_syscall6(AETHER_SYS_AFS_WRITE,
-        (uintptr_t)names[selected_file], text_length(names[selected_file]),
-        (uintptr_t)probe, sizeof(probe) - 1u, 0, 0);
-    if (result != -(int64_t)AETHER_EACCES) return false;
-    aether_write("AETHER FILE MANAGER WRITE DENIED\n",
-                 sizeof("AETHER FILE MANAGER WRITE DENIED\n") - 1u);
     return true;
 }
 
@@ -156,44 +216,58 @@ int64_t aether_main(void) {
                      sizeof("AETHER FILE MANAGER AFS ACCESS FAILED\n") - 1u);
         return 1;
     }
-    if (!verify_read_only_access()) return 9;
     if (!aether_window_client_open(&client, FILE_MANAGER_WINDOW_X,
             FILE_MANAGER_WINDOW_Y, FILE_MANAGER_WINDOW_WIDTH,
-            FILE_MANAGER_WINDOW_HEIGHT, &window_slot, &reply) || !draw_frame())
-        return 2;
-    aether_write("AETHER FILE MANAGER READY\n",
-                 sizeof("AETHER FILE MANAGER READY\n") - 1u);
-
+            FILE_MANAGER_WINDOW_HEIGHT, &window_slot, &reply) || !draw_frame()) return 2;
+    aether_write("AETHER FILE MANAGER READY\n", sizeof("AETHER FILE MANAGER READY\n") - 1u);
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 3;
         if (event.type == AETHER_WINDOW_EVENT_KEY) {
-            if (event.code == (uint32_t)'j' && selected_file + 1u < file_count) {
+            uint32_t key = event.code;
+            if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
+            if (key == 'j' && selected_file + 1u < file_count) {
                 if (!select_file(selected_file + 1u)) return 4;
-            } else if (event.code == (uint32_t)'k' && selected_file > 0) {
+            } else if (key == 'k' && selected_file > 0) {
                 if (!select_file(selected_file - 1u)) return 5;
-            } else if (event.code == (uint32_t)'\r' ||
-                       event.code == (uint32_t)'\n') {
-                if (!read_selected_file()) return 6;
-            } else if (event.code == (uint32_t)'q') {
-                if (!aether_window_client_close(&client, window_slot, &reply))
-                    return 7;
+            } else if (key == '\r' || key == '\n') {
+                if (!open_preview()) return 6;
+            } else if (key == 'n' || key == 'p') {
+                if (!page_preview(key == 'n')) return 10;
+            } else if (key == 'q') {
+                if (!aether_window_client_close(&client, window_slot, &reply)) return 7;
                 aether_write("AETHER FILE MANAGER CLOSED\n",
                              sizeof("AETHER FILE MANAGER CLOSED\n") - 1u);
                 return 0;
             }
-        } else if (event.type == AETHER_WINDOW_EVENT_MOUSE &&
-                   (event.buttons & 1u) != 0) {
-            int32_t local_y = event.y - (FILE_MANAGER_WINDOW_Y +
-                (int32_t)AETHER_WINDOW_TITLEBAR_HEIGHT +
-                (int32_t)AETHER_WINDOW_FRAME_BORDER);
-            if (local_y >= (int32_t)FILE_MANAGER_LIST_TOP &&
-                local_y < (int32_t)(FILE_MANAGER_LIST_TOP +
-                    FILE_MANAGER_VISIBLE_ROWS * FILE_MANAGER_ROW_HEIGHT)) {
+        } else if (event.type == AETHER_WINDOW_EVENT_RESIZE) {
+            uint32_t width = event.code & 0xffffu, height = event.code >> 16;
+            if (width < FILE_MANAGER_WINDOW_WIDTH || height < FILE_MANAGER_WINDOW_HEIGHT) {
+                if (!aether_window_client_move(&client, window_slot, FILE_MANAGER_WINDOW_X,
+                        FILE_MANAGER_WINDOW_Y, &reply) ||
+                    !aether_window_client_resize(&client, window_slot, FILE_MANAGER_WINDOW_WIDTH,
+                        FILE_MANAGER_WINDOW_HEIGHT, &reply) || !draw_frame()) return 11;
+            }
+        } else if (event.type == AETHER_WINDOW_EVENT_MOUSE) {
+            bool pressed = (event.buttons & 1u) && !left_down;
+            left_down = (event.buttons & 1u) != 0;
+            if (!pressed) continue;
+            int32_t local_x = (int16_t)(event.code & 0xffffu);
+            int32_t local_y = (int16_t)(event.code >> 16);
+            if (local_y >= 105 && local_y < 120 && local_x >= 136 && local_x < 184) {
+                if (!page_preview(false)) return 10;
+            } else if (local_y >= 105 && local_y < 120 && local_x >= 200 && local_x < 248) {
+                if (!page_preview(true)) return 10;
+            } else if (local_x >= 4 && local_x < 116 &&
+                local_y >= (int32_t)FILE_MANAGER_LIST_TOP &&
+                local_y < (int32_t)(FILE_MANAGER_LIST_TOP + FILE_MANAGER_VISIBLE_ROWS * FILE_MANAGER_ROW_HEIGHT)) {
                 uint32_t index = first_visible +
-                    (uint32_t)(local_y - (int32_t)FILE_MANAGER_LIST_TOP) /
-                    FILE_MANAGER_ROW_HEIGHT;
-                if (index < file_count && !select_file(index)) return 8;
+                    (uint32_t)(local_y - (int32_t)FILE_MANAGER_LIST_TOP) / FILE_MANAGER_ROW_HEIGHT;
+                if (index < file_count) {
+                    if (index == selected_file) {
+                        if (!open_preview()) return 6;
+                    } else if (!select_file(index)) return 8;
+                }
             }
         }
     }

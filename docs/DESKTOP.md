@@ -31,7 +31,7 @@ enabled, plays its four frames. The folder lifts, the gear turns and the
 document highlights its lines. Leaving the icon restores its resting
 image. With motion disabled, the highlight remains static. Windows cover icons
 and prevent hover or clicks through them. A left click opens the corresponding
-application. Files opens the read-only file manager, Settings opens desktop
+application. Files opens the [read-only file manager](FILE_MANAGER.md), Settings opens desktop
 settings, and Editor opens `notes.txt`. The editor can create that file when
 saved. Use `edit FILE` in the shell to open a different file.
 

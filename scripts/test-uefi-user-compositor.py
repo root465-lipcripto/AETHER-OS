@@ -156,7 +156,6 @@ def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path
         click()
         serial.sendall(b"sion\n")
         wait_marker(b"AETHER ABI v1")
-        wait_marker(b"AETHER FILE MANAGER WRITE DENIED")
         wait_marker(b"AETHER FILE MANAGER READY")
         key("q")
         wait_marker(b"AETHER FILE MANAGER CLOSED")
@@ -550,16 +549,58 @@ def main() -> int:
             serial.sendall(b"wait 2\n")
             wait_serial(b"wait failed", 8)
 
+            before_files = image.read_bytes()
             serial.sendall(b"start-read file-manager.aex\n")
-            wait_serial(b"AETHER FILE MANAGER WRITE DENIED", 10)
             wait_serial(b"AETHER FILE MANAGER READY", 10)
             wait_pixel_value(50, 99, (40, 90, 156))
             key("j")
             wait_pixel_value(46, 115, (40, 90, 156))
             key("ret")
             wait_serial(b"AETHER FILE MANAGER OPENED window-demo", 5)
+            def preview_pixels():
+                frame = capture(screenshot)
+                header, offset = ppm_header(frame)
+                width = int(header[1])
+                return b"".join(frame[offset + (y * width + 177) * 3:
+                                      offset + (y * width + 329) * 3]
+                                for y in range(96, 157))
+            first_preview = preview_pixels()
+            key("n")
+            wait_serial(b"AETHER FILE MANAGER NEXT", 5)
+            second_preview = preview_pixels()
+            require(first_preview != second_preview, "file preview did not advance")
+            key("p")
+            wait_serial(b"AETHER FILE MANAGER PREV", 5)
+            require(first_preview == preview_pixels(), "file preview did not restore the previous page")
+            def relative(dx, dy):
+                pointer([{"type": "rel", "data": {"axis": "x", "value": dx}},
+                         {"type": "rel", "data": {"axis": "y", "value": dy}}])
+                time.sleep(0.15)
+            for _ in range(8):
+                relative(-100, -100)
+            for dx, dy in ((100, 0), (100, 0), (50, 0), (0, 100), (0, 66)):
+                relative(dx, dy)
+            for down in (True, False):
+                pointer([{"type": "btn", "data": {"button": "left", "down": down}}])
+                time.sleep(0.15)
+            wait_serial(b"AETHER FILE MANAGER NEXT", 8, 2)
+            require(first_preview != preview_pixels(), "mouse next did not advance")
+            for dx, dy in ((-49, 0),):
+                relative(dx, dy)
+            for down in (True, False):
+                pointer([{"type": "btn", "data": {"button": "left", "down": down}}])
+                time.sleep(0.15)
+            wait_serial(b"AETHER FILE MANAGER PREV", 8, 2)
+            require(first_preview == preview_pixels(), "mouse previous did not restore the page")
+            for _ in range(6):
+                key("j")
+                time.sleep(0.2)
+            key("ret")
+            wait_serial(b"AETHER FILE MANAGER OPENED sample.txt", 20)
+            wait_pixel_value(178, 96, (220, 231, 239))
             key("q")
             wait_serial(b"AETHER FILE MANAGER CLOSED", 5)
+            require(image.read_bytes() == before_files, "read-only file browsing modified the AFS image")
             serial.sendall(b"wait 2\n")
             wait_serial(b"selected child exited successfully", 8)
 

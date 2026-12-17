@@ -650,3 +650,11 @@ PS/2 function keys are delivered as bounded non-ASCII values to the graphical
 input owner. They are ignored by the console input path. BIOS and UEFI QEMU
 tests exercise shortcuts, mouse launches, overlapping windows and focus
 restoration. Icon animation remains tied to pointer hover.
+
+## 2026-12-17 — File previews
+
+Files now displays paged ASCII and hexadecimal previews of root files through
+its existing read-only AFS capability. The preview reports byte offsets and
+supports keyboard and mouse navigation. Host tests cover formatting and byte
+consumption. The compositor QEMU test checks text pixels and binary page
+restoration. See [Files](FILE_MANAGER.md) for controls and limits.
