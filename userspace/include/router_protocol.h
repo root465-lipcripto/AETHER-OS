@@ -1,0 +1,19 @@
+#ifndef AETHER_ROUTER_PROTOCOL_H
+#define AETHER_ROUTER_PROTOCOL_H
+#include <stdint.h>
+#define AETHER_ROUTER_QUERY 4u
+#define AETHER_ROUTER_RESULT 5u
+#define AETHER_ROUTER_KIND_DEFAULT 0u
+#define AETHER_ROUTER_KIND_PREFIX 1u
+#define AETHER_ROUTER_OK 0u
+#define AETHER_ROUTER_EMPTY 1u
+#define AETHER_ROUTER_INVALID 2u
+#define AETHER_PREFIX_ON_LINK 1u
+#define AETHER_PREFIX_AUTONOMOUS 2u
+/* Multi-byte integers are big endian. */
+struct aether_router_query { uint8_t operation, kind, index; };
+struct aether_router_result {
+    uint8_t operation, status, flags, prefix_length;
+    uint8_t address[16], valid_seconds[4], preferred_seconds[4], mtu[4];
+};
+#endif

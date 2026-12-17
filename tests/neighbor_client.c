@@ -1,5 +1,6 @@
 #include "include/aether.h"
 #include "include/neighbor_protocol.h"
+#include "include/router_protocol.h"
 
 static int resolve(uint64_t service, struct aether_neighbor_request *request,
                    struct aether_neighbor_result *response) {
@@ -34,10 +35,34 @@ static int confirm(uint64_t service, const struct aether_neighbor_request *reque
     return sender != service || result.operation != AETHER_NEIGHBOR_RESULT || result.status != status;
 }
 
+static int check_router(uint64_t service, uint8_t kind) {
+    struct aether_router_query query = {AETHER_ROUTER_QUERY, kind, 0};
+    struct aether_router_result result;
+    uint64_t started = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)&query, sizeof(query)) != sizeof(query)) return 1;
+        uint64_t sender = 0;
+        if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result,
+                         sizeof(result), (uintptr_t)&sender) != sizeof(result) || sender != service ||
+            result.operation != AETHER_ROUTER_RESULT) return 1;
+        if (result.status == AETHER_ROUTER_OK) {
+            if (result.mtu[2] != 5 || result.mtu[3] != 220) return 1;
+            if (kind == AETHER_ROUTER_KIND_DEFAULT)
+                return result.address[0] != 0xfe || result.address[15] != 1 || result.flags != 1;
+            return result.prefix_length != 64 || result.flags != 3 || result.address[0] != 0x20 ||
+                   result.address[1] != 1 || result.address[2] != 0x0d || result.address[3] != 0xb8;
+        }
+        (void)aether_call0(AETHER_SYS_YIELD);
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - started < 500);
+    return 1;
+}
+
 int aether_main(void) {
     uint64_t service = 0, sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service,
                      sizeof(service), (uintptr_t)&sender) != sizeof(service)) return 1;
+    if (check_router(service, AETHER_ROUTER_KIND_DEFAULT) ||
+        check_router(service, AETHER_ROUTER_KIND_PREFIX)) return 1;
     struct aether_neighbor_request request = {.operation = AETHER_NEIGHBOR_RESOLVE,
                                              .address = {0xfe, 0x80, [15] = 1}};
     struct aether_neighbor_result response;

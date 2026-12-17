@@ -21,7 +21,7 @@ Build the service with the shared packet code and place the AEX in an AFS volume
 ```sh
 scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
   ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c \
-  kernel/ipv6_neighbor.c
+  kernel/ipv6_neighbor.c kernel/ipv6_router.c
 python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
 ```
 
@@ -71,3 +71,36 @@ IPC grants, solicitation and advertisement, cache hits, invalid requests,
 retry exhaustion, delayed unicast reachability probes and confirmation through
 the QEMU socket backend. Host tests also cover probe exhaustion and binding
 changes.
+
+## Router discovery
+
+After link-local DAD succeeds, the service sends Router Solicitations to
+`ff02::2`, up to three times at four-second intervals while no default router
+is known. It accepts Router Advertisements from link-local sources with hop
+limit 255, valid ICMPv6 checksums and structurally valid options. It tracks
+up to four default routers and eight prefixes, including independent on-link
+and autonomous lifetimes. It records advertised MTU, hop limit, and timing
+values. The current neighbor timers still use their fixed defaults.
+
+Trusted IPC clients can query a slot using the three-byte request in
+[router_protocol.h](../userspace/include/router_protocol.h). The 32-byte
+response contains status, flags, prefix length, address, remaining valid and
+preferred lifetimes in seconds, and MTU. Integers are big endian. For a
+default router, flags encode preference as signed -1, 0 or 1. For a prefix,
+flags indicate on-link and autonomous eligibility. When both flags are set,
+the valid lifetime returned is the autonomous lifetime. Empty slots return
+`AETHER_ROUTER_EMPTY`. Slot numbers are not stable across expiry and reuse.
+
+Advertised prefixes are stored for future address configuration. Global
+addresses, their DAD and lifetime management, route selection and use of
+advertised neighbor timers remain unimplemented. Router Advertisements are
+unauthenticated. The current service accepts one interface and uses bounded
+tables, so additional routers and prefixes may be ignored.
+
+`make ipv6-router-test` covers parsing and expiry. The VirtIO QEMU tests
+inject malformed and valid advertisements and verify solicitation framing.
+`make neighbor-qemu-test` also queries the learned router and prefix through
+IPC on BIOS and UEFI. The protocol follows
+[RFC 4861](https://www.rfc-editor.org/rfc/rfc4861#section-6.3) and stores
+autonomous prefix information for the procedures in
+[RFC 4862](https://www.rfc-editor.org/rfc/rfc4862#section-5.5.3).
