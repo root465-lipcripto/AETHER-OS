@@ -74,22 +74,14 @@ static uint32_t crc32(const uint8_t *data, uint32_t length,
 
 static bool read_fs_block(uint64_t block, uint8_t *output) {
     if (!output || block >= mounted_blocks) return false;
-    uint64_t first_sector = block * AFS_SECTORS_PER_BLOCK;
-    for (uint32_t i = 0; i < AFS_SECTORS_PER_BLOCK; ++i) {
-        if (!aether_virtio_blk_read_sector(first_sector + i,
-                output + (uint64_t)i * 512u)) return false;
-    }
-    return true;
+    return aether_virtio_blk_read_sectors(block * AFS_SECTORS_PER_BLOCK,
+                                         output, AFS_SECTORS_PER_BLOCK);
 }
 
 static bool write_fs_block(uint64_t block, const uint8_t *input) {
     if (!input || block >= mounted_blocks) return false;
-    uint64_t first_sector = block * AFS_SECTORS_PER_BLOCK;
-    for (uint32_t i = 0; i < AFS_SECTORS_PER_BLOCK; ++i) {
-        if (!aether_virtio_blk_write_sector(first_sector + i,
-                input + (uint64_t)i * 512u)) return false;
-    }
-    return true;
+    return aether_virtio_blk_write_sectors(block * AFS_SECTORS_PER_BLOCK,
+                                          input, AFS_SECTORS_PER_BLOCK);
 }
 
 static void journal_header(uint8_t *header, uint32_t state, uint32_t count,
@@ -666,6 +658,13 @@ bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
         uint32_t within_block = (uint32_t)(file_offset % AFS_BLOCK_SIZE);
         if (block_index >= extent_blocks ||
             !read_fs_block(extent_start + block_index, scratch)) return false;
+        /* The next block is read into driver-owned memory. Writes and flushes
+           invalidate the cache before changing disk contents. */
+        if (block_index + 1u < extent_blocks &&
+            block_index + 1u <= (size - 1u) / AFS_BLOCK_SIZE)
+            (void)aether_virtio_blk_prefetch(
+                (extent_start + block_index + 1u) * AFS_SECTORS_PER_BLOCK,
+                AFS_SECTORS_PER_BLOCK);
         uint32_t chunk = AFS_BLOCK_SIZE - within_block;
         if (chunk > wanted - copied) chunk = wanted - copied;
         for (uint32_t i = 0; i < chunk; ++i)

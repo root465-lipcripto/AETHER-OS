@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "pci.h"
 #include "virtio_pci.h"
+#include "lapic.h"
 
 #define VIRTIO_VENDOR 0x1af4u
 #define VIRTIO_BLK_LEGACY 0x1001u
@@ -38,7 +39,14 @@ static struct aether_virtio_pci transport;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
 /* The device never receives a pointer into a caller's stack or buffer. */
-static uint8_t request_data[512] __attribute__((aligned(16)));
+static uint8_t request_data[4096] __attribute__((aligned(16)));
+static uint8_t cache_data[4096] __attribute__((aligned(16)));
+static bool pending, pending_prefetch, cached, irq_active, msix_unavailable, destination_set;
+static uint8_t irq_destination;
+static uint64_t cached_sector;
+static size_t cached_count;
+static uint32_t pending_length;
+static uint16_t pending_index;
 #if AETHER_TEST_VIRTIO_BLK == 2
 static bool inject_timeout, inject_reset_failure;
 #endif
@@ -89,6 +97,8 @@ static volatile struct virtq_used_elem *used_ring(void) {
 /* Called under the kernel lock. Reclaim queues only after reset is acknowledged. */
 static bool stop_device(void) {
     ready = false;
+    pending = pending_prefetch = cached = irq_active = false;
+    if (modern) aether_virtio_pci_msix_mask(&transport);
     bool stopped = false;
 #if AETHER_TEST_VIRTIO_BLK == 2
     if (inject_reset_failure) {
@@ -106,6 +116,7 @@ static bool stop_device(void) {
         quarantined = true;
         return false;
     }
+    if (modern) aether_virtio_pci_msix_disable(&transport);
     if (queue_physical)
         for (uint32_t i = 0; i < queue_pages; ++i)
             (void)aether_page_free(queue_physical + (uint64_t)i * AETHER_PAGE_SIZE);
@@ -178,6 +189,24 @@ static bool modern_init(void) {
     queue_physical = aether_page_alloc_contiguous(queue_pages);
     if (!queue_physical) goto failed;
     *(volatile uint16_t *)(uintptr_t)(queue_physical + descriptors) = 1u;
+    if (!destination_set && aether_lapic_timer_active()) {
+        irq_destination = aether_lapic_id();
+        destination_set = irq_destination != 0xff;
+    }
+    if (destination_set && !msix_unavailable &&
+        aether_virtio_pci_msix_prepare(&transport, &transport.msix_device,
+                                      irq_destination, AETHER_VIRTIO_BLK_VECTOR)) {
+#if AETHER_TEST_VIRTIO_BLK == 4
+        msix_unavailable = true;
+        return false; /* Simulate rejection after MSI-X preparation. */
+#endif
+        if (!aether_virtio_pci_queue_vector(&transport, 0, 0)) {
+            msix_unavailable = true;
+            return false;
+        }
+    }
+    if (transport.msix_cap)
+        *(volatile uint16_t *)(uintptr_t)(queue_physical + descriptors) = 0;
     if (!aether_virtio_pci_queue_enable(&transport, 0, queue_size, queue_physical,
             queue_physical + descriptors, queue_physical + used) ||
         !aether_virtio_pci_ready(&transport)) {
@@ -185,6 +214,14 @@ static bool modern_init(void) {
     }
     last_used = 0;
     ready = modern = true;
+    if (transport.msix_cap) {
+        if (!aether_virtio_pci_msix_enable(&transport)) {
+            msix_unavailable = true;
+            ready = false;
+            return false;
+        }
+        irq_active = true;
+    }
     return true;
 failed:
     aether_virtio_pci_reset(&transport);
@@ -203,8 +240,18 @@ bool aether_virtio_blk_init(void) {
         enum aether_virtio_pci_result result = aether_virtio_pci_discover(&dev, &transport);
         if (result == AETHER_VIRTIO_PCI_FOUND) {
             modern = true;
+            transport.msix_device = dev;
             if (modern_init()) return true;
-            (void)stop_device();
+            if (stop_device() && msix_unavailable) {
+                if (modern_init()) {
+#if AETHER_TEST_VIRTIO_BLK == 4
+                    extern void aether_blk_test_fallback(void);
+                    aether_blk_test_fallback();
+#endif
+                    return true;
+                }
+                (void)stop_device();
+            }
             return false;
         }
         if (result == AETHER_VIRTIO_PCI_ABSENT && dev.device_id == VIRTIO_BLK_LEGACY) {
@@ -233,8 +280,12 @@ bool aether_virtio_blk_recover(void) {
     return aether_virtio_blk_init();
 }
 
-static bool submit(uint32_t minimum_length) {
-    uint16_t before = last_used;
+/* One request owns the DMA buffer until its used-ring entry is observed.
+   Prefetch leaves that request outstanding across the return to user space. */
+static bool start_request(uint32_t minimum_length) {
+    pending = true;
+    pending_length = minimum_length;
+    pending_index = last_used;
     notify_queue();
 #if AETHER_TEST_VIRTIO_BLK == 2
     if (inject_timeout) {
@@ -243,34 +294,76 @@ static bool submit(uint32_t minimum_length) {
         return false;
     }
 #endif
+    return true;
+}
+
+static bool collect_request(void) {
+    uint16_t current = *used_index();
+    if (!pending || (uint16_t)(current - pending_index) != 1u) return false;
+    __asm__ volatile("lfence" ::: "memory");
+    struct virtq_used_elem result = used_ring()[pending_index % queue_size];
+    if (result.id != 0 || result.length < pending_length) return false;
+    ++last_used;
+    pending = false;
+#if AETHER_TEST_VIRTIO_BLK == 4
+    if (pending_prefetch) {
+        static bool injected;
+        if (!injected) {
+            extern void aether_blk_test_prefetch_error(void);
+            injected = true;
+            pending_prefetch = false;
+            aether_blk_test_prefetch_error();
+            return false;
+        }
+    }
+#endif
+    if (request_status != 0) {
+        pending_prefetch = false;
+        return false;
+    }
+    if (pending_prefetch) {
+        for (size_t i = 0; i < cached_count * 512u; ++i) cache_data[i] = request_data[i];
+        cached = true;
+        pending_prefetch = false;
+    }
+    return true;
+}
+
+static bool finish_request(void) {
+    if (!pending) return ready;
     for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
-        uint16_t current = *used_index();
-        if (current != before) {
-            if ((uint16_t)(current - before) != 1u) break;
-            __asm__ volatile("lfence" ::: "memory");
-            volatile struct virtq_used_elem *used = used_ring();
-            struct virtq_used_elem result = used[before % queue_size];
-            if (result.id != 0 || result.length < minimum_length) break;
-            ++last_used;
-            return true;
+        if (*used_index() != pending_index) {
+            if (collect_request()) return true;
+            if (!pending) return false; /* Device reported an I/O error. */
+            break; /* Invalid used-ring entry. */
         }
     }
     (void)stop_device();
     return false;
 }
 
-static bool transfer(uint64_t sector, void *data, bool write) {
-    if (!ready || !data || sector >= capacity_sectors || (write && read_only))
-        return false;
+/* A failed speculative read does not fail an unrelated foreground operation.
+   A timeout or malformed completion still stops the device. */
+static bool drain_request(void) {
+    if (!pending) return ready;
+    bool speculative = pending_prefetch;
+    return finish_request() || (speculative && ready && !pending);
+}
+
+static bool valid_range(uint64_t sector, size_t count) {
+    return ready && count && count <= 8u && sector < capacity_sectors &&
+           count <= capacity_sectors - sector;
+}
+
+static bool begin_transfer(uint64_t sector, size_t count, bool write) {
     struct virtq_desc *descs = (struct virtq_desc *)(uintptr_t)queue_physical;
+    uint32_t bytes = (uint32_t)count * 512u;
     request_header.type = write ? 1u : 0u;
     request_header.reserved = 0;
     request_header.sector = sector;
     request_status = 0xffu;
     descs[0] = (struct virtq_desc){(uintptr_t)&request_header, sizeof(request_header), DESC_NEXT, 1};
-    if (write)
-        for (unsigned i = 0; i < 512u; ++i) request_data[i] = ((const uint8_t *)data)[i];
-    descs[1] = (struct virtq_desc){(uintptr_t)request_data, 512u,
+    descs[1] = (struct virtq_desc){(uintptr_t)request_data, bytes,
         (uint16_t)(DESC_NEXT | (write ? 0u : DESC_WRITE)), 2};
     descs[2] = (struct virtq_desc){(uintptr_t)&request_status, 1u, DESC_WRITE, 0};
     uint16_t avail = *avail_index();
@@ -278,17 +371,59 @@ static bool transfer(uint64_t sector, void *data, bool write) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    if (!submit(write ? 1u : 513u) || request_status != 0) return false;
-    if (!write)
-        for (unsigned i = 0; i < 512u; ++i) ((uint8_t *)data)[i] = request_data[i];
+    return start_request(write ? 1u : bytes + 1u);
+}
+
+bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
+    if (!valid_range(sector, count) || pending) return false;
+    if (cached && cached_sector == sector && cached_count == count) return true;
+    cached = false;
+    if (!begin_transfer(sector, count, false)) return false;
+    pending_prefetch = true;
+    cached_sector = sector;
+    cached_count = count;
     return true;
 }
 
+bool aether_virtio_blk_handle_irq(void) {
+    if (!ready || !irq_active || !pending || *used_index() == pending_index) return false;
+    if (!collect_request() && pending) (void)stop_device();
+    return true;
+}
+
+static bool transfer(uint64_t sector, void *data, size_t count, bool write) {
+    if (!valid_range(sector, count) || !data || (write && read_only)) return false;
+    if (pending && !drain_request()) return false;
+    uint32_t bytes = (uint32_t)count * 512u;
+    if (cached && !write && sector == cached_sector && count == cached_count) {
+        cached = false;
+#if AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4
+        extern void aether_blk_test_cache_hit(void);
+        aether_blk_test_cache_hit();
+#endif
+        for (uint32_t i = 0; i < bytes; ++i) ((uint8_t *)data)[i] = cache_data[i];
+        return true;
+    }
+    if (write) cached = false;
+    if (write)
+        for (uint32_t i = 0; i < bytes; ++i) request_data[i] = ((const uint8_t *)data)[i];
+    if (!begin_transfer(sector, count, write) || !finish_request()) return false;
+    if (!write)
+        for (uint32_t i = 0; i < bytes; ++i) ((uint8_t *)data)[i] = request_data[i];
+    return true;
+}
+
+bool aether_virtio_blk_read_sectors(uint64_t sector, void *buffer, size_t count) {
+    return transfer(sector, buffer, count, false);
+}
+bool aether_virtio_blk_write_sectors(uint64_t sector, const void *buffer, size_t count) {
+    return transfer(sector, (void *)buffer, count, true);
+}
 bool aether_virtio_blk_read_sector(uint64_t sector, void *buffer) {
-    return transfer(sector, buffer, false);
+    return aether_virtio_blk_read_sectors(sector, buffer, 1);
 }
 bool aether_virtio_blk_write_sector(uint64_t sector, const void *buffer) {
-    return transfer(sector, (void *)buffer, true);
+    return aether_virtio_blk_write_sectors(sector, buffer, 1);
 }
 
 bool aether_virtio_blk_flush_supported(void) {
@@ -297,6 +432,8 @@ bool aether_virtio_blk_flush_supported(void) {
 
 bool aether_virtio_blk_flush(void) {
     if (!ready || !flush_supported || read_only) return false;
+    if (pending && !drain_request()) return false;
+    cached = false;
     struct virtq_desc *descs = (struct virtq_desc *)(uintptr_t)queue_physical;
     request_header.type = 4u;
     request_header.reserved = 0;
@@ -310,7 +447,7 @@ bool aether_virtio_blk_flush(void) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    return submit(1) && request_status == 0;
+    return start_request(1u) && finish_request();
 }
 
 #if AETHER_TEST_VIRTIO_BLK == 2

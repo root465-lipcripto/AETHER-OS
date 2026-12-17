@@ -28,6 +28,10 @@ virtio-recovery-qemu-test:
 virtio-msix-qemu-test:
 	python3 scripts/test-virtio-msix.py
 
+.PHONY: virtio-prefetch-qemu-test
+virtio-prefetch-qemu-test:
+	python3 scripts/test-virtio-prefetch.py
+
 .PHONY: virtio-pci-net-qemu-test
 virtio-pci-net-qemu-test:
 	python3 scripts/test-virtio-net.py --interface legacy --http --firmware both

@@ -25,22 +25,34 @@ The physical page allocator still manages RAM below 4 GiB.
 
 ## Devices and limits
 
-Block uses one queue for synchronous 512-byte requests. Read-only and FLUSH
-features are negotiated. AFS writes require FLUSH. Network uses one RX/TX
+Block uses one queue and transfers up to eight 512-byte sectors per request.
+AFS reads and writes its 4 KiB blocks in a single request. The driver can
+leave one read-ahead request outstanding and retain its result in a
+kernel-owned cache. AFS requests the next block within a file's extent.
+Writes and flushes invalidate the cache after completing any outstanding
+request. A failed speculative read is discarded, so a later foreground read
+can issue its own request. A timeout or malformed completion still stops the
+device. Ordinary reads, writes and flushes wait for completion while holding
+the kernel lock. Read-only and FLUSH features are negotiated.
+AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
 and legacy 10-byte header are handled separately. Modern network devices can
 use one MSI-X entry for RX notifications, delivered to the bootstrap xAPIC.
 The driver validates the PCI table aperture, masks the function during setup,
 and verifies the queue-vector assignment. A failed assignment resets the
 device and retries without MSI-X. Devices without MSI-X and legacy devices
-use a timed polling fallback.
+use a timed polling fallback for network RX. Modern block devices also use
+MSI-X for queue completions when available. The interrupt handler collects
+completed read-ahead data. Without MSI-X, a later request collects it by
+polling.
 
 The network wait syscall blocks a task until an RX notification, IPC, or
 its deadline. It checks the used ring while holding the kernel lock before
 blocking, so a packet already in the queue is immediately visible. The IRQ
-handler wakes waiters and acknowledges the local APIC. TX and block requests
-remain synchronous and poll for completion. Mergeable buffers, offloads,
-multiple queue pairs, legacy INTx routing and block interrupts remain open.
+handler wakes waiters and acknowledges the local APIC. Network TX and
+foreground block requests still poll for completion. Mergeable buffers,
+offloads, multiple queue pairs, legacy INTx routing and blocking task waits
+for storage remain open.
 
 On a timeout or an invalid completion the drivers
 reset the device before reclaiming queue memory. If reset is not acknowledged,
@@ -49,8 +61,8 @@ Block requests use a permanent kernel buffer, so a failed request cannot
 leave the device pointing at a caller's stack.
 
 Network syscalls attempt one reinitialization after a successfully stopped
-device. The failed packet is not retransmitted. Storage requests are never
-automatically retried because a write may already have reached the disk.
+device. The failed packet is not retransmitted. Failed storage writes are
+never automatically retried because they may already have reached the disk.
 An explicit AFS mount reinitializes the block device when necessary and
 revalidates the volume and journal before accepting further writes.
 
@@ -86,3 +98,11 @@ requires both an observed MSI-X interrupt and receipt of the frame for
 modern and transitional devices. It also checks modern devices with MSI-X
 disabled, legacy polling, interrupt delivery after a driver reset, and
 fallback after an injected vector-assignment rejection.
+
+`make virtio-prefetch-qemu-test` checks read-ahead, cache reuse and file
+replacement under BIOS and UEFI with modern, transitional, legacy and
+MSI-X-disabled block devices. The modern cases require an observed block
+MSI-X completion. A separate test build simulates rejection of the MSI-X
+assignment and verifies the polling fallback. It also injects a failed
+speculative read and checks that foreground reads continue. The test uses
+disposable AFS images and verifies the written file bytes on the host.

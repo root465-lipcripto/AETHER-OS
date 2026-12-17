@@ -73,7 +73,7 @@ static void serial_init(void) {
     outb(UART_COM1 + 4u, 0x0bu);
 }
 
-#if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
+#if AETHER_TEST_AFS_MOUNT == 0 && (AETHER_TEST_VIRTIO_BLK == 0 || AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4)
 static enum aether_ioapic_result timer_init(void) {
     /* Remap the PIC; enable PIT, PS/2 keyboard when present, and COM1 RX. */
     __asm__ volatile("cli" ::: "memory");
@@ -238,6 +238,7 @@ extern uintptr_t aether_keyboard_link_address[];
 extern uintptr_t aether_mouse_link_address[];
 extern uintptr_t aether_lapic_link_addresses[];
 extern uintptr_t aether_virtio_net_link_address[];
+extern uintptr_t aether_virtio_blk_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -347,6 +348,13 @@ void aether_install_exceptions(void) {
         .offset_low = (uint16_t)net_irq_address, .selector = 0x08u,
         .attributes = 0x8eu, .offset_middle = (uint16_t)(net_irq_address >> 16),
         .offset_high = (uint32_t)(net_irq_address >> 32)
+    };
+    uintptr_t blk_irq_address = image_base +
+        (aether_virtio_blk_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[AETHER_VIRTIO_BLK_VECTOR] = (struct aether_idt_gate){
+        .offset_low = (uint16_t)blk_irq_address, .selector = 0x08u,
+        .attributes = 0x8eu, .offset_middle = (uint16_t)(blk_irq_address >> 16),
+        .offset_high = (uint32_t)(blk_irq_address >> 32)
     };
 
     uintptr_t syscall_address = image_base +
@@ -473,10 +481,38 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+#if AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4
+void aether_blk_test_cache_hit(void) {
+    static bool observed;
+    if (!observed) {
+        serial_puts("AETHER VIRTIO BLOCK PREFETCH CACHE HIT\n");
+        observed = true;
+    }
+}
+#endif
+
+#if AETHER_TEST_VIRTIO_BLK == 4
+void aether_blk_test_fallback(void) {
+    serial_puts("AETHER VIRTIO BLOCK MSI-X FALLBACK PASS\n");
+}
+void aether_blk_test_prefetch_error(void) {
+    serial_puts("AETHER VIRTIO BLOCK PREFETCH ERROR INJECTED\n");
+}
+#endif
+
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
     /* A spurious APIC interrupt has no in-service bit to acknowledge. */
     if (frame->vector == AETHER_LAPIC_SPURIOUS_VECTOR) return (uint64_t)(uintptr_t)frame;
+    if (frame->vector == AETHER_VIRTIO_BLK_VECTOR) {
+        static bool observed;
+        if (aether_virtio_blk_handle_irq() && !observed) {
+            serial_puts("AETHER VirtIO block MSI-X completion observed\n");
+            observed = true;
+        }
+        aether_lapic_eoi();
+        return (uint64_t)(uintptr_t)frame;
+    }
     if (frame->vector == AETHER_VIRTIO_NET_VECTOR) {
         static bool observed;
         if (aether_virtio_net_handle_irq()) {
@@ -683,7 +719,7 @@ static bool task_selftest(void) {
     return aether_task_test_passed();
 }
 
-#if AETHER_TEST_AFS_MOUNT != 2 && AETHER_TEST_VIRTIO_BLK == 0
+#if AETHER_TEST_AFS_MOUNT != 2 && (AETHER_TEST_VIRTIO_BLK == 0 || AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4)
 static bool run_loaded_aex_tasks(bool verify_selftest) {
     ring3_active_space = aether_task_address_space();
     ring3_test_active = 0;
@@ -1267,7 +1303,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
             serial_puts("AETHER VIRTIO BLOCK RECOVERY PASS\n");
 #endif
 #endif
-#if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
+#if AETHER_TEST_AFS_MOUNT == 0 && (AETHER_TEST_VIRTIO_BLK == 0 || AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4)
             bool block_ready = aether_virtio_blk_init();
             if (block_ready)
                 serial_puts(aether_virtio_blk_modern() ? "VirtIO block transport: PCI modern\n" :

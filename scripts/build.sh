@@ -55,8 +55,8 @@ if [[ "$TEST_BIOS_PADDING" == 1 ]]; then
 elif [[ "$TEST_BIOS_PADDING" != 0 ]]; then
     echo "AETHER_TEST_BIOS_PADDING must be 0 or 1" >&2; exit 1
 fi
-if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 && "$TEST_VIRTIO_BLK" != 2 ]]; then
-    echo "AETHER_TEST_VIRTIO_BLK must be 0, 1 or 2" >&2; exit 1
+if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 && "$TEST_VIRTIO_BLK" != 2 && "$TEST_VIRTIO_BLK" != 3 && "$TEST_VIRTIO_BLK" != 4 ]]; then
+    echo "AETHER_TEST_VIRTIO_BLK must be 0, 1, 2, 3 or 4" >&2; exit 1
 fi
 if [[ "$TEST_VIRTIO_NET" != 0 && "$TEST_VIRTIO_NET" != 1 && "$TEST_VIRTIO_NET" != 2 && "$TEST_VIRTIO_NET" != 3 && "$TEST_VIRTIO_NET" != 4 ]]; then
     echo "AETHER_TEST_VIRTIO_NET must be 0, 1, 2, 3 or 4" >&2; exit 1
