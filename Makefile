@@ -430,3 +430,12 @@ system-disk-4k: desktop-image
 
 system-disk-4k-qemu-test: system-disk-4k
 	python3 scripts/test-system-disk-4k-qemu.py
+
+.PHONY: afs-rename-qemu-test
+afs-rename-qemu-test: build uefi-build
+	python3 scripts/test-afs-rename-qemu.py
+
+.PHONY: afs-rename-fault-test
+afs-rename-fault-test:
+	mkdir -p build
+	python3 scripts/test-afs-rename-qemu.py --fault

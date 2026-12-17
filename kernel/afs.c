@@ -205,7 +205,7 @@ struct afs_write_plan {
     char name[57];
     uint64_t size, needed, new_start;
     uint32_t name_length, entry_count, entry_offset, inode_id;
-    bool is_new;
+    bool is_new, rename;
 };
 
 #define AFS_ASYNC_WRITE_MAX 65536u
@@ -311,11 +311,30 @@ static bool prepare_write(const char *name, const void *data, uint64_t size,
     plan->entry_offset = entry_offset;
     plan->inode_id = inode_id;
     plan->is_new = is_new;
+    plan->rename = false;
     for (uint32_t i = 0; i <= name_length; ++i) plan->name[i] = name[i];
     return true;
 }
 
 static bool stage_metadata(const struct afs_write_plan *plan, uint32_t *count_out) {
+    if (plan->rename) {
+        ++filesystem_generation;
+        for (uint32_t i = 0; i < AFS_BLOCK_SIZE; ++i) scratch[i] = cached_directory[i];
+        uint32_t at = plan->entry_offset;
+        scratch[at + 5u] = (uint8_t)plan->name_length;
+        for (uint32_t i = 0; i < 56u; ++i)
+            scratch[at + 8u + i] = i < plan->name_length ? (uint8_t)plan->name[i] : 0;
+        set32(scratch + AFS_CRC_DIR_OFFSET, 0);
+        set32(scratch + AFS_CRC_DIR_OFFSET,
+              crc32(scratch, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u));
+        stage_block(0, mounted_root_dir, scratch);
+        /* Keep the superblocks last, as required by publish_metadata. */
+        stage_block(1, 0, superblock);
+        stage_block(2, mounted_backup, superblock);
+        if (!validate_metadata(3)) return false;
+        *count_out = 3;
+        return true;
+    }
     const char *name = plan->name;
     uint64_t size = plan->size, needed = plan->needed, new_start = plan->new_start;
     uint32_t name_length = plan->name_length, entry_count = plan->entry_count;
@@ -404,6 +423,61 @@ static bool finish_write(const struct afs_write_plan *plan) {
     return true;
 }
 
+/* Return errno-compatible failures before touching the journal. */
+static int prepare_rename(const char *source, const char *destination,
+                          struct afs_write_plan *plan) {
+    if (!mounted || !mounted_journaled || !aether_block_flush_supported()) return -5;
+    if (!source || !destination) return -22;
+    uint32_t lengths[2] = {0, 0};
+    const char *names[2] = {source, destination};
+    for (unsigned n = 0; n < 2; ++n) {
+        while (lengths[n] <= 56u && names[n][lengths[n]]) {
+            if (names[n][lengths[n]] == '/') return -22;
+            ++lengths[n];
+        }
+        if (!lengths[n] || lengths[n] > 56u ||
+            (lengths[n] == 1 && names[n][0] == '.') ||
+            (lengths[n] == 2 && names[n][0] == '.' && names[n][1] == '.')) return -22;
+    }
+    if (!bytes_equal(cached_directory, directory_magic, sizeof(directory_magic)) ||
+        crc32(cached_directory, AFS_BLOCK_SIZE, AFS_CRC_DIR_OFFSET, AFS_CRC_DIR_OFFSET + 4u) !=
+            get32(cached_directory + AFS_CRC_DIR_OFFSET)) return -5;
+    uint32_t count = get32(cached_directory + 8), source_offset = 0;
+    if (count < 2 || count > 63) return -5;
+    bool destination_exists = false;
+    for (uint32_t i = 2; i < count; ++i) {
+        uint32_t at = 64u + i * 64u;
+        uint32_t length = cached_directory[at + 5u];
+        if (length == lengths[0] &&
+            bytes_equal(cached_directory + at + 8u, (const uint8_t *)source, length))
+            source_offset = at;
+        if (length == lengths[1] &&
+            bytes_equal(cached_directory + at + 8u, (const uint8_t *)destination, length))
+            destination_exists = true;
+    }
+    if (!source_offset) return -2;
+    if (destination_exists) return -17;
+    uint64_t size, start, blocks;
+    if (!load_file_inode(get32(cached_directory + source_offset), &size, &start, &blocks)) return -5;
+    for (uint64_t i = 0; i < mounted_bitmap_blocks * AFS_BLOCK_SIZE; ++i)
+        transaction_bitmap[i] = allocation_bitmap[i];
+    plan->size = plan->needed = plan->new_start = 0;
+    plan->entry_offset = source_offset;
+    plan->name_length = lengths[1];
+    plan->is_new = false;
+    plan->rename = true;
+    for (uint32_t i = 0; i <= lengths[1]; ++i) plan->name[i] = destination[i];
+    return 0;
+}
+
+int aether_afs_file_rename(const char *source, const char *destination) {
+    struct afs_write_plan plan;
+    if (write_operation.owner) return -5;
+    int result = prepare_rename(source, destination, &plan);
+    if (result) return result;
+    return finish_write(&plan) ? 0 : -5;
+}
+
 
 bool aether_afs_file_write(const char *name, const void *data, uint64_t size) {
     struct afs_write_plan plan;
@@ -438,6 +512,18 @@ bool aether_afs_write_begin(uint64_t owner, const char *name, const void *data, 
     write_operation.phase = WRITE_DATA;
     write_operation.submitted = write_operation.journal_started = write_operation.detached = false;
     return true;
+}
+
+int aether_afs_rename_begin(uint64_t owner, const char *source, const char *destination) {
+    if (!owner || owner == AFS_RECOVERY_OWNER || write_operation.owner) return -5;
+    int result = prepare_rename(source, destination, &write_operation.plan);
+    if (result) return result;
+    write_operation.owner = owner;
+    write_operation.progress = 0;
+    write_operation.chunk = write_operation.count = write_operation.index = 0;
+    write_operation.phase = WRITE_DATA;
+    write_operation.submitted = write_operation.journal_started = write_operation.detached = false;
+    return 0;
 }
 
 static void abort_write(uint64_t owner) {

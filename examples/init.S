@@ -76,6 +76,14 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Llist
+    cmpq $8, %r14
+    jb .Lcheck_exit
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movabsq $0x0000000100050000 + (cmd_rename_prefix - data_start), %rsi
+    movq $7, %rcx
+    repe cmpsb
+    je .Lrename
+.Lcheck_exit:
     movq $4, %rdx
     movabsq $0x0000000100050000 + (cmd_exit - data_start), %rsi
     call .Lmatches
@@ -140,6 +148,41 @@ _start:
 .Lunknown:
     movabsq $0x0000000100050000 + (unknown_msg - data_start), %rdi
     movq $(unknown_end - unknown_msg), %rsi
+    call .Lwrite
+    jmp .Lprompt
+
+/* The shell accepts two space-free root names. The kernel validates both. */
+.Lrename:
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    addq $7, %rdi
+    movq $7, %rcx
+.Lrename_scan:
+    cmpq %r14, %rcx
+    jae .Lrename_failed
+    cmpb $32, -7(%rdi,%rcx)
+    je .Lrename_split
+    incq %rcx
+    jmp .Lrename_scan
+.Lrename_split:
+    movq %rcx, %rsi
+    subq $7, %rsi
+    jz .Lrename_failed
+    leaq 1(%rdi,%rsi), %rdx
+    movq %r14, %r10
+    subq %rcx, %r10
+    decq %r10
+    jz .Lrename_failed
+    movq $46, %rax
+    int $0x80
+    testq %rax, %rax
+    js .Lrename_failed
+    movabsq $0x0000000100050000 + (rename_ok - data_start), %rdi
+    movq $(rename_ok_end - rename_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lrename_failed:
+    movabsq $0x0000000100050000 + (rename_error - data_start), %rdi
+    movq $(rename_error_end - rename_error), %rsi
     call .Lwrite
     jmp .Lprompt
 
@@ -1199,6 +1242,14 @@ cmd_exit:
 cmd_exit_end:
 cmd_cat_prefix:
 .ascii "cat "
+cmd_rename_prefix:
+.ascii "rename "
+rename_ok:
+.ascii "file renamed\n"
+rename_ok_end:
+rename_error:
+.ascii "rename failed\n"
+rename_error_end:
 cat_error:
 .ascii "cat failed\n"
 cat_error_end:
@@ -1218,7 +1269,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE rename OLD NEW run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "

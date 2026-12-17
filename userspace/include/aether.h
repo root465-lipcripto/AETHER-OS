@@ -54,6 +54,7 @@
 #define AETHER_SYS_TLS_GET 43u
 #define AETHER_SYS_CLOCK_UTC 44u
 #define AETHER_SYS_NET_WAIT 45u
+#define AETHER_SYS_AFS_RENAME 46u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
 #define AETHER_TASK_ARGS_MAX 8u
@@ -89,6 +90,7 @@ _Static_assert(sizeof(struct aether_task_file_cap) == 64u, "AEX capability ABI s
 #define AETHER_E2BIG 7
 #define AETHER_EPERM 1
 #define AETHER_ENOENT 2
+#define AETHER_EEXIST 17
 
 struct aether_mouse_event {
     int16_t delta_x;

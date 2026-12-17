@@ -87,3 +87,26 @@ changes to the image while mounted are unsupported.
 metadata operations issue no reads after mounting, updates in multiple inode
 blocks, and remount after a failed mount attempt. Mount and recovery still
 perform synchronous device I/O.
+
+## Renaming root files
+
+`AFS_RENAME` changes the name of an existing root entry. It preserves the
+inode, extent and file contents. Both names require write authority. The
+destination must not exist, including when it equals the source. The operation
+does not move directories or replace existing files.
+
+The directory block and both superblocks participate in one journal
+transaction. The kernel publishes the cached directory after the final flush.
+As with writes, an error after the prepared record can leave the outcome
+uncertain until the next filesystem operation replays the journal.
+
+The initial shell accepts `rename OLD NEW` for names without spaces.
+`make afs-rename-qemu-test` checks BIOS and UEFI boots, scoped permissions,
+invalid names, collisions, the shell command and persistence across reboots.
+The host verifies the resulting AFS images. Physical power-loss behavior
+remains untested.
+
+`make afs-rename-fault-test` injects failures while writing the journal
+payload and while applying the first home block. It checks that the first
+case leaves the source available for retry and that the second replays the
+prepared record. Both cases run under BIOS and UEFI.
