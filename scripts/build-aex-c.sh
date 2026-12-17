@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ $# -ne 3 ]]; then
-    echo "usage: $0 SOURCE.c OUTPUT.aex IMAGE_NAME" >&2
+if [[ $# -lt 3 ]]; then
+    echo "usage: $0 SOURCE.c OUTPUT.aex IMAGE_NAME [LIBRARY.c ...]" >&2
     exit 2
 fi
 source_file="$1"
 output_file="$2"
 image_name="$3"
+shift 3
 build_dir="$(dirname -- "$output_file")"
 mkdir -p "$build_dir"
 stem="$build_dir/$(basename -- "$output_file" .aex)"
 
-gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin \
+compile_flags=(-m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
-    -fno-unwind-tables -fno-ident -mno-red-zone -mcmodel=large -nostdlib \
-    -I "$ROOT/userspace" -c "$source_file" -o "$stem.o"
+    -fno-unwind-tables -fno-ident -mno-red-zone -mgeneral-regs-only -mcmodel=large -nostdlib \
+    -I "$ROOT/userspace" -I "$ROOT/kernel")
+gcc "${compile_flags[@]}" -c "$source_file" -o "$stem.o"
+library_objects=()
+for library in "$@"; do
+    object="$stem-lib-${#library_objects[@]}.o"
+    gcc "${compile_flags[@]}" -c "$library" -o "$object"
+    library_objects+=("$object")
+done
 as --64 -o "$stem-crt0.o" "$ROOT/userspace/crt0.S"
 ld -m elf_x86_64 -nostdlib --no-undefined --build-id=none \
-    -T "$ROOT/userspace/aex.ld" -o "$stem.elf" "$stem-crt0.o" "$stem.o"
+    -T "$ROOT/userspace/aex.ld" -o "$stem.elf" "$stem-crt0.o" "$stem.o" "${library_objects[@]}"
 objcopy -O binary --only-section=.text "$stem.elf" "$stem.code"
 objcopy -O binary --only-section=.data "$stem.elf" "$stem.data"
 bss_size="$(python3 - "$stem.elf" <<'PY'

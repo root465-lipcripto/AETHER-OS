@@ -9,12 +9,12 @@ TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
 TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
-PAYLOAD_SECTORS=136
+TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
+PAYLOAD_SECTORS=200
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
 KERNEL_PAYLOAD_OFFSET=$STAGE2_CAPACITY
 KERNEL_CAPACITY=$((PAYLOAD_BYTES - KERNEL_PAYLOAD_OFFSET))
-if [[ "$KERNEL_CAPACITY" -gt 65535 ]]; then KERNEL_CAPACITY=65535; fi
 mkdir -p "$BUILD"
 
 for tool in as ld objcopy; do
@@ -34,6 +34,13 @@ as --64 -o "$BUILD/kernel-entry.o" "$ROOT/kernel/entry.S"
 as --64 -o "$BUILD/kernel-interrupts.o" "$ROOT/kernel/interrupts.S"
 as --64 -o "$BUILD/kernel-user-test.o" "$ROOT/kernel/user_test.S"
 as --64 -o "$BUILD/kernel-task-test.o" "$ROOT/kernel/task_test.S"
+padding_object=()
+if [[ "$TEST_BIOS_PADDING" == 1 ]]; then
+    as --64 -o "$BUILD/kernel-bios-padding.o" "$ROOT/tests/bios-kernel-padding.S"
+    padding_object+=("$BUILD/kernel-bios-padding.o")
+elif [[ "$TEST_BIOS_PADDING" != 0 ]]; then
+    echo "AETHER_TEST_BIOS_PADDING must be 0 or 1" >&2; exit 1
+fi
 if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 ]]; then
     echo "AETHER_TEST_VIRTIO_BLK must be 0 or 1" >&2; exit 1
 fi
@@ -78,6 +85,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-net-packet.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/ipv6_packet.c" \
+    -o "$BUILD/kernel-ipv6-packet.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
     -nostdlib -c "$ROOT/kernel/task.c" \
     -o "$BUILD/kernel-task.o"
@@ -119,11 +130,11 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-task-test.o" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
-    "$BUILD/kernel-net-packet.o" \
+    "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
-    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o"
+    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"
@@ -142,7 +153,9 @@ fi
 as --32 "${stage2_test_symbols[@]}" --defsym KERNEL_SIZE="$kernel_size" \
     --defsym KERNEL_PAYLOAD_PHYS="$((0x8000 + KERNEL_PAYLOAD_OFFSET))" \
     --defsym KERNEL_PAYLOAD_SEGMENT="$((0x800 + KERNEL_PAYLOAD_OFFSET / 16))" \
-    --defsym KERNEL_HEADER_OFFSET="$kernel_header_offset" \
+    --defsym KERNEL_HEADER_SEGMENT="$((0x800 + KERNEL_PAYLOAD_OFFSET / 16 + kernel_header_offset / 16))" \
+    --defsym KERNEL_HEADER_OFFSET="$((kernel_header_offset % 16))" \
+    --defsym KERNEL_HEADER_FILE_OFFSET="$kernel_header_offset" \
     --defsym KERNEL_MEMORY_SIZE="$kernel_memory_size" \
     -o "$BUILD/stage2.o" "$ROOT/boot/stage2.S"
 ld -m elf_i386 -T "$ROOT/boot/stage2.ld" --oformat binary -o "$BUILD/stage2.raw" "$BUILD/stage2.o"
@@ -152,7 +165,7 @@ if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then
     exit 1
 fi
 
-# Stage 1 reads one fixed 136-sector payload in three bounded transfers.
+# Stage 1 reads the fixed payload in four bounded transfers.
 # Stage 2 reserves 8 sectors and the remaining sectors carry the kernel image.
 truncate -s "$PAYLOAD_BYTES" "$BUILD/stage2.bin"
 dd if="$BUILD/stage2.raw" of="$BUILD/stage2.bin" conv=notrunc status=none
@@ -161,17 +174,17 @@ printf '%s\n' "$KERNEL_PAYLOAD_OFFSET" > "$BUILD/kernel-payload-offset.txt"
 image="$BUILD/AETHER.img"
 cat "$BUILD/boot.bin" "$BUILD/stage2.bin" > "$image"
 
-python3 - "$image" "$BUILD/kernel.bin" "$BUILD/kernel-payload-offset.txt" <<'PY'
+python3 - "$image" "$BUILD/kernel.bin" "$BUILD/kernel-payload-offset.txt" "$PAYLOAD_SECTORS" <<'PY'
 from pathlib import Path
 import sys
 image = Path(sys.argv[1]).read_bytes()
 kernel = Path(sys.argv[2]).read_bytes()
 offset = int(Path(sys.argv[3]).read_text())
-assert len(image) == (1 + 136) * 512, "unexpected image length"
+assert len(image) == (1 + int(sys.argv[4])) * 512, "unexpected image length"
 assert image[510:512] == b"\x55\xaa", "missing BIOS boot signature"
 assert image[512:512 + offset].rstrip(b"\0") != b"", "stage 2 is empty"
 assert image[512 + offset:512 + offset + len(kernel)] == kernel, "embedded kernel payload mismatch"
-print("Image layout OK: 1 boot sector + 136 payload sectors (stage 2 + embedded kernel)")
+print(f"Image layout OK: 1 boot sector + {sys.argv[4]} payload sectors (stage 2 + embedded kernel)")
 PY
 
 printf 'Built %s (%s bytes; kernel %s bytes)\n' "$image" "$(stat -c %s "$image")" "$kernel_size"

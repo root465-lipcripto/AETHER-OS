@@ -62,7 +62,14 @@ _start:
     movabsq $0x0000000100050000 + (cmd_start_read_prefix - data_start), %rsi
     call .Lstarts_with_start_read
     testq %rax, %rax
-    jnz .Lstart_read
+    jz .Lcheck_start_net
+    movl $1, %r12d
+    jmp .Lstart
+.Lcheck_start_net:
+    movabsq $0x0000000100050000 + (cmd_start_net_prefix - data_start), %rsi
+    call .Lstarts_with_start_net
+    testq %rax, %rax
+    jnz .Lstart_net
     movq $4, %rdx
     movabsq $0x0000000100050000 + (cmd_wait - data_start), %rsi
     call .Lmatches
@@ -183,6 +190,9 @@ _start:
 .Lstart_read:
     movl $1, %r12d
     jmp .Lstart
+.Lstart_net:
+    movl $2, %r12d
+    jmp .Lstart
 .Lstart:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %ecx
@@ -191,10 +201,19 @@ _start:
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
-    movabsq $0x000000010005010b, %rdi
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     movq %r14, %rsi
+    cmpl $2, %r12d
+    jne .Lstart_read_rights
+    addq $10, %rdi
+    subq $10, %rsi
+    movq $8, %rdx
+    jmp .Lstart_create_rights
+.Lstart_read_rights:
+    addq $11, %rdi
     subq $11, %rsi
     movq $1, %rdx
+.Lstart_create_rights:
     int $0x80
     jmp .Lstart_created
 .Lstart_without_rights:
@@ -612,6 +631,15 @@ _start:
     jne .Lno_match
     movq $1, %rax
     ret
+.Lstarts_with_start_net:
+    cmpq $10, %r14
+    jb .Lno_match
+    movabsq $0x0000000100050100, %rdi
+    movq $10, %rcx
+    repe cmpsb
+    jne .Lno_match
+    movq $1, %rax
+    ret
 .Lstarts_with_wait:
     cmpq $6, %r14
     jne .Lno_match
@@ -745,7 +773,7 @@ prompt:
 .ascii "aether> "
 prompt_end:
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE start-read FILE status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE status reap wait N stop N exit\n"
 help_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
@@ -789,6 +817,8 @@ cmd_start_prefix:
 .ascii "start "
 cmd_start_read_prefix:
 .ascii "start-read "
+cmd_start_net_prefix:
+.ascii "start-net "
 cmd_wait:
 .ascii "wait"
 cmd_wait_prefix:

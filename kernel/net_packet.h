@@ -7,6 +7,8 @@
 
 #define AETHER_ETHERNET_HEADER_SIZE 14u
 #define AETHER_ETHERNET_TYPE_IPV4 0x0800u
+#define AETHER_ETHERNET_TYPE_IPV6 0x86ddu
+#define AETHER_IPV6_MAX_EXTENSIONS 8u
 
 struct aether_ethernet_frame {
     const uint8_t *destination;
@@ -29,11 +31,31 @@ struct aether_ipv4_packet {
     size_t payload_length;
 };
 
+struct aether_ipv6_packet {
+    uint8_t source[16];
+    uint8_t destination[16];
+    uint32_t flow_label;
+    uint32_t fragment_id;
+    uint16_t fragment_offset;
+    uint8_t traffic_class;
+    uint8_t hop_limit;
+    uint8_t next_header;
+    uint8_t extension_count;
+    bool fragmented;
+    bool more_fragments;
+    bool upper_layer_available;
+    const uint8_t *payload;
+    size_t payload_length;
+};
+
 bool aether_ethernet_parse(const void *frame, size_t frame_length,
                            struct aether_ethernet_frame *frame_out);
 uint16_t aether_internet_checksum(const void *data, size_t length);
 bool aether_ipv4_parse(const struct aether_ethernet_frame *frame,
                        struct aether_ipv4_packet *packet_out);
 bool aether_net_packet_test(void);
+bool aether_ipv6_parse(const struct aether_ethernet_frame *frame,
+                       struct aether_ipv6_packet *packet_out);
+bool aether_ipv6_packet_test(void);
 
 #endif

@@ -88,7 +88,7 @@ _start:
     movq $13, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
-    movq $8, %rdx /* Unknown rights bits must be rejected. */
+    movq $16, %rdx /* Unknown rights bits must be rejected. */
     int $0x80
     cmpq $-22, %rax
     jne .Lspawn_fail_9
@@ -132,10 +132,11 @@ _start:
     movq $2, %rax
     int $0x80
 
+    subq $16, %rsp /* Writable, task-owned IPC receive buffer. */
 .Lspawn_receive:
     /* Wait until the nested authorized executable has also returned. */
     movq $4, %rax
-    movabsq $0x0000000100071000, %rdi
+    movq %rsp, %rdi
     movq $8, %rsi
     int $0x80
     cmpq $-11, %rax
@@ -143,7 +144,7 @@ _start:
     cmpq $8, %rax
     jne .Lspawn_fail_8
     movabsq $0x6b6f2d646c696863, %rax /* "child-ok" */
-    movabsq $0x0000000100071000, %r14
+    movq %rsp, %r14
     cmpq %rax, (%r14)
     jne .Lspawn_fail_8
     jmp .Lspawn_receive_done

@@ -303,6 +303,7 @@ bool aether_virtio_net_test(void) {
     if (!aether_virtio_net_transmit(tx_frame, sizeof(tx_frame))) return false;
     uint8_t frame[AETHER_NET_MAX_FRAME_SIZE];
     size_t length = 0;
+    bool ipv4_received = false;
     for (uint32_t spin = 0; spin < 1000000000u; ++spin) {
         if (!aether_virtio_net_receive(frame, sizeof(frame), &length)) continue;
         struct aether_ethernet_frame ethernet;
@@ -315,7 +316,23 @@ bool aether_virtio_net_test(void) {
             ipv4.payload[3] != 'H' || ipv4.payload[4] != 'E' ||
             ipv4.payload[5] != 'R' || ipv4.payload[6] != '-' ||
             ipv4.payload[7] != 'R' || ipv4.payload[8] != 'X') continue;
-        return true;
+        ipv4_received = true;
+        break;
+    }
+    if (!ipv4_received) return false;
+    for (uint32_t spin = 0; spin < 1000000000u; ++spin) {
+        if (!aether_virtio_net_receive(frame, sizeof(frame), &length)) continue;
+        struct aether_ethernet_frame ethernet;
+        struct aether_ipv6_packet ipv6;
+        if (!aether_ethernet_parse(frame, length, &ethernet) ||
+            !aether_ipv6_parse(&ethernet, &ipv6) || !ipv6.upper_layer_available ||
+            ipv6.next_header != 253u || ipv6.extension_count != 1u ||
+            ipv6.payload_length != 10u) continue;
+        static const uint8_t expected[] = "AETHER6-RX";
+        bool matches = true;
+        for (uint32_t i = 0; i < 10u; ++i)
+            if (ipv6.payload[i] != expected[i]) matches = false;
+        if (matches) return true;
     }
     return false;
 }

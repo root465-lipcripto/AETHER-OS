@@ -1,0 +1,29 @@
+# Networking
+
+AETHER currently supports a polling driver for the transitional VirtIO-net PCI device and a raw Ethernet interface for trusted AEX tasks. The interface uses one shared receive queue. `start-net FILE` grants the network right to a child from the initial shell. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for limits and errors.
+
+## Packet parsing
+
+The Ethernet parser recognizes the 14-byte Ethernet II header. VLAN tags are not decoded. The IPv4 parser checks header length, total length, and header checksum, and exposes fragment metadata without reassembly.
+
+The IPv6 parser follows the base header and structurally walks Hop-by-Hop Options, Destination Options, Routing, and Fragment headers in their wire order. It checks lengths, option boundaries, fragment alignment and size, and limits the chain to eight extension headers. It treats AH and ESP as opaque. It reports the upper layer as unavailable for incomplete fragments, routing headers with segments left, protected headers, and No Next Header. Ethernet padding beyond the IPv6 payload length is ignored. Jumbograms are unsupported.
+
+Parsing does not process option actions, authenticate packets, perform routing, or validate transport headers. The optional control service handles a limited subset of Neighbor Discovery and ICMPv6. IPv6 address configuration, fragment reassembly, and transport sockets remain to be implemented. A caller must complete the relevant protocol processing before delivering a packet to a transport.
+
+The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and the Hop-by-Hop processing considerations in [RFC 9673](https://www.rfc-editor.org/rfc/rfc9673/). The QEMU test injects an IPv6 packet with a Hop-by-Hop header and an experimental next-header value. It verifies reception and parsing on BIOS and UEFI. Host tests cover malformed lengths, extension limits, fragments, and opaque headers.
+
+## IPv6 control service
+
+The optional `ipv6-control` AEX service handles ICMPv6 Echo Requests addressed to its link-local address and answers Neighbor Solicitations for that address. It validates the ICMPv6 checksum, destination, hop limit for Neighbor Discovery, and option lengths. It sends a Neighbor Advertisement to the sender or to the all-nodes multicast address for an unspecified source. It does not process extension headers, maintain a neighbor cache, send solicitations, perform address selection, or implement router discovery. The address is derived from the interface MAC using a modified EUI-64 identifier for reproducible lab use. Address generation, duplicate address detection, and lifetime management still need a production design.
+
+Build the service with the shared packet code and place the AEX in an AFS volume alongside `init.aex`.
+
+```sh
+scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
+  ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c
+python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
+```
+
+Run `start-net ipv6-control.aex` in the shell with a legacy VirtIO-net device attached. The service consumes the shared receive queue, so only one consumer should run at a time. Stop it with the shell's `stop N` command. The test harness creates its own disposable volume and starts the service automatically.
+
+`make ipv6-control-test` exercises valid and malformed control packets on the host. `make virtio-net-test` checks Neighbor Advertisement, Echo Reply, and the all-nodes response using independently constructed packets and checksum verification on BIOS and UEFI. The control messages follow [RFC 4443](https://www.rfc-editor.org/rfc/rfc4443/) and [RFC 4861](https://www.rfc-editor.org/rfc/rfc4861/). Ethernet address mapping follows [RFC 2464](https://www.rfc-editor.org/rfc/rfc2464/).

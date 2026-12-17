@@ -9,6 +9,8 @@
 #include "heap.h"
 #include "memory.h"
 #include "syscall.h"
+#include "net_packet.h"
+#include "virtio_net.h"
 #include <stddef.h>
 
 #define TASK_COUNT 8u
@@ -77,6 +79,7 @@ struct task_control {
     int32_t graphics_y;
     bool graphics_visible;
     uint32_t afs_rights;
+    bool network_right;
     uint32_t afs_file_cap_count;
     struct aether_task_file_cap afs_file_caps[TASK_FILE_CAPS_MAX];
     bool executable;
@@ -459,6 +462,7 @@ bool aether_task_prepare(void) {
 
 static int64_t load_aex_task(const char *name, uint64_t parent_handle,
                              uint32_t afs_rights,
+                             bool network_right,
                              const struct aether_task_file_cap *file_caps,
                              uint32_t file_cap_count,
                              uint64_t *handle_out) {
@@ -498,6 +502,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     task->handle = ++next_aex_handle;
     task->parent_handle = parent_handle;
     task->afs_rights = afs_rights;
+    task->network_right = network_right;
     task->afs_file_cap_count = file_cap_count;
     for (uint32_t i = 0; i < file_cap_count; ++i)
         task->afs_file_caps[i] = file_caps[i];
@@ -582,7 +587,7 @@ fail:
 bool aether_task_load_aex(const char *name) {
     uint64_t ignored_handle = 0;
     return load_aex_task(name, 0, AETHER_TASK_RIGHT_AFS_ALL,
-                         0, 0, &ignored_handle) == 0;
+                         true, 0, 0, &ignored_handle) == 0;
 }
 
 bool aether_task_start_loaded(void) {
@@ -1030,6 +1035,86 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return frame;
     }
+    case AETHER_SYSCALL_NET_GET_MAC: {
+        if (!current->network_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+        } else if (!aether_virtio_net_ready()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+        } else if (!user_range(current, frame->rdi, 6u, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else {
+            uint8_t mac[6];
+            if (!aether_virtio_net_mac(mac)) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            } else {
+                volatile uint8_t *target = (volatile uint8_t *)(uintptr_t)frame->rdi;
+                for (uint32_t i = 0; i < sizeof(mac); ++i) target[i] = mac[i];
+                frame->rax = 0;
+            }
+        }
+        return frame;
+    }
+    case AETHER_SYSCALL_NET_FRAME_SEND: {
+        uint64_t length = frame->rsi;
+        if (!current->network_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+        } else if (!aether_virtio_net_ready()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+        } else if (length < AETHER_ETHERNET_HEADER_SIZE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (length > AETHER_SYSCALL_MAX_NET_FRAME) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        } else if (!user_range(current, frame->rdi, length, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (!aether_virtio_net_transmit(
+                       (const void *)(uintptr_t)frame->rdi, (size_t)length)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+        } else {
+            frame->rax = length;
+        }
+        return frame;
+    }
+    case AETHER_SYSCALL_NET_FRAME_RECEIVE: {
+        uint64_t capacity = frame->rsi;
+        if (!current->network_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+        } else if (!aether_virtio_net_ready()) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+        } else if (capacity > AETHER_SYSCALL_MAX_NET_FRAME) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        } else if (capacity == 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (!user_range(current, frame->rdi, capacity, true) ||
+                   !user_range(current, frame->rdx, sizeof(uint64_t), true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (frame->rdx < frame->rdi + capacity &&
+                   frame->rdi < frame->rdx + sizeof(uint64_t)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else {
+            uint8_t received[AETHER_SYSCALL_MAX_NET_FRAME];
+            size_t received_length = 0;
+            if (!aether_virtio_net_receive(received, sizeof(received),
+                                           &received_length)) {
+                frame->rax = aether_virtio_net_ready() ?
+                    (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN :
+                    (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            } else if (received_length > capacity) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            } else {
+                volatile uint8_t *target = (volatile uint8_t *)(uintptr_t)frame->rdi;
+                for (size_t i = 0; i < received_length; ++i)
+                    target[i] = received[i];
+                uint64_t length_value = received_length;
+                volatile uint8_t *length_target =
+                    (volatile uint8_t *)(uintptr_t)frame->rdx;
+                const uint8_t *length_source = (const uint8_t *)&length_value;
+                for (size_t i = 0; i < sizeof(length_value); ++i)
+                    length_target[i] = length_source[i];
+                frame->rax = received_length;
+            }
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_EXIT:
         task_record_exit(current, frame->rdi);
         return switch_to(select_next());
@@ -1151,25 +1236,30 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         uint32_t child_afs_rights = 0;
+        bool child_network_right = false;
         struct aether_task_file_cap child_file_caps[TASK_FILE_CAPS_MAX];
         uint32_t child_file_cap_count = 0;
         if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS) {
-            if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_AFS_ALL)) != 0) {
+            if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_ALL)) != 0) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
                 return frame;
             }
-            child_afs_rights = (uint32_t)frame->rdx;
-            if ((child_afs_rights & ~current->afs_rights) != 0) {
+            child_afs_rights = (uint32_t)frame->rdx & AETHER_TASK_RIGHT_AFS_ALL;
+            child_network_right = (frame->rdx & AETHER_TASK_RIGHT_NET) != 0;
+            if ((child_afs_rights & ~current->afs_rights) != 0 ||
+                (child_network_right && !current->network_right)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
         } else if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS) {
-            if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_AFS_ALL)) != 0) {
+            if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_ALL)) != 0) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
                 return frame;
             }
-            child_afs_rights = (uint32_t)frame->rdx;
-            if ((child_afs_rights & ~current->afs_rights) != 0) {
+            child_afs_rights = (uint32_t)frame->rdx & AETHER_TASK_RIGHT_AFS_ALL;
+            child_network_right = (frame->rdx & AETHER_TASK_RIGHT_NET) != 0;
+            if ((child_afs_rights & ~current->afs_rights) != 0 ||
+                (child_network_right && !current->network_right)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
@@ -1195,7 +1285,8 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         uint64_t handle = 0;
         int64_t result = load_aex_task(name, current->handle,
-                                       child_afs_rights, child_file_caps,
+                                       child_afs_rights, child_network_right,
+                                       child_file_caps,
                                        child_file_cap_count, &handle);
         if (result == 0) {
             current->child_handles[child_slot] = handle;

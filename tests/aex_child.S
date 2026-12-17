@@ -115,19 +115,20 @@ _start:
     cmpq $-13, %rax
     jne .Lchild_fail_11
 
+    subq $16, %rsp /* Writable, task-owned IPC receive buffer. */
 .Lreceive:
     movq $4, %rax
-    movabsq $0x0000000100071000, %rdi
+    movq %rsp, %rdi
     movq $8, %rsi
     int $0x80
     cmpq $-11, %rax
     je .Lyield_receive
     cmpq $8, %rax
-    jne .Lchild_fail
+    jne .Lchild_receive_fail
     movabsq $0x6b6f2d6e77617073, %rax /* "spawn-ok" */
-    movabsq $0x0000000100071000, %r14
+    movq %rsp, %r14
     cmpq %rax, (%r14)
-    jne .Lchild_fail
+    jne .Lchild_payload_fail
 
     movq $3, %rax
     movq %r12, %rdi
@@ -135,7 +136,7 @@ _start:
     movq $8, %rdx
     int $0x80
     cmpq $8, %rax
-    jne .Lchild_fail
+    jne .Lchild_send_fail
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
     int $0x80
@@ -144,8 +145,14 @@ _start:
     movq $2, %rax
     int $0x80
     jmp .Lreceive
-.Lchild_fail:
-    movq $265, %rdi
+.Lchild_receive_fail:
+    movq $281, %rdi
+    jmp .Lchild_fail_exit
+.Lchild_payload_fail:
+    movq $282, %rdi
+    jmp .Lchild_fail_exit
+.Lchild_send_fail:
+    movq $283, %rdi
 .Lchild_fail_exit:
     movq $5, %rax
     int $0x80

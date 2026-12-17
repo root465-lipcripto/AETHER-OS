@@ -2,8 +2,10 @@
 
 #include <stdio.h>
 
+int test_ipv6_cases(void);
+
 int main(void) {
-    if (!aether_net_packet_test()) {
+    if (!aether_net_packet_test() || !aether_ipv6_packet_test() || test_ipv6_cases()) {
         fputs("network packet tests failed\n", stderr);
         return 1;
     }
@@ -22,6 +24,6 @@ int main(void) {
         fputs("null packet argument test failed\n", stderr);
         return 1;
     }
-    puts("Ethernet II and IPv4 packet tests passed");
+    puts("Ethernet II, IPv4 and IPv6 packet tests passed");
     return 0;
 }

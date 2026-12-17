@@ -9,9 +9,9 @@ _start:
     movw %ax, %ds
     movw %ax, %es
 
-    /* Stage 1 loaded sectors 1-64 at physical 0x8000. The build supplies the
-       physical address of the embedded kernel within that fixed payload. */
-    movw $KERNEL_PAYLOAD_SEGMENT, %ax
+    /* The header can be anywhere in the embedded kernel. Its segment and
+       within-segment offset are supplied by the image builder. */
+    movw $KERNEL_HEADER_SEGMENT, %ax
     movw %ax, %es
     cmpl $0x48544541, %es:KERNEL_HEADER_OFFSET
     jne bad_kernel_data
@@ -40,13 +40,16 @@ _start:
 
     /* FNV-1a catches accidental payload damage; the hash field is treated as zero. */
     movl $0x811c9dc5, %eax
+    movw $KERNEL_PAYLOAD_SEGMENT, %bx
+    movw %bx, %es
     xorw %si, %si
-    movw $KERNEL_SIZE, %cx
+    xorl %edi, %edi
+    movl $KERNEL_SIZE, %ecx
 hash_kernel:
     xorl %edx, %edx
-    cmpw $(KERNEL_HEADER_OFFSET + 48), %si
+    cmpl $(KERNEL_HEADER_FILE_OFFSET + 48), %edi
     jb hash_kernel_byte
-    cmpw $(KERNEL_HEADER_OFFSET + 52), %si
+    cmpl $(KERNEL_HEADER_FILE_OFFSET + 52), %edi
     jb hash_kernel_mix
 hash_kernel_byte:
     movzbl %es:(%si), %edx
@@ -54,7 +57,16 @@ hash_kernel_mix:
     xorl %edx, %eax
     imull $0x01000193, %eax, %eax
     incw %si
-    loop hash_kernel
+    jnz hash_kernel_advance
+    movw %es, %bx
+    addw $0x1000, %bx
+    movw %bx, %es
+hash_kernel_advance:
+    incl %edi
+    decl %ecx
+    jnz hash_kernel
+    movw $KERNEL_HEADER_SEGMENT, %bx
+    movw %bx, %es
     cmpl %es:(KERNEL_HEADER_OFFSET + 48), %eax
     jne bad_kernel_data
 

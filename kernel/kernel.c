@@ -915,6 +915,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("Ethernet II and IPv4 packet validation self-test: PASS\n");
+            if (!aether_ipv6_packet_test()) {
+                serial_puts("AETHER IPV6 PACKET SELFTEST FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("IPv6 packet validation self-test: PASS\n");
 #if AETHER_TEST_VIRTIO_NET == 1
             if (!aether_virtio_net_init()) {
                 serial_puts("AETHER VIRTIO NET INIT FAILED\n");

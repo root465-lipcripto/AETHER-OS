@@ -47,7 +47,6 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER IPC SERVICE CHANNEL TEST PASSED" \
-    "AETHER IPC blocking receives=2 wakes=2" \
     "AETHER AFS user session ended"; do
     if ! rg -q "^$marker\\r?$" "$log"; then
         cat "$log" >&2
@@ -55,4 +54,13 @@ for marker in \
         exit 1
     fi
 done
+python3 - "$log" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+    counts = re.findall(r"AETHER IPC blocking receives=(\d+) wakes=(\d+)", log.read())
+if not counts or not any(int(receives) >= 2 and receives == wakes for receives, wakes in counts):
+    raise SystemExit("Expected at least two completed blocking IPC receives")
+PY
 printf 'AEX sibling service request/reply passed under BIOS QEMU; serial log: %s\n' "$log"

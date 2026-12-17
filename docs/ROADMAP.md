@@ -96,7 +96,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
-**Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one synchronous queue. Ethernet II/IPv4 frame decoding is validated, but network devices and physical devices remain open.
+**Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one synchronous queue. Ethernet, IPv4, and initial IPv6 parsing and a VirtIO-net device are covered in Milestone 8. Physical devices remain open.
 
 ## Milestone 6 — Storage and system services
 
@@ -142,12 +142,14 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 
 - [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, polling completion, and checked frame ownership; verify both directions through QEMU's framed socket backend.
-- Add IPv6 incrementally with packet-level tests.
+- [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
+- [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
+- [x] Add a Ring 3 ICMPv6 service for link-local echo replies and responses to Neighbor Solicitations. Verify checksums and replies through QEMU on BIOS and UEFI.
 - Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4 packets, IPv4 options and fragment metadata, plus guest TX and host-injected RX through a transitional VirtIO-net device. RX/TX uses bounded queues and polling; interrupts, physical NICs, IPv6, DHCP, DNS, TCP, TLS, and update transport are not implemented yet.
+**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 configuration and neighbor state, reassembly, DHCP, DNS, TCP, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 

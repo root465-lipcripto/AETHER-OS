@@ -13,7 +13,7 @@ _start:
     sti
     movb %dl, boot_drive
 
-    /* Read two 64-sector chunks and one 8-sector extension. Each BIOS
+    /* Read three 64-sector chunks and one 8-sector extension. Each BIOS
        transfer stays below 64 KiB and the complete payload stays in low RAM. */
     movw $0x8000, %si
     movw $64, dap_count
@@ -26,6 +26,7 @@ _start:
     int $0x13
     jc disk_error
     movw $0x1000, dap_segment
+    movw $64, dap_count
     movl $65, dap_lba
     movb boot_drive, %dl
     movw $dap, %si
@@ -33,8 +34,16 @@ _start:
     int $0x13
     jc disk_error
     movw $0x1800, dap_segment
-    movw $8, dap_count
+    movw $64, dap_count
     movl $129, dap_lba
+    movb boot_drive, %dl
+    movw $dap, %si
+    movb $0x42, %ah
+    int $0x13
+    jc disk_error
+    movw $0x2000, dap_segment
+    movw $8, dap_count
+    movl $193, dap_lba
     movb boot_drive, %dl
     movw $dap, %si
     movb $0x42, %ah

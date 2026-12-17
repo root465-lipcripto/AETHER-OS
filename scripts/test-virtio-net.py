@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import os
 import argparse
+import ipaddress
 import selectors
 import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -50,8 +52,7 @@ def frame_write(connection: socket.socket, frame: bytes) -> None:
     connection.sendall(struct.pack("!I", len(frame)) + frame)
 
 
-def inbound_ipv4_frame() -> bytes:
-    payload = b"AETHER-RX"
+def inbound_ipv4_frame(payload: bytes = b"AETHER-RX") -> bytes:
     header = bytearray(20)
     header[0] = 0x45
     struct.pack_into("!H", header, 2, len(header) + len(payload))
@@ -63,6 +64,82 @@ def inbound_ipv4_frame() -> bytes:
     struct.pack_into("!H", header, 10, checksum(bytes(header)))
     ethernet = MAC + bytes.fromhex("020000000001") + b"\x08\x00"
     return ethernet + bytes(header) + payload
+
+
+def inbound_ipv6_frame() -> bytes:
+    payload = b"AETHER6-RX"
+    header = bytearray(40)
+    header[0] = 0x60
+    struct.pack_into("!H", header, 4, 8 + len(payload))
+    header[6] = 0
+    header[7] = 64
+    header[8:24] = ipaddress.IPv6Address("2001:db8::1").packed
+    header[24:40] = ipaddress.IPv6Address("2001:db8::2").packed
+    # Hop-by-Hop Options containing six Pad1 options, followed by an
+    # experimental next header value and its payload.
+    return MAC + bytes.fromhex("020000000001") + b"\x86\xdd" + bytes(header) + \
+        bytes((253, 0, 0, 0, 0, 0, 0, 0)) + payload
+
+
+def icmpv6_frame(source: bytes, destination: bytes, source_mac: bytes,
+                 destination_mac: bytes, message: bytes, hop_limit: int) -> bytes:
+    message = bytearray(message)
+    message[2:4] = b"\0\0"
+    pseudo = source + destination + struct.pack("!I3xB", len(message), 58)
+    struct.pack_into("!H", message, 2, checksum(pseudo + message))
+    header = bytearray(40)
+    header[0] = 0x60
+    struct.pack_into("!H", header, 4, len(message))
+    header[6:8] = bytes((58, hop_limit))
+    header[8:24], header[24:40] = source, destination
+    return destination_mac + source_mac + b"\x86\xdd" + header + message
+
+
+def check_control_reply(frame: bytes, source: bytes, destination: bytes,
+                        destination_mac: bytes, message_type: int, body: bytes,
+                        hop_limit: int) -> None:
+    if len(frame) < 58 or frame[:6] != destination_mac or frame[6:12] != MAC or \
+            frame[12:14] != b"\x86\xdd" or frame[14] >> 4 != 6 or \
+            frame[20] != 58 or frame[21] != hop_limit or \
+            frame[22:38] != source or frame[38:54] != destination:
+        raise RuntimeError(f"invalid IPv6 control response: {frame.hex()}")
+    length = struct.unpack_from("!H", frame, 18)[0]
+    message = frame[54:54 + length]
+    pseudo = source + destination + struct.pack("!I3xB", length, 58)
+    if len(message) != length or checksum(pseudo + message) != 0 or \
+            message[:2] != bytes((message_type, 0)) or message[4:] != body:
+        raise RuntimeError(f"invalid ICMPv6 response: {message.hex()}")
+
+
+def test_ipv6_control(connection: socket.socket) -> None:
+    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    peer = ipaddress.IPv6Address("fe80::1").packed
+    solicited = ipaddress.IPv6Address("ff02::1:ff12:3456").packed
+    peer_mac = bytes.fromhex("020000000001")
+    multicast_mac = bytes.fromhex("3333ff123456")
+    ns = bytes((135, 0, 0, 0, 0, 0, 0, 0)) + local + bytes((1, 1)) + peer_mac
+    bad_checksum = bytearray(icmpv6_frame(peer, solicited, peer_mac, multicast_mac, ns, 255))
+    bad_checksum[56] ^= 1
+    frame_write(connection, bad_checksum)
+    frame_write(connection, icmpv6_frame(peer, solicited, peer_mac, multicast_mac, ns, 254))
+    bad_option = ns[:25] + b"\0" + ns[26:]
+    frame_write(connection, icmpv6_frame(peer, solicited, peer_mac, multicast_mac, bad_option, 255))
+    frame_write(connection, icmpv6_frame(peer, solicited, peer_mac, multicast_mac, ns, 255))
+    na_body = b"\x60\0\0\0" + local + bytes((2, 1)) + MAC
+    check_control_reply(frame_read(connection, 5), local, peer, peer_mac, 136, na_body, 255)
+
+    echo_body = b"\x12\x34\0\x01AETHER ECHO"
+    echo = bytes((128, 0, 0, 0)) + echo_body
+    frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, echo, 64))
+    check_control_reply(frame_read(connection, 5), local, peer, peer_mac, 129, echo_body, 64)
+
+    dad = bytes((135, 0, 0, 0, 0, 0, 0, 0)) + local
+    frame_write(connection, icmpv6_frame(bytes(16), solicited, peer_mac, multicast_mac, ns, 255))
+    frame_write(connection, icmpv6_frame(bytes(16), solicited, peer_mac, multicast_mac, dad, 255))
+    all_nodes = ipaddress.IPv6Address("ff02::1").packed
+    dad_body = b"\x20\0\0\0" + local + bytes((2, 1)) + MAC
+    check_control_reply(frame_read(connection, 5), local, all_nodes,
+                        bytes.fromhex("333300000001"), 136, dad_body, 255)
 
 
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
@@ -77,6 +154,7 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
             raise RuntimeError(f"timed out waiting for {marker.decode()}; serial:\n"
                                f"{serial.decode(errors='replace')}")
         if selector.select(min(remaining, 0.2)):
+            assert process.stdout is not None
             chunk = os.read(process.stdout.fileno(), 4096)
             if chunk:
                 serial.extend(chunk)
@@ -89,8 +167,44 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
 
 
 def run_guest(firmware: str) -> None:
+    (ROOT / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
+        run_guest_in_directory(firmware, Path(directory))
+
+
+def run_guest_in_directory(firmware: str, directory: Path) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
+    afs_image = directory / "network.afs"
+    init_aex = directory / "init.aex"
+    subprocess.run([str(ROOT / "scripts" / "build-aex-c.sh"),
+                    str(ROOT / "userspace/netprobe_client.c"),
+                    str(directory / "netprobe.aex"), "netprobe"], cwd=ROOT, check=True)
+    subprocess.run([str(ROOT / "scripts" / "build-aex-c.sh"),
+                    str(ROOT / "userspace/net-deny-test.c"),
+                    str(directory / "net-deny.aex"), "net-deny"], cwd=ROOT, check=True)
+    subprocess.run([str(ROOT / "scripts" / "build-aex-c.sh"),
+                    str(ROOT / "userspace/ipv6_control_service.c"),
+                    str(directory / "ipv6-control.aex"), "ipv6-control",
+                    str(ROOT / "kernel/net_packet.c"), str(ROOT / "kernel/ipv6_packet.c"),
+                    str(ROOT / "kernel/ipv6_control.c")], cwd=ROOT, check=True)
+    subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
+                    str(ROOT / "examples/init.S")], cwd=ROOT, check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
+                    str(directory / "init.o"), str(directory / "init.bin")], cwd=ROOT, check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.data",
+                    str(directory / "init.o"), str(directory / "init.data")], cwd=ROOT, check=True)
+    subprocess.run(["python3", str(ROOT / "tools/aex.py"), "pack", str(init_aex),
+                    "--code", str(directory / "init.bin"), "--data",
+                    str(directory / "init.data"), "--bss-size", "0",
+                    "--stack-pages", "2"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["python3", str(ROOT / "tools/afs.py"), "format", str(afs_image),
+                    "--size-mib", "1"], cwd=ROOT, check=True)
+    for name, app in (("init.aex", init_aex), ("netprobe.aex", directory / "netprobe.aex"),
+                      ("net-deny.aex", directory / "net-deny.aex"),
+                      ("ipv6-control.aex", directory / "ipv6-control.aex")):
+        subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
+                        name, str(app)], cwd=ROOT, check=True)
     if firmware == "uefi":
         subprocess.run([str(ROOT / "scripts" / "build-uefi.sh")], cwd=ROOT,
                        env=env, check=True)
@@ -116,21 +230,26 @@ def run_guest(firmware: str) -> None:
                     "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}"]
     command += [
         "-drive", f"format=raw,file={image},if=ide",
+        "-drive", f"if=none,id=afs0,format=raw,file={afs_image}",
+        "-device", "virtio-blk-pci,drive=afs0,disable-modern=on",
         "-netdev", f"socket,id=net0,connect=127.0.0.1:{port}",
         "-device", f"virtio-net-pci,netdev=net0,disable-modern=on,mac={MAC.hex(':')}",
         "-display", "none", "-serial", "stdio", "-monitor", "none",
         "-no-reboot", "-no-shutdown",
     ]
-    process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT)
-    assert process.stdout is not None
+    process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert process.stdout is not None and process.stdin is not None
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
     serial = bytearray()
     connection: socket.socket | None = None
     try:
         listener.settimeout(8)
-        connection, _ = listener.accept()
+        try:
+            connection, _ = listener.accept()
+        except TimeoutError as error:
+            raise RuntimeError("QEMU did not connect to VirtIO-net socket backend") from error
         connection.settimeout(8)
         wait_serial(process, selector, serial, b"AETHER VIRTIO NET RX READY", 8)
         outgoing = frame_read(connection, 8)
@@ -138,9 +257,53 @@ def run_guest(firmware: str) -> None:
                 outgoing[12:14] != b"\x88\xb5" or b"AETHER-TX" not in outgoing:
             raise RuntimeError(f"unexpected guest Ethernet transmit frame: {outgoing.hex()}")
         frame_write(connection, inbound_ipv4_frame())
+        frame_write(connection, inbound_ipv6_frame())
         wait_serial(process, selector, serial,
                     b"VirtIO network RX/TX integration test: PASS", 8)
-        print(f"VirtIO-net legacy TX/RX passed through QEMU {firmware.upper()} socket backend")
+        wait_serial(process, selector, serial, b"aether> ", 10)
+        serial.clear()
+        process.stdin.write(b"start net-deny.aex\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial,
+                    b"AETHER NET CAPABILITY DENIAL PASS", 5)
+        wait_serial(process, selector, serial, b"aether> ", 5)
+        serial.clear()
+        process.stdin.write(b"reap\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"aether> ", 5)
+        serial.clear()
+        process.stdin.write(b"start-read net-deny.aex\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"AETHER NET CAPABILITY DENIAL PASS", 5)
+        serial.clear()
+        process.stdin.write(b"wait 1\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"selected child exited successfully", 5)
+        wait_serial(process, selector, serial, b"aether> ", 5)
+        serial.clear()
+        process.stdin.write(b"start-net netprobe.aex\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"AETHER NET USER TX PASS", 5)
+        outgoing = frame_read(connection, 5)
+        if outgoing[:6] != b"\xff" * 6 or outgoing[6:12] != MAC or \
+                outgoing[12:14] != b"\x88\xb5" or b"AETHER-USER-TX" not in outgoing:
+            raise RuntimeError(f"unexpected Ring-3 Ethernet frame: {outgoing.hex()}")
+        if b"AETHER NET USER ABI PASS" not in serial:
+            raise RuntimeError("Ring-3 network ABI validation did not run")
+        frame_write(connection, inbound_ipv4_frame(b"AETHER-USER-RX"))
+        wait_serial(process, selector, serial,
+                    b"AETHER NET USER RX PASS", 8)
+        serial.clear()
+        process.stdin.write(b"wait 1\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"selected child exited successfully", 5)
+        wait_serial(process, selector, serial, b"aether> ", 5)
+        serial.clear()
+        process.stdin.write(b"start-net ipv6-control.aex\n")
+        process.stdin.flush()
+        wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 5)
+        test_ipv6_control(connection)
+        print(f"VirtIO-net kernel and Ring-3 TX/RX, IPv6 control replies and rejection passed under QEMU {firmware.upper()}")
     finally:
         if connection is not None:
             connection.close()

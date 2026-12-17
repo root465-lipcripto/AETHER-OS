@@ -1,10 +1,10 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
 
-test: build afs-test aex-test net-packet-test
-	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 137*512; print("image structure smoke check passed")'
+test: build afs-test aex-test net-packet-test ipv6-control-test
+	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/compositor.c tests/test_compositor.c -o build/test-compositor
@@ -15,6 +15,7 @@ test: build afs-test aex-test net-packet-test
 qemu-test: build
 	./scripts/test-qemu.sh
 	./scripts/test-e820-truncation.sh
+	python3 ./scripts/test-bios-large-kernel.py
 
 e820-test:
 	./scripts/test-e820-truncation.sh
@@ -47,8 +48,13 @@ aex-test:
 	./build/test-aex-kernel
 
 net-packet-test:
-	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c tests/test_net_packet.c -o build/test-net-packet
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c tests/test_net_packet.c tests/test_ipv6_packet.c -o build/test-net-packet
 	./build/test-net-packet
+
+ipv6-control-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c tests/test_ipv6_control.c -o build/test-ipv6-control
+	./build/test-ipv6-control
 
 afs-mount-test:
 	./scripts/test-afs-mount.sh
