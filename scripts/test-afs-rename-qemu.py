@@ -136,7 +136,10 @@ def fault_test():
         work = Path(tmp)
         payload = work / "payload"
         payload.write_bytes(b"payload")
-        subprocess.run([ROOT / "scripts/build-aex-c.sh", ROOT / "tests/afs_rename_denied.c",
+        denied = work / "denied.c"
+        denied.write_text('#define AETHER_RENAME_NO_ROUNDTRIP 1\n'
+                          f'#include "{ROOT / "tests/afs_rename_denied.c"}"\n')
+        subprocess.run([ROOT / "scripts/build-aex-c.sh", denied,
                         work / "deny.aex", "deny"], check=True, stdout=subprocess.DEVNULL)
         for phase in (3, 7):
             build = work / f"build-{phase}"

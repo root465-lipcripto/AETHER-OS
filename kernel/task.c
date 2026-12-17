@@ -402,6 +402,11 @@ static bool task_has_any_afs_right(const struct task_control *task,
     return false;
 }
 
+static bool task_can_rename_file(const struct task_control *task, const char *name) {
+    return task_has_afs_right(task, name, AETHER_TASK_RIGHT_AFS_WRITE) ||
+           task_has_afs_right(task, name, AETHER_TASK_RIGHT_AFS_RENAME);
+}
+
 static int64_t copy_user_file_caps(struct task_control *task, uint64_t address,
                                    uint64_t count,
                                    struct aether_task_file_cap *caps_out) {
@@ -1911,7 +1916,8 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_AFS_RENAME: {
         if (current->storage.active && current->storage.writing)
             return storage_write_resume(current, frame);
-        if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_WRITE)) {
+        if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_WRITE |
+                                            AETHER_TASK_RIGHT_AFS_RENAME)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -1920,8 +1926,8 @@ struct aether_exception_frame *aether_task_dispatch(
         int64_t result = copy_user_filename(current, frame->rdi, frame->rsi, source);
         if (!result) result = copy_user_filename(current, frame->rdx, frame->r10, destination);
         if (result) { frame->rax = (uint64_t)result; return frame; }
-        if (!task_has_afs_right(current, source, AETHER_TASK_RIGHT_AFS_WRITE) ||
-            !task_has_afs_right(current, destination, AETHER_TASK_RIGHT_AFS_WRITE)) {
+        if (!task_can_rename_file(current, source) ||
+            !task_can_rename_file(current, destination)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }

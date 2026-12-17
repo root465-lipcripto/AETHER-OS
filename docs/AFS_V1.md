@@ -91,7 +91,7 @@ perform synchronous device I/O.
 ## Renaming root files
 
 `AFS_RENAME` changes the name of an existing root entry. It preserves the
-inode, extent and file contents. Both names require write authority. The
+inode, extent and file contents. Each name requires write or rename authority. The
 destination must not exist, including when it equals the source. The operation
 does not move directories or replace existing files.
 

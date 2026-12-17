@@ -64,6 +64,7 @@
 #define AETHER_TASK_RIGHT_AFS_WRITE 2u
 #define AETHER_TASK_RIGHT_AFS_EXECUTE 4u
 #define AETHER_TASK_RIGHT_NET 8u
+#define AETHER_TASK_RIGHT_AFS_RENAME 16u
 struct aether_task_args {
     uint32_t count, reserved;
     char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];

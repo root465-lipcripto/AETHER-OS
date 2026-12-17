@@ -232,7 +232,7 @@ _start:
 .Ldesktop_files:
     movabsq $0x0000000100050000 + (desktop_files_command - data_start), %rsi
     movq $(desktop_files_end - desktop_files_command), %rcx
-    movl $1, %r12d
+    movl $7, %r12d
     jmp .Ldesktop_command
 .Ldesktop_settings:
     movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
@@ -449,6 +449,8 @@ _start:
     je .Lstart_supervisor
     cmpl $6, %r12d
     je .Lstart_browser
+    cmpl $7, %r12d
+    je .Lstart_files
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -490,6 +492,16 @@ _start:
     movq $9, %rdx
     movabsq $0x0000000100050000 + (browser_cap - data_start), %r10
     movq $1, %r8
+    int $0x80
+    jmp .Lstart_created
+.Lstart_files:
+    /* Files can rename entries, but cannot create or write file contents. */
+    movq $13, %rax
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    addq $11, %rdi
+    movq %r14, %rsi
+    subq $11, %rsi
+    movq $17, %rdx
     int $0x80
     jmp .Lstart_created
 .Lstart_supervisor:

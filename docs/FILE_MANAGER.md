@@ -1,8 +1,8 @@
 # Files
 
 Files browses the root directory of the mounted AFS volume. Open it from the
-desktop with F1 or by clicking the Files icon. The desktop grants read-only
-access to the application.
+desktop with F1 or by clicking the Files icon. The desktop grants read and
+rename access to the application.
 
 ## Controls
 
@@ -10,6 +10,12 @@ Use J and K to select a file, then Enter to open its preview. A click selects
 a row and a second click on the selected row opens it. Use N and P or the
 buttons at the bottom of the preview to move between pages. Q closes the
 window.
+
+Press R on a selected file to edit its name. Backspace removes the last
+character. The keyboard accepts printable ASCII for new characters. Press Enter
+to save or Escape to cancel. The buttons at the bottom
+of the dialog also save or cancel. Existing names are rejected and the
+dialog remains open so the name can be corrected.
 
 The preview reads up to 512 bytes at a time and formats seven rows per page.
 ASCII text wraps at 38 columns and preserves line breaks. Tabs appear as one
@@ -19,8 +25,12 @@ first read use a hexadecimal view. The header shows the starting byte offset
 in hexadecimal. The last 128 page offsets are retained for backward
 navigation.
 
-Files remains read-only. Use the editor to create or modify a text file.
-Directory creation, deletion and renaming are not available in this view.
+Files cannot write file contents. Use the editor to create or modify a text
+file. Directory creation and deletion are not available in this view.
+Launching Files through `start-read` grants read-only access, so renaming
+through that path returns a permission error.
+AFS currently has no protected system filenames. Renaming a boot or service
+image can prevent the next startup from loading it.
 
 ## Verification
 
@@ -28,3 +38,6 @@ Directory creation, deletion and renaming are not available in this view.
 formatting and byte consumption. `make uefi-compositor-service-test`
 opens a binary and a text file in QEMU, checks the displayed text pixels,
 and verifies that paging forward and backward restores the same image.
+`make files-rename-qemu-test` opens Files from the desktop, checks collision
+handling and cancellation, renames a disposable file, opens its preview,
+and verifies the contents on the host. The test uses UEFI/QEMU.

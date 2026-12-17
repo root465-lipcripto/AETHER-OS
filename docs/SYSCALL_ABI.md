@@ -53,8 +53,9 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 46 | `AFS_RENAME` | RDI: source name, RSI: source length, RDX: destination name, R10: destination length | 0 on success, or a negative error |
 
 `AFS_RENAME` moves a root directory entry without changing its file data.
-Both names require AFS write authority, including when the task has
-filename-scoped capabilities. Names must be 1–56 bytes and cannot contain
+Each name requires AFS write or AFS rename authority, including when the task
+has filename-scoped capabilities. The rename right alone does not permit
+creating or writing file contents. Names must be 1–56 bytes and cannot contain
 slashes or NUL bytes or equal `.` or `..`. An existing destination, including
 the source name itself, returns `-EEXIST`. A missing source returns `-ENOENT`.
 Invalid names return `-EINVAL`, invalid user ranges return `-EFAULT`, and

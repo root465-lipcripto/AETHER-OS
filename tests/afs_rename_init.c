@@ -31,11 +31,12 @@ int aether_main(void) {
         return 0;
     }
     if (!matches("source.txt", 10) || !matches("occupied.txt", 12)) return failed();
-    struct aether_task_file_cap cap = {
-        .name = "source.txt", .name_length = 10, .rights = AETHER_TASK_RIGHT_AFS_WRITE
+    struct aether_task_file_cap caps[] = {
+        {.name = "source.txt", .name_length = 10, .rights = AETHER_TASK_RIGHT_AFS_RENAME},
+        {.name = "allowed.txt", .name_length = 11, .rights = AETHER_TASK_RIGHT_AFS_RENAME}
     };
     int64_t child = aether_syscall6(AETHER_SYS_TASK_CREATE_WITH_CAPS,
-        (uintptr_t)"deny.aex", 8, 0, (uintptr_t)&cap, 1, 0);
+        (uintptr_t)"deny.aex", 8, 0, (uintptr_t)caps, 2, 0);
     if (child < 0 || aether_call1(AETHER_SYS_TASK_WAIT, (uint64_t)child) != 0)
         return failed();
     if (rename_file("source.txt", 10, "occupied.txt", 12) != -AETHER_EEXIST ||

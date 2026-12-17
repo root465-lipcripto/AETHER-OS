@@ -439,3 +439,7 @@ afs-rename-qemu-test: build uefi-build
 afs-rename-fault-test:
 	mkdir -p build
 	python3 scripts/test-afs-rename-qemu.py --fault
+
+.PHONY: files-rename-qemu-test
+files-rename-qemu-test: desktop-image
+	python3 scripts/test-files-rename-qemu.py
