@@ -47,6 +47,7 @@
 #define AETHER_EFAULT 14
 #define AETHER_E2BIG 7
 #define AETHER_EPERM 1
+#define AETHER_ENOENT 2
 
 struct aether_mouse_event {
     int16_t delta_x;

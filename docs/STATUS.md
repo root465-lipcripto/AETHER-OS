@@ -302,3 +302,23 @@ BIOS and UEFI QEMU tests check an independent peer, out-of-order delivery,
 chunked and fixed responses, invalid framing, size limits and timeout cleanup.
 The client uses a resolved IPv6 address. TLS, redirects and connection reuse
 remain unimplemented. See [HTTP.md](HTTP.md).
+
+## 2026-12-17 — Windowed text editor
+
+The shell now supports `edit FILE`. Init delegates read/write rights for the
+selected AFS name and connects the editor to the compositor. The editor handles
+ASCII insertion, deletion, navigation, scrolling, save and discard confirmation.
+The buffer preserves consistent LF or CRLF endings and rejects binary data and
+files exceeding its 4,096-byte normalized capacity.
+
+`make test` includes host tests for the editor buffer. The OVMF/QEMU compositor
+test launches the editor, modifies an existing file, creates a new one, verifies
+both saves through `cat`, and checks that discarded changes remain unsaved.
+The framebuffer console now yields its display while a graphics surface is
+visible. Serial output continues without overwriting window pixels, and the
+console restarts when the last surface is removed. The compositor test checks
+the editor cursor in the GOP framebuffer after the ready message.
+The BIOS keyboard test waits for the shell prompt before injecting keys, which
+avoids losing the first key during init startup.
+Physical hardware has not been tested. Settings and broader text support remain
+open work. See [EDITOR.md](EDITOR.md).

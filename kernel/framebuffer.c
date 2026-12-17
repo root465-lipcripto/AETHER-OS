@@ -382,6 +382,10 @@ bool aether_framebuffer_compose(const struct aether_compositor_layer *layers,
     if (!ready || !aether_compositor_render(pixels, width, height, stride,
                                            background, layers, layer_count))
         return false;
+    /* Surface composition owns the framebuffer until the console is started
+       again. Serial console output must not paint over the graphics. */
+    console_ready = false;
+    cursor_drawn = false;
     if (pixel_format == AETHER_FRAMEBUFFER_PIXEL_RGBX8) {
         for (uint32_t y = 0; y < height; ++y) {
             volatile uint32_t *row = pixels + (uint64_t)y * stride;

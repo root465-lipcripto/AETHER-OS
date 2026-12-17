@@ -101,6 +101,7 @@ def main() -> int:
                 time.sleep(0.12)
 
             wait_for(b"AETHER AFS user session started", 15.0)
+            wait_for(b"aether> ", 15.0)
             for name in ("v", "e", "r", "s", "i", "o", "n", "ret"):
                 key(name)
             wait_for(b"AETHER ABI v1", 5.0)

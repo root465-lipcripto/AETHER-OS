@@ -74,11 +74,13 @@ def main() -> int:
         ("compositor_service.c", "compositor.aex", "compositor", "compositor"),
         ("window_demo_client.c", "window-demo.aex", "window-demo", "window-demo"),
         ("file_manager_client.c", "file-manager.aex", "file-manager.aex", "file-manager"),
+        ("text_editor.c", "editor.aex", "editor", "editor"),
     )
     for source, output, _, name in programs:
+        libraries = [str(ROOT / "userspace/editor_buffer.c")] if name == "editor" else []
         subprocess.run([str(ROOT / "scripts/build-aex-c.sh"),
                         str(ROOT / "userspace" / source),
-                        str(output_dir / output), name], check=True)
+                        str(output_dir / output), name, *libraries], check=True)
 
     init_object = output_dir / "init.o"
     init_code = output_dir / "init.code"
@@ -95,6 +97,7 @@ def main() -> int:
                     "--stack-pages", "2"], check=True, stdout=subprocess.DEVNULL)
     services_config = output_dir / "services.cfg"
     services_config.write_bytes(b"compositor\n")
+    (output_dir / "sample.txt").write_bytes(b"abc\n")
 
     subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "format",
                     str(image), "--size-mib", "1"], check=True, stdout=subprocess.DEVNULL)
@@ -102,7 +105,7 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
                         str(image), image_name, str(output_dir / output)], check=True,
                        stdout=subprocess.DEVNULL)
-    for image_name in ("init.aex", "services.cfg"):
+    for image_name in ("init.aex", "services.cfg", "sample.txt"):
         subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
                         str(image), image_name, str(output_dir / image_name)], check=True,
                        stdout=subprocess.DEVNULL)
@@ -400,6 +403,39 @@ def main() -> int:
             wait_serial(b"AETHER FILE MANAGER CLOSED", 5)
             serial.sendall(b"wait 2\n")
             wait_serial(b"selected child exited successfully", 8)
+
+            serial.sendall(b"edit sample.txt\n")
+            wait_serial(b"AETHER EDITOR READY", 20)
+            wait_pixel_value(87, 108, (100, 181, 255))
+            key("x")
+            key("tab")
+            key("s")
+            wait_serial(b"AETHER EDITOR SAVED", 20)
+            key("q")
+            wait_serial(b"AETHER EDITOR CLOSED", 20)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8, 2)
+            serial.sendall(b"cat sample.txt\n")
+            wait_serial(b"xabc", 10)
+
+            serial.sendall(b"edit new.txt\n")
+            wait_serial(b"AETHER EDITOR READY", 20, 2)
+            key("a")
+            key("tab")
+            key("s")
+            wait_serial(b"AETHER EDITOR SAVED", 20, 2)
+            key("tab")
+            key("b")
+            key("tab")
+            key("q")
+            key("q")
+            wait_serial(b"AETHER EDITOR CLOSED", 20, 2)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8, 3)
+            serial.sendall(b"cat new.txt\n")
+            wait_serial(b"cat new.txt\r\naaether> ", 10)
+            contents = output.split(b"cat new.txt\r\n")[-1].split(b"aether> ")[0]
+            require(contents == b"a", "new file or discarded edit differs from expected contents")
 
             serial.sendall(b"stop 1\n")
             wait_serial(b"child stopped", 8)

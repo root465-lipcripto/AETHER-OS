@@ -57,3 +57,9 @@ example under OVMF/QEMU. This test verifies permission denial for ordinary
 `start`, read-only access for `start-read`, file-list display, keyboard
 selection, file reads, and window closure. It does not prove operation on
 physical AMD hardware.
+
+## Text editor
+
+The [text editor](EDITOR.md) uses the same window client protocol and receives
+read/write access to a single AFS filename from `init`. It supports keyboard
+editing, scrolling, saving and discard confirmation.
