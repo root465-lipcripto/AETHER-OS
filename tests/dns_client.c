@@ -69,7 +69,7 @@ int aether_main(void) {
     }
     if (!check_search_chunks(service)) return 1;
     aether_write("AETHER DNS QUERY START\n", 23);
-    enum aether_dns_status status = aether_dns_resolve_aaaa_search(service, 40000, 0x1234,
+    enum aether_dns_status status = aether_dns_resolve_aaaa_system(service,
         "example", 200, &answers, &stats);
     if (status != AETHER_DNS_OK || !stats.ignored || answers.count != 1 ||
         answers.ttl != 60 || answers.addresses[0][15] != 0x42) return 1;

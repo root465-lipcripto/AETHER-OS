@@ -11,7 +11,8 @@
 enum aether_dns_status {
     AETHER_DNS_OK, AETHER_DNS_INVALID, AETHER_DNS_MISMATCH, AETHER_DNS_TRUNCATED,
     AETHER_DNS_NXDOMAIN, AETHER_DNS_SERVER_ERROR, AETHER_DNS_NO_DATA, AETHER_DNS_ALIAS_LIMIT,
-    AETHER_DNS_TIMEOUT, AETHER_DNS_TRANSPORT, AETHER_DNS_NO_SERVER
+    AETHER_DNS_TIMEOUT, AETHER_DNS_TRANSPORT, AETHER_DNS_NO_SERVER,
+    AETHER_DNS_BUSY, AETHER_DNS_NO_ENTROPY
 };
 struct aether_dns_answers {
     uint8_t addresses[AETHER_DNS_MAX_ADDRESSES][16];
@@ -39,4 +40,8 @@ enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t l
 enum aether_dns_status aether_dns_resolve_aaaa_search(uint64_t service, uint16_t local_port,
     uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+/* Uses the system random source for a transaction ID and ephemeral port.
+   Resolves search names using advertised servers and retries port collisions. */
+enum aether_dns_status aether_dns_resolve_aaaa_system(uint64_t service, const char *name,
+    uint64_t timeout_ticks, struct aether_dns_answers *answers, struct aether_dns_stats *stats);
 #endif

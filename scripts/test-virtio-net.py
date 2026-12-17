@@ -289,19 +289,27 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
     peer_mac = bytes.fromhex("020000000001")
-    query = bytes.fromhex("123401000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
+    query_tail = bytes.fromhex("01000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
+    query = b""
+    local_port = 0
     def receive_query(destination: bytes) -> None:
+        nonlocal query, local_port
         solicitation = frame_read(connection, 5)
         if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != destination:
             raise RuntimeError("DNS query did not resolve the server")
         advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + destination + bytes((2, 1)) + peer_mac
         frame_write(connection, icmpv6_frame(destination, link_local, peer_mac, MAC, advertisement, 255))
         frame = frame_read(connection, 5)
-        if len(frame) != 62 + len(query) or frame[:6] != peer_mac or frame[20] != 17 or \
-                frame[22:38] != local or frame[38:54] != destination or \
-                struct.unpack_from("!HHH", frame, 54) != (40000, 53, 8 + len(query)) or frame[62:] != query or \
-                checksum(local + destination + struct.pack("!I3xB", 8 + len(query), 17) + frame[54:]):
+        if len(frame) != 64 + len(query_tail) or frame[:6] != peer_mac or frame[20] != 17 or \
+                frame[22:38] != local or frame[38:54] != destination:
+            raise RuntimeError("invalid DNS query frame")
+        port, dst, length = struct.unpack_from("!HHH", frame, 54)
+        if not 49152 <= port <= 65535 or dst != 53 or length != 10 + len(query_tail) or frame[64:] != query_tail or \
+                checksum(local + destination + struct.pack("!I3xB", length, 17) + frame[54:]):
             raise RuntimeError("invalid DNS query datagram")
+        if query and (query != frame[62:] or local_port != port):
+            raise RuntimeError("DNS failover changed the transaction")
+        query, local_port = frame[62:], port
     wait_serial(process, selector, serial, b"AETHER DNS QUERY START", 5)
     # The first advertised DNS server deliberately does not answer.
     receive_query(ipaddress.IPv6Address("2001:db8:1::2").packed)
@@ -315,7 +323,7 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     address = ipaddress.IPv6Address("2001:db8::42").packed
     response += struct.pack("!HHHIH", 0xc000 | alias_offset, 28, 1, 120, 16) + address
     def send_response(data: bytes) -> None:
-        udp = bytearray(struct.pack("!HHHH", 53, 40000, 8 + len(data), 0) + data)
+        udp = bytearray(struct.pack("!HHHH", 53, local_port, 8 + len(data), 0) + data)
         struct.pack_into("!H", udp, 6, checksum(peer + local + struct.pack("!I3xB", len(udp), 17) + udp) or 0xffff)
         header = bytearray(40)
         header[0], header[6], header[7] = 0x60, 17, 64
@@ -364,7 +372,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0) -> None:
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
-        tcp = bytearray(struct.pack("!HHIIHHHH", src, dst, seq, ack,
+        tcp = bytearray(struct.pack("!HHIIHHHH", src, dst, seq & 0xffffffff, ack & 0xffffffff,
                                     ((20 + len(options)) // 4 << 12) | flags, 4096, 0, 0) + options + data)
         struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
         header = bytearray(40)
@@ -381,12 +389,12 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("expected TCP segment not received")
 
     syn = until(2)
-    if syn[:5] != (40000, 8080, 0x10203040, 0, 2) or syn[5]:
+    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5]:
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
     send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024)
     first = until(data=True)
-    if first[:4] != (40000, 8080, syn[2] + 1, peer_seq + 1) or first[5] != b"hello":
+    if first[:4] != (40000, 8080, (syn[2] + 1) & 0xffffffff, peer_seq + 1) or first[5] != b"hello":
         raise RuntimeError("invalid TCP data")
     # Withhold the ACK and verify retransmission of the same bytes and sequence.
     retry = until(data=True)
@@ -394,7 +402,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("TCP retransmission changed the segment")
     send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"world")
     fin = until(1)
-    if fin[:4] != (40000, 8080, syn[2] + 6, peer_seq + 6):
+    if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
         raise RuntimeError("invalid TCP FIN")
     send(8080, 40000, peer_seq + 6, fin[2] + 1, 0x11)
     final = until(0x10)
@@ -403,15 +411,15 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     wait_serial(process, selector, serial, b"AETHER TCP LISTEN READY", 5)
     send(8081, 40001, 7000, 0, 2, mss=1024)
     synack = until(0x12)
-    if synack[:4] != (40001, 8081, 0x20304050, 7001):
+    if synack[:2] != (40001, 8081) or synack[3] != 7001:
         raise RuntimeError("invalid passive TCP handshake")
     send(8081, 40001, 7001, synack[2] + 1, 0x18, b"ping")
     pong = until(data=True)
-    if pong[:4] != (40001, 8081, synack[2] + 1, 7005) or pong[5] != b"pong":
+    if pong[:4] != (40001, 8081, (synack[2] + 1) & 0xffffffff, 7005) or pong[5] != b"pong":
         raise RuntimeError("invalid passive TCP data")
     send(8081, 40001, 7005, pong[2] + 4, 0x10)
     fin = until(1)
-    if fin[2] != pong[2] + 4 or fin[3] != 7005:
+    if fin[2] != (pong[2] + 4) & 0xffffffff or fin[3] != 7005:
         raise RuntimeError("invalid passive connection FIN")
     send(8081, 40001, 7005, fin[2] + 1, 0x11)
     final = until(0x10)
@@ -443,13 +451,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
@@ -462,11 +470,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "net-deny.aex"), "net-deny"], cwd=ROOT, check=True)
     subprocess.run([str(ROOT / "scripts/build-network-service.sh"),
                     str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
-    if neighbors or udp:
+    if neighbors or udp or random_test:
         for source, name in (("neighbor_init.c", "init.aex"),
-                             ("tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
+                             ("random_client.c" if random_test else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
-                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if dns and source == "dns_client.c" else []), cwd=ROOT, check=True)
+                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if source in ("dns_client.c", "random_client.c") else []), cwd=ROOT, check=True)
     else:
         subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
                     str(ROOT / "examples/init.S")], cwd=ROOT, check=True)
@@ -485,7 +493,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                       ("ipv6-control.aex", directory / "ipv6-control.aex")):
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         name, str(app)], cwd=ROOT, check=True)
-    if neighbors or udp:
+    if neighbors or udp or random_test:
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         "neighbor", str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
@@ -503,7 +511,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     listener.listen(1)
     port = listener.getsockname()[1]
     command = [QEMU, "-machine", "q35" if firmware == "uefi" else "pc",
-        "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"), "-m", "256M"]
+        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test else "qemu64"), "-m", "256M"]
     if firmware == "uefi":
         code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
         vars_source = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
@@ -545,6 +553,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         frame_write(connection, inbound_ipv6_frame())
         wait_serial(process, selector, serial,
                     b"VirtIO network RX/TX integration test: PASS", 8)
+        if random_test:
+            check_dad_probe(connection)
+            wait_serial(process, selector, serial, b"AETHER RANDOM CLIENT PASS", 10)
+            print(f"Random syscall and TCP entropy policy passed under QEMU {firmware.upper()}")
+            return
         if udp:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
@@ -650,10 +663,11 @@ def main() -> int:
     parser.add_argument("--udp-large", action="store_true")
     parser.add_argument("--dns", action="store_true")
     parser.add_argument("--tcp", action="store_true")
+    parser.add_argument("--random", action="store_true")
     args = parser.parse_args()
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp, args.udp_large, args.dns, args.tcp)
+        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp, args.udp_large, args.dns, args.tcp, args.random)
     return 0
 
 

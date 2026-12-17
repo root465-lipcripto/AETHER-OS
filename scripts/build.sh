@@ -94,6 +94,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-task.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/random.c" \
+    -o "$BUILD/kernel-random.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/aex.c" \
     -o "$BUILD/kernel-aex.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -131,7 +135,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
-    "$BUILD/kernel-task.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
+    "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "${padding_object[@]}"

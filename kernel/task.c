@@ -11,6 +11,7 @@
 #include "syscall.h"
 #include "net_packet.h"
 #include "virtio_net.h"
+#include "random.h"
 #include <stddef.h>
 
 #define TASK_COUNT 8u
@@ -816,6 +817,26 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_CLOCK_TICKS:
         frame->rax = clock_ticks;
         return frame;
+    case AETHER_SYSCALL_RANDOM: {
+        uint64_t length = frame->rsi;
+        if (length > AETHER_RANDOM_MAX) frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        else if (!length) frame->rax = 0;
+        else if (!user_range(current, frame->rdi, length, true))
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        else {
+            uint8_t bytes[AETHER_RANDOM_MAX];
+            if (!aether_random_available()) frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+            else if (!aether_random_fill(bytes, (size_t)length))
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            else {
+                volatile uint8_t *target = (volatile uint8_t *)(uintptr_t)frame->rdi;
+                for (size_t i = 0; i < length; ++i) target[i] = bytes[i];
+                frame->rax = length;
+            }
+            for (size_t i = 0; i < sizeof(bytes); ++i) ((volatile uint8_t *)bytes)[i] = 0;
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_ABI_VERSION_GET:
         frame->rax = AETHER_SYSCALL_ABI_VERSION;
         return frame;

@@ -21,4 +21,5 @@
 #define AETHER_TCP_EMPTY 4u
 #define AETHER_TCP_EOF 5u
 #define AETHER_TCP_ERROR 6u
+#define AETHER_TCP_NO_ENTROPY 7u
 #endif

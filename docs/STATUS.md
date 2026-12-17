@@ -183,3 +183,20 @@ window growth, out-of-order buffering, advanced options, full conformance
 and entropy-backed initial sequence numbers remain open. The service image
 is built separately and installed in the test AFS image by the harness.
 Physical network hardware remains unverified.
+
+## 2026-12-16 — Hardware randomness for TCP and DNS
+
+The kernel now exposes a bounded RDRAND syscall with CPUID detection,
+explicit failure results and no partial writes to user buffers. TCP generates
+initial sequence numbers from a service-held SipHash key, connection tuple,
+clock and counter. The system DNS helper selects a random transaction ID and
+ephemeral port, retrying binding collisions.
+
+Host checks cover SipHash reference vectors and hardware sampling. BIOS and
+UEFI QEMU tests exercise the syscall and TCP policy with RDRAND both enabled
+and disabled. TCP and DNS integration tests exercise the updated interfaces
+with an independent IPv6 peer.
+
+The implementation trusts the CPU or hypervisor random source. It has no
+software entropy pool or independent health tests. Physical AMD hardware
+remains unverified.

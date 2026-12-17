@@ -1,4 +1,5 @@
 #include "tcp_service.h"
+#include "siphash.h"
 #include "include/aether.h"
 #include "include/tcp_protocol.h"
 #include "ipv6_neighbor.h"
@@ -22,8 +23,26 @@ static bool equal(const uint8_t *a, const uint8_t *b, size_t n) {
     return true;
 }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)((uint16_t)p[0] << 8 | p[1]); }
-static uint32_t get32(const uint8_t *p) { return (uint32_t)get16(p) << 16 | get16(p + 2); }
 static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
+static uint8_t sequence_key[16];
+static bool have_sequence_key;
+static uint32_t sequence_counter;
+static bool sequence_key_ready(void) {
+    if (!have_sequence_key)
+        have_sequence_key = aether_call2(AETHER_SYS_RANDOM, (uintptr_t)sequence_key, sizeof(sequence_key)) ==
+                            (int64_t)sizeof(sequence_key);
+    return have_sequence_key;
+}
+static uint32_t initial_sequence(const uint8_t local[16], const uint8_t peer[16],
+                                 uint16_t local_port, uint16_t peer_port, uint64_t now) {
+    uint8_t tuple[36];
+    copy(tuple, local, 16); copy(tuple + 16, peer, 16);
+    put16(tuple + 32, local_port); put16(tuple + 34, peer_port);
+    /* A keyed tuple hash plus a clock component follows the ISN construction
+       described in RFC 9293. The counter separates opens in the same tick. */
+    return (uint32_t)aether_siphash24(sequence_key, tuple, sizeof(tuple)) +
+           (uint32_t)(now * 2500u) + sequence_counter++;
+}
 static struct tcp_slot *owned(uint64_t owner) {
     for (unsigned i = 0; owner && i < TCP_SLOTS; ++i)
         if (slots[i].used && slots[i].owner == owner) return &slots[i];
@@ -39,7 +58,7 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
     uint8_t op = m[0];
     reply[0] = op + 1; reply[1] = AETHER_TCP_INVALID;
     struct tcp_slot *slot = owned(owner);
-    if ((op == AETHER_TCP_OPEN && size == 25) || (op == AETHER_TCP_LISTEN_REQUEST && size == 7)) {
+    if ((op == AETHER_TCP_OPEN && size == 21) || (op == AETHER_TCP_LISTEN_REQUEST && size == 3)) {
         uint16_t port = get16(m + 1);
         if (!owner || !port || aether_call1(AETHER_SYS_IPC_PEER_ALIVE, owner) != 1) return 2;
         if (slot) { reply[1] = AETHER_TCP_BUSY; return 2; }
@@ -48,6 +67,7 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
             if (!slots[i].used && !slot) slot = &slots[i];
         }
         if (!slot) { reply[1] = AETHER_TCP_BUSY; return 2; }
+        if (!sequence_key_ready()) { reply[1] = AETHER_TCP_NO_ENTROPY; return 2; }
         uint8_t source[16], hop[16];
         if (op == AETHER_TCP_OPEN) {
             if (!get16(m + 19) || !aether_ipv6_unicast(m + 3)) return 2;
@@ -55,10 +75,10 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
             if (route != AETHER_ROUTE_OK) { reply[1] = AETHER_TCP_NO_ROUTE; return 2; }
             copy(slot->local, source, 16); copy(slot->peer, m + 3, 16);
             slot->peer_port = get16(m + 19);
-            aether_tcp_open(&slot->stream, get32(m + 21));
+            aether_tcp_open(&slot->stream, initial_sequence(source, slot->peer, port, slot->peer_port, now));
         } else {
             slot->peer_port = 0;
-            aether_tcp_listen(&slot->stream, get32(m + 3));
+            aether_tcp_listen(&slot->stream, 0);
         }
         slot->owner = owner; slot->local_port = port; slot->used = true; slot->probes = 0;
         reply[1] = AETHER_TCP_OK;
@@ -170,6 +190,8 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
                 return;
             copy(slot->local, p->destination, 16); copy(slot->peer, p->source, 16);
             slot->peer_port = p->source_port;
+            aether_tcp_listen(&slot->stream, initial_sequence(slot->local, slot->peer,
+                                                               slot->local_port, slot->peer_port, now));
         } else if (slot->peer_port != p->source_port || !equal(slot->local, p->destination, 16) ||
                    !equal(slot->peer, p->source, 16)) continue;
         aether_tcp_input(&slot->stream, p, now);

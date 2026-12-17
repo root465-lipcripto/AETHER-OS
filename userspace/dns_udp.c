@@ -36,7 +36,10 @@ enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t s
     if (!length) return AETHER_DNS_INVALID;
     t.message[0] = AETHER_UDP_BIND_QUEUED;
     put16(t.message + 1, local_port);
-    if (!ok(&t, 3, AETHER_UDP_BIND_QUEUED_RESULT)) return AETHER_DNS_TRANSPORT;
+    int bound = exchange(&t, 3, AETHER_UDP_BIND_QUEUED_RESULT);
+    if (bound != 2) return AETHER_DNS_TRANSPORT;
+    if (t.reply[1] == AETHER_UDP_BUSY) return AETHER_DNS_BUSY;
+    if (t.reply[1] != AETHER_UDP_OK) return AETHER_DNS_TRANSPORT;
     enum aether_dns_status status = AETHER_DNS_TRANSPORT;
     t.message[0] = AETHER_UDP_BEGIN;
     for (unsigned i = 0; i < 16; ++i) t.message[1 + i] = server[i];
@@ -169,4 +172,22 @@ enum aether_dns_status aether_dns_resolve_aaaa_search(uint64_t service, uint16_t
                                                                  timeout_ticks, answers, &attempt);
     add_ignored(stats, attempt.ignored);
     return status;
+}
+
+enum aether_dns_status aether_dns_resolve_aaaa_system(uint64_t service, const char *name,
+    uint64_t timeout_ticks, struct aether_dns_answers *answers, struct aether_dns_stats *stats) {
+    if (stats) stats->ignored = 0;
+    if (!service || !name || !timeout_ticks || !answers) return AETHER_DNS_INVALID;
+    answers->count = 0; answers->ttl = 0;
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        uint8_t random[4];
+        if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)random, sizeof(random)) != sizeof(random))
+            return AETHER_DNS_NO_ENTROPY;
+        uint16_t port = (uint16_t)(49152u + (get16(random) & 0x3fffu));
+        uint16_t id = (uint16_t)get16(random + 2);
+        enum aether_dns_status status = aether_dns_resolve_aaaa_search(service, port, id, name,
+                                                                       timeout_ticks, answers, stats);
+        if (status != AETHER_DNS_BUSY) return status;
+    }
+    return AETHER_DNS_BUSY;
 }

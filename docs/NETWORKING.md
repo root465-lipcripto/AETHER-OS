@@ -235,11 +235,17 @@ The [UDP resolver](../userspace/dns_udp.c) uses a temporary queued binding
 and checks the response source address and port. It ignores mismatched or
 malformed responses until the supplied timeout expires. The caller supplies
 the service handle, IPv6 server, unused local port, transaction ID and timeout
-in clock ticks. The binding is closed on completion and failure. The
-[client test](../tests/dns_client.c) shows the call.
+in clock ticks for the explicit API. The binding is closed on completion and
+failure. Applications should use `aether_dns_resolve_aaaa_system` for
+system-selected ports and IDs, with RDNSS discovery and DNSSL search.
+The [client test](../tests/dns_client.c) exercises both APIs.
 
-The test uses a fixed port and ID for reproducibility. Applications should
-supply unpredictable values when an entropy source is available. A shared DNS cache, DNSSEC validation, EDNS, TCP fallback
+The system helper samples a 16-bit transaction ID and a port in
+49152–65535, and retries up to eight bindings on collision. A search or
+server failover may reuse the selected pair. It reports
+`AETHER_DNS_NO_ENTROPY` when the random syscall fails and
+`AETHER_DNS_BUSY` when all binding attempts collide. A shared DNS cache,
+DNSSEC validation, EDNS, TCP fallback
 and IPv4 transport remain open. A truncated reply is reported to the caller.
 
 Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
@@ -319,8 +325,8 @@ and status. Verify the IPC sender before using a reply.
 
 | Request | Bytes after operation | Successful reply data |
 | --- | --- | --- |
-| `OPEN` | local port16, remote IPv6 address, remote port16, initial sequence32 | none |
-| `LISTEN_REQUEST` | local port16, initial sequence32 | none |
+| `OPEN` | local port16, remote IPv6 address, remote port16 | none |
+| `LISTEN_REQUEST` | local port16 | none |
 | `STATUS` | none | state8, readable16, writable16 |
 | `WRITE` | 1–63 data bytes | accepted length16 |
 | `READ` | none | up to 62 data bytes |
@@ -344,8 +350,8 @@ The transport permits one outstanding data segment per connection. It does
 not buffer out-of-order data or implement adaptive congestion-window growth,
 fast retransmit, window scaling, SACK, timestamps, ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
-segments. Initial sequence numbers are supplied by the caller and require
-an entropy-backed system policy before use on untrusted networks. The
+segments. The service generates initial sequence numbers internally and
+returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The
 implementation is an early bounded transport and has not passed a full TCP
 conformance suite.
 
@@ -354,3 +360,29 @@ checks state transitions, sequence wraparound, partial ACKs, zero windows,
 timeouts and close. `make tcp-qemu-test` exercises active and passive
 connections with an independent IPv6 peer on BIOS and UEFI, including a
 retransmission after a deliberately withheld ACK.
+
+## System randomness
+
+The kernel exposes `AETHER_SYS_RANDOM` for up to 64 bytes per call.
+The arguments are a writable user buffer and its length. A zero-length
+request succeeds without accessing the buffer. Oversized requests return
+`-AETHER_E2BIG`, invalid buffers return `-AETHER_EFAULT`, missing RDRAND
+returns `-AETHER_ENODEV`, and exhaustion of bounded hardware retries
+returns `-AETHER_EAGAIN`. Failed calls leave the user buffer unchanged.
+
+The kernel checks the x86 CPUID RDRAND bit before executing the instruction
+and makes at most ten attempts per 64-bit word. This implementation trusts
+the CPU or hypervisor to provide suitable random values. It has no software
+entropy pool, independent health testing or fallback source.
+
+The TCP service obtains a 128-bit key on first use and combines a
+SipHash-2-4 hash of the connection tuple with a clock component and a
+counter. Passive connections use the same policy when the SYN arrives.
+See [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293) for initial
+sequence number considerations and [RFC 5452](https://datatracker.ietf.org/doc/html/rfc5452)
+for DNS response matching and source-port randomization.
+
+Run `make random-test siphash-test` for host checks and
+`make random-qemu-test` for BIOS and UEFI checks with RDRAND enabled and
+disabled. The SipHash tests use reference vectors. Physical AMD hardware
+and the quality of the hardware random source remain unverified.

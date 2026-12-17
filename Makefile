@@ -1,4 +1,4 @@
-.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-qemu-test tcp-qemu-test neighbor-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-qemu-test tcp-qemu-test neighbor-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -6,7 +6,7 @@ build:
 network-service:
 	./scripts/build-network-service.sh
 
-test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test
+test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test random-test siphash-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -107,6 +107,20 @@ dns-test:
 
 dns-qemu-test:
 	python3 ./scripts/test-virtio-net.py --dns --firmware both
+
+random-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/random.c tests/test_random.c -o build/test-random
+	./build/test-random
+
+siphash-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/siphash.c tests/test_siphash.c -o build/test-siphash
+	./build/test-siphash
+
+random-qemu-test:
+	AETHER_QEMU_CPU=EPYC-v4 python3 ./scripts/test-virtio-net.py --random --firmware both
+	AETHER_QEMU_CPU=EPYC-v4,-rdrand python3 ./scripts/test-virtio-net.py --random --firmware both
 
 udp-endpoint-test:
 	mkdir -p build
