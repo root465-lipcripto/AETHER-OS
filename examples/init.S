@@ -55,6 +55,14 @@ _start:
     call .Lsvc_parse
     testq %rax, %rax
     jnz .Lsvc_send
+    movq $6, %rdx
+    movabsq $0x0000000100050000 + (cmd_browse - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jz .Lcheck_settings
+    movl $6, %r12d
+    jmp .Lstart
+.Lcheck_settings:
     movq $8, %rdx
     movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
     call .Lmatches
@@ -396,6 +404,8 @@ _start:
     je .Lstart_settings
     cmpl $5, %r12d
     je .Lstart_supervisor
+    cmpl $6, %r12d
+    je .Lstart_browser
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -423,6 +433,19 @@ _start:
     movq $8, %rsi
     xorq %rdx, %rdx
     movabsq $0x0000000100050000 + (settings_cap - data_start), %r10
+    movq $1, %r8
+    int $0x80
+    jmp .Lstart_created
+.Lstart_browser:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq $0, (%rdi)
+    je .Lstart_failed
+    /* Read local documents and delegate network access only to the named image. */
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (browser_name - data_start), %rdi
+    movq $7, %rsi
+    movq $9, %rdx
+    movabsq $0x0000000100050000 + (browser_cap - data_start), %r10
     movq $1, %r8
     int $0x80
     jmp .Lstart_created
@@ -1195,7 +1218,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings status reap wait N stop N exit\n"
+.ascii "help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -1207,6 +1230,8 @@ cmd_edit_prefix:
 .ascii "edit "
 cmd_settings:
 .ascii "settings"
+cmd_browse:
+.ascii "browse"
 cmd_wait:
 .ascii "wait"
 cmd_wait_prefix:
@@ -1307,6 +1332,13 @@ settings_cap:
 .ascii "desktop.cfg"
 .space 45
 .long 11, 3
+.balign 8
+browser_name:
+.ascii "browser"
+browser_cap:
+.ascii "network"
+.space 49
+.long 7, 4
 compositor_cap:
 .ascii "desktop.cfg"
 .space 45

@@ -22,7 +22,8 @@ union aether_window_client_message {
 static inline bool aether_window_client_event_type(uint32_t type) {
     return type == AETHER_WINDOW_EVENT_KEY ||
            type == AETHER_WINDOW_EVENT_MOUSE ||
-           type == AETHER_WINDOW_EVENT_FOCUS;
+           type == AETHER_WINDOW_EVENT_FOCUS ||
+           type == AETHER_WINDOW_EVENT_RESIZE;
 }
 
 static inline bool aether_window_client_queue_event(
@@ -88,6 +89,35 @@ static inline bool aether_window_client_request(
                                 (uintptr_t)request, sizeof(*request));
     if (sent != (int64_t)sizeof(*request)) return false;
     return aether_window_client_receive_reply(client, reply);
+}
+
+static inline bool aether_window_client_bitmap(struct aether_window_client *client,
+    const struct aether_window_bitmap *bitmap, struct aether_window_reply *reply) {
+    if (!client || !bitmap || !reply || !client->compositor ||
+        bitmap->request.operation != AETHER_WINDOW_BITMAP ||
+        bitmap->request.version != AETHER_WINDOW_PROTOCOL_VERSION) return false;
+    return aether_call3(AETHER_SYS_IPC_SEND_BLOCKING, client->compositor,
+                        (uintptr_t)bitmap, sizeof(*bitmap)) == (int64_t)sizeof(*bitmap) &&
+           aether_window_client_receive_reply(client, reply) && reply->status == 0;
+}
+
+static inline bool aether_window_client_buffer_fill(
+    struct aether_window_client *client, uint32_t window, int32_t x, int32_t y,
+    uint32_t width, uint32_t height, uint32_t color, struct aether_window_reply *reply) {
+    struct aether_window_request request = {
+        .operation = AETHER_WINDOW_BUFFER_FILL, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = window, .x = x, .y = y, .width = width, .height = height, .color = color
+    };
+    return aether_window_client_request(client, &request, reply) && reply->status == 0;
+}
+
+static inline bool aether_window_client_present(struct aether_window_client *client,
+    uint32_t window, struct aether_window_reply *reply) {
+    struct aether_window_request request = {
+        .operation = AETHER_WINDOW_PRESENT, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = window
+    };
+    return aether_window_client_request(client, &request, reply) && reply->status == 0;
 }
 
 static inline bool aether_window_client_event(

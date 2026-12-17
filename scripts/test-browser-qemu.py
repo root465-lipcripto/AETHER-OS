@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Exercise the graphical browser and an independent IPv6 HTTP peer in OVMF."""
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"scripts")]
+import afs
+
+def module(name, path):
+    spec=importlib.util.spec_from_file_location(name,path)
+    result=importlib.util.module_from_spec(spec); spec.loader.exec_module(result); return result
+
+net=module("net_test",ROOT/"scripts/test-virtio-net.py")
+screen=module("screen_test",ROOT/"scripts/test-uefi-user-compositor.py")
+
+def require(condition,message):
+    if not condition: raise AssertionError(message)
+
+def main():
+    with tempfile.TemporaryDirectory(dir=ROOT/"build",prefix="browser-") as tmp:
+        work=Path(tmp)
+        (work/"index.html").write_text(
+            "<p><a href='about.html#section'>Open local</a></p>")
+        (work/"about.html").write_text(
+            "<h1 id='section' style='color:#14a03c'>Local</h1>"
+            "<p><a href='http://example.test:8080/page'>Open remote</a></p>")
+        subprocess.run([sys.executable,ROOT/"scripts/build-desktop-image.py",
+                        "--output",work/"afs.raw","--web-root",work],
+                       check=True,stdout=subprocess.DEVNULL)
+        shutil.copyfile(screen.OVMF_VARS,work/"vars.fd")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0)); listener.listen(1); listener.settimeout(15)
+            serial_path,qmp_path=work/"s",work/"q"
+            command=[screen.QEMU,"-machine","q35","-cpu",screen.QEMU_CPU,"-smp","2","-m","256M",
+                "-drive",f"if=pflash,unit=0,format=raw,readonly=on,file={screen.OVMF_CODE}",
+                "-drive",f"if=pflash,unit=1,format=raw,file={work/'vars.fd'}",
+                "-drive",f"format=raw,snapshot=on,file={ROOT/'build/AETHER-UEFI.img'},if=ide",
+                "-drive",f"if=none,id=afs0,format=raw,snapshot=on,file={work/'afs.raw'}",
+                "-device","virtio-blk-pci,drive=afs0,disable-modern=on",
+                "-netdev",f"socket,id=net0,connect=127.0.0.1:{listener.getsockname()[1]}",
+                "-device",f"virtio-net-pci,netdev=net0,disable-modern=on,mac={net.MAC.hex(':')}",
+                "-display","none","-chardev",f"socket,id=ser,path={serial_path},server=on,wait=off",
+                "-serial","chardev:ser","-qmp",f"unix:{qmp_path},server=on,wait=off",
+                "-monitor","none","-no-reboot","-no-shutdown"]
+            with (work/"errors").open("wb") as errors:
+                proc=subprocess.Popen(command,stdout=errors,stderr=errors)
+                try:
+                    connection,_=listener.accept()
+                    with connection, socket.socket(socket.AF_UNIX) as serial, socket.socket(socket.AF_UNIX) as qmp:
+                        deadline=time.monotonic()+15
+                        while not serial_path.exists() or not qmp_path.exists():
+                            if proc.poll() is not None or time.monotonic()>deadline:
+                                raise RuntimeError((work/"errors").read_text())
+                            time.sleep(.05)
+                        serial.connect(str(serial_path)); serial.settimeout(.3)
+                        qmp.connect(str(qmp_path)); qmp.settimeout(15)
+                        with qmp.makefile("rwb",buffering=0) as stream:
+                            def response():
+                                while True:
+                                    line=stream.readline()
+                                    if not line: raise RuntimeError("QMP closed")
+                                    msg=json.loads(line)
+                                    if "event" not in msg: return msg
+                            def action(op,args):
+                                stream.write(json.dumps({"execute":op,"arguments":args}).encode()+b"\r\n")
+                                reply=response()
+                                if "return" not in reply: raise RuntimeError(reply)
+                            require("QMP" in response(),"QMP greeting missing")
+                            action("qmp_capabilities",{})
+                            output=bytearray()
+                            def wait(marker,seconds=30):
+                                until=time.monotonic()+seconds
+                                while marker not in output:
+                                    if time.monotonic()>until or proc.poll() is not None:
+                                        raise TimeoutError(f"{marker!r}: {output[-2500:]!r}")
+                                    try: part=serial.recv(4096)
+                                    except TimeoutError: continue
+                                    if not part: raise RuntimeError("serial closed")
+                                    output.extend(part)
+                            def move(dx,dy):
+                                action("input-send-event",{"events":[
+                                    {"type":"rel","data":{"axis":"x","value":dx}},
+                                    {"type":"rel","data":{"axis":"y","value":dy}}]})
+                                time.sleep(.15)
+                            def click():
+                                for down in (True,False):
+                                    action("input-send-event",{"events":[{"type":"btn",
+                                        "data":{"button":"left","down":down}}]})
+                                    time.sleep(.1)
+                            def color_present(rgb):
+                                shot=work/"screen.ppm"; shot.unlink(missing_ok=True)
+                                action("human-monitor-command",{"command-line":f"screendump {shot}"})
+                                data=shot.read_bytes(); header,offset=screen.ppm_header(data)
+                                width,height=map(int,header[1:3])
+                                for y in range(90,130):
+                                    for x in range(89,490):
+                                        if screen.pixel(data,offset,x,y,width,height)==rgb: return True
+                                return False
+                            def pixels_at(points):
+                                shot=work/"resize.ppm"; shot.unlink(missing_ok=True)
+                                action("human-monitor-command",{"command-line":f"screendump {shot}"})
+                                data=shot.read_bytes(); header,offset=screen.ppm_header(data)
+                                width,height=map(int,header[1:3])
+                                return [screen.pixel(data,offset,x,y,width,height) for x,y in points]
+                            wait(b"AETHER USER COMPOSITOR SERVICE READY")
+                            serial.sendall(b"browse\n"); wait(b"AETHER BROWSER READY",45)
+                            require(color_present((24,89,169)),"local link was not rendered")
+                            for dx,dy in ((-100,-70),(-100,-36),(-20,0)): move(dx,dy)
+                            click()
+                            deadline=time.monotonic()+20
+                            while not color_present((20,160,60)):
+                                if time.monotonic()>deadline: raise AssertionError("local navigation failed")
+                                time.sleep(.1)
+                            action("send-key",{"keys":[{"type":"qcode","data":"b"}],"hold-time":80})
+                            deadline=time.monotonic()+20
+                            while not color_present((24,89,169)):
+                                if time.monotonic()>deadline: raise AssertionError("back navigation failed")
+                                time.sleep(.1)
+                            action("send-key",{"keys":[{"type":"qcode","data":"f"}],"hold-time":80})
+                            deadline=time.monotonic()+20
+                            while not color_present((20,160,60)):
+                                if time.monotonic()>deadline: raise AssertionError("forward navigation failed")
+                                time.sleep(.1)
+                            move(0,18)
+                            click()
+                            net.check_dad_probe(connection)
+                            wait(b"AETHER IPV6 CONTROL READY",20)
+                            net.test_router_discovery(connection,global_echo=False,dns=True)
+                            try:
+                                serve_dns(connection)
+                            except TimeoutError:
+                                while True:
+                                    try: output.extend(serial.recv(4096))
+                                    except TimeoutError: break
+                                print("Browser serial:",repr(output[-5000:]),flush=True)
+                                raise
+                            serve_http(connection)
+                            deadline=time.monotonic()+30
+                            while not color_present((192,32,48)):
+                                if time.monotonic()>deadline:
+                                    raise AssertionError(f"remote document not rendered: {output[-2000:]!r}")
+                                time.sleep(.15)
+                            # Shrink the browser using the compositor's resize grip.
+                            for dx,dy in ((100,70),(100,70),(100,64),(100,0),(20,0)):
+                                move(dx,dy)
+                            before=pixels_at([(515,310),(480,290)])
+                            action("input-send-event",{"events":[{"type":"btn",
+                                "data":{"button":"left","down":True}}]})
+                            time.sleep(.15)
+                            move(-20,-20)
+                            action("input-send-event",{"events":[{"type":"btn",
+                                "data":{"button":"left","down":False}}]})
+                            deadline=time.monotonic()+20
+                            while True:
+                                after=pixels_at([(515,310),(480,290)])
+                                if after[0]!=before[0] and after[1]==(32,52,77): break
+                                if time.monotonic()>deadline: raise AssertionError("browser resize failed")
+                                time.sleep(.15)
+                            require(color_present((192,32,48)),"document lost after resize")
+                            action("send-key",{"keys":[{"type":"qcode","data":"q"}],"hold-time":80})
+                            wait(b"AETHER BROWSER CLOSED")
+                            print("UEFI: browser links, history, IPv6 DNS/HTTP, rendering, resize and shutdown verified")
+                finally:
+                    proc.terminate()
+                    try: proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+
+def serve_dns(connection):
+    local=ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    server=ipaddress.IPv6Address("2001:db8:1::2").packed
+    answer=ipaddress.IPv6Address("2001:db8:1::1").packed
+    link=ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    mac=bytes.fromhex("020000000001")
+    while True:
+        f=net.frame_read(connection,10)
+        if len(f)>=86 and f[20]==58 and f[54]==135 and f[62:78]==server: break
+    advertisement=bytes((136,0,0,0,0x60,0,0,0))+server+bytes((2,1))+mac
+    net.frame_write(connection,net.icmpv6_frame(server,link,mac,net.MAC,advertisement,255))
+    while True:
+        f=net.frame_read(connection,10)
+        if len(f)>=62 and f[20]==17 and f[38:54]==server: break
+    port,dst,size=struct.unpack_from("!HHH",f,54)
+    require(dst==53 and f[22:38]==local and size==len(f)-54 and
+            not net.checksum(local+server+struct.pack("!I3xB",size,17)+f[54:]),"DNS datagram")
+    query=f[62:]
+    require(query[12:]==b"\x07example\x04test\x00"+struct.pack("!HH",28,1),"DNS question")
+    response=bytearray(query)
+    struct.pack_into("!H",response,2,0x8180); struct.pack_into("!H",response,6,1)
+    response+=struct.pack("!HHHIH",0xc00c,28,1,60,16)+answer
+    udp=bytearray(struct.pack("!HHHH",53,port,8+len(response),0)+response)
+    struct.pack_into("!H",udp,6,net.checksum(server+local+struct.pack("!I3xB",len(udp),17)+udp) or 0xffff)
+    header=bytearray(40); header[0],header[6],header[7]=0x60,17,64
+    struct.pack_into("!H",header,4,len(udp)); header[8:24],header[24:40]=server,local
+    net.frame_write(connection,net.MAC+mac+b"\x86\xdd"+header+udp)
+
+def serve_http(connection):
+    local=ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    peer=ipaddress.IPv6Address("2001:db8:1::1").packed
+    mac=bytes.fromhex("020000000001")
+    for _ in range(32):
+        frame=net.frame_read(connection,10)
+        if len(frame)>=86 and frame[20]==58 and frame[54]==135 and frame[62:78]==peer: break
+    else: raise AssertionError("missing neighbor solicitation")
+    advertisement=bytes((136,0,0,0,0x60,0,0,0))+peer+bytes((2,1))+mac
+    link=ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    net.frame_write(connection,net.icmpv6_frame(peer,link,mac,net.MAC,advertisement,255))
+    def receive():
+        while True:
+            f=net.frame_read(connection,10)
+            if len(f)<74 or f[20]!=6 or f[22:38]!=local or f[38:54]!=peer: continue
+            tcp=f[54:]; size=(tcp[12]>>4)*4
+            require(size>=20 and not net.checksum(local+peer+struct.pack("!I3xB",len(tcp),6)+tcp),"TCP checksum")
+            port,dst,seq=struct.unpack_from("!HHI",tcp)
+            require(dst==8080,"TCP destination")
+            return port,seq,tcp[13],tcp[size:]
+    def send(port,seq,ack,flags,data=b""):
+        tcp=bytearray(struct.pack("!HHIIHHHH",8080,port,seq&0xffffffff,ack&0xffffffff,
+                                  0x5000|flags,4096,0,0)+data)
+        struct.pack_into("!H",tcp,16,net.checksum(peer+local+struct.pack("!I3xB",len(tcp),6)+tcp))
+        header=bytearray(40); header[0],header[6],header[7]=0x60,6,64
+        struct.pack_into("!H",header,4,len(tcp)); header[8:24],header[24:40]=peer,local
+        net.frame_write(connection,net.MAC+mac+b"\x86\xdd"+header+tcp)
+    while True:
+        port,seq,flags,data=receive()
+        if flags&2: break
+    client=(seq+1)&0xffffffff; remote=90000
+    send(port,remote,client,0x12)
+    request=bytearray()
+    while not request.endswith(b"\r\n\r\n"):
+        p,seq,flags,data=receive()
+        if p!=port or not data: continue
+        offset=(seq-client)&0xffffffff
+        require(offset<=len(request),"out of order request")
+        request.extend(data[min(len(data),len(request)-offset):])
+        send(port,remote+1,client+len(request),0x10)
+    require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP request")
+    body=b"<p style='color:#c02030'>Remote document</p>"
+    response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
+    send(port,remote+1,client+len(request),0x18,response)
+    while True:
+        p,seq,flags,data=receive()
+        if p==port and flags&1:
+            send(port,remote+1+len(response),seq+1,0x11); break
+
+if __name__=="__main__":
+    main()

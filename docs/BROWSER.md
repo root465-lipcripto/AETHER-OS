@@ -1,0 +1,108 @@
+# AETHER Web
+
+AETHER Web is a native graphical document browser. It parses HTML, applies a
+bounded subset of CSS, lays out text and draws it through the AETHER compositor.
+It can open AFS root files and retrieve HTTP documents over the IPv6 network
+service. The browser and renderer are project code.
+
+## Build and start
+
+For a ready-to-use development volume, run `make desktop-image`. This builds
+the UEFI boot image and writes `build/AETHER-desktop.afs` with the shell,
+compositor, browser, network service and two example documents. The image
+builder refuses existing outputs by default. The Make target replaces its
+generated image in `build/`. Use `python3 scripts/build-desktop-image.py
+--output /path/to/new.afs` for a separate volume.
+
+With QEMU and OVMF installed, copy the OVMF variable store to
+`build/desktop-vars.fd` and set `OVMF_CODE` to the absolute path of the
+firmware code file. Then start the development system with
+
+```sh
+qemu-system-x86_64 -machine q35 -cpu EPYC-v4 -smp 2 -m 256M \
+  -drive "if=pflash,unit=0,format=raw,readonly=on,file=$OVMF_CODE" \
+  -drive if=pflash,unit=1,format=raw,file=build/desktop-vars.fd \
+  -drive format=raw,snapshot=on,file=build/AETHER-UEFI.img,if=ide \
+  -drive if=none,id=afs0,format=raw,snapshot=on,file=build/AETHER-desktop.afs \
+  -device virtio-blk-pci,drive=afs0,disable-modern=on \
+  -device virtio-net-pci,disable-modern=on \
+  -serial stdio -monitor none
+```
+
+The example documents work without a network peer. Internet access also
+requires a configured network backend and an IPv6 router advertising DNS.
+The snapshots keep guest writes out of the source images.
+
+Build the browser and the network service with
+
+```sh
+./scripts/build-browser.sh build/browser.aex
+./scripts/build-network-service.sh build/network.aex
+./scripts/build-aex-c.sh userspace/compositor_service.c build/compositor.aex compositor
+```
+
+Install these images in the AFS root as `browser`, `network` and
+`compositor`. Add `compositor` to `services.cfg` and use the standard
+`init.aex` built from `examples/init.S`. The UEFI GOP desktop is required
+for the graphical window. At the shell, run `browse`. The browser opens
+`index.html` when present and otherwise shows its built-in home page.
+
+The shell grants the browser read access to the AFS root and permission to
+execute the named `network` image with the network right. The network service
+starts on the first HTTP request and is stopped and reaped when the browser
+closes. The device currently has a single shared receive queue, so do not run
+a second raw-network service against the same interface. IPv6 addressing and
+router discovery require a compatible network and an initialized VirtIO-net
+device.
+
+## Controls
+
+- `g` opens the address field. Enter submits and Escape cancels.
+- Enter an AFS root filename, `file:index.html`, or an `http://` URL.
+- Click a link to follow it. Local links use root filenames. HTTP links support
+  absolute, scheme-relative and relative references, query strings and fragments.
+- `b` goes back, `f` goes forward, and `r` reloads.
+- `j` and `k` scroll one line. `d` and `u` scroll one page.
+- `q` closes the browser.
+
+HTTP supports hostnames resolved through the system's advertised IPv6 DNS
+servers and bracketed IPv6 literals, with an optional port. The default port
+is 80. HTTPS, redirects, authentication and compressed responses are not
+implemented. Use HTTP only for content that does not require confidentiality
+or authenticated origin.
+
+## Rendering scope
+
+The document parser separates elements and text, decodes a small set of named
+and numeric character references, and skips script content. Supported elements
+include headings, paragraphs, divisions, spans, links, line breaks, lists,
+preformatted text, bold and italic text. Images, forms, scripting and a full
+HTML tree-construction algorithm remain open.
+
+The CSS subset accepts simple element, class and ID selectors, inline styles,
+color, font weight, font style, bounded font size, display, whitespace and
+underlining. It includes selector specificity and source order. Complex
+selectors, box layout, external style sheets and CSS layout systems remain open.
+The renderer uses a small bitmap font. Common Latin-1 letters currently use
+their base glyphs and other unsupported characters use a question mark.
+
+Documents are limited to 32 KiB, 1024 nodes, 64 style rules, 64 nesting levels
+and 8192 rendered glyphs. A document exceeding a hard limit is rejected.
+History retains 16 entries. The graphical window supports up to 480 by 300
+client pixels. Fetching currently waits for a worker thread, so input is
+processed again when the request finishes or times out.
+
+## Verification
+
+`make html-test` checks parsing, entities, styling, layout, links, limits and
+URL resolution. `make browser-qemu-test` builds a desktop volume with test
+documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
+link and navigates history. It resolves a hostname using an independent IPv6
+DNS peer, fetches an HTTP page, checks framebuffer colors, resizes the window
+and closes the browser. Physical AMD hardware remains unverified.
+
+The HTML processing model and default element presentation were informed by
+the [HTML parsing standard](https://html.spec.whatwg.org/multipage/parsing.html)
+and [rendering guidance](https://html.spec.whatwg.org/multipage/rendering.html).
+The implementation covers the subset described above and does not claim full
+HTML or CSS conformance.

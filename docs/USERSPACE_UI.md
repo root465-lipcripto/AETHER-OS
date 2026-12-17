@@ -63,3 +63,22 @@ physical AMD hardware.
 The [text editor](EDITOR.md) uses the same window client protocol and receives
 read/write access to a single AFS filename from `init`. It supports keyboard
 editing, scrolling, saving and discard confirmation.
+
+## Buffered drawing and large windows
+
+The compositor accepts windows up to 480 by 300 client pixels. A window opened
+within the original 120 by 120 limit retains that smaller resize capacity.
+Larger windows allocate guarded user memory and release it when closed or when
+the client exits.
+
+`aether_window_client_buffer_fill` and `aether_window_client_bitmap` update
+the window's backing pixels without immediately requesting a repaint. Bitmap
+messages contain up to 16 by 16 one-bit pixels and a foreground color.
+`aether_window_client_present` requests a repaint of the window. Other
+compositor repaints can expose buffered changes before presentation.
+
+Mouse events retain screen coordinates in `x` and `y`. The low and high
+16 bits of `code` contain signed client-local X and Y coordinates. A resize
+event reports client width and height in the same halves of `code` when
+the user releases the resize grip. Clients can use these events to relayout
+after moving or resizing a window.

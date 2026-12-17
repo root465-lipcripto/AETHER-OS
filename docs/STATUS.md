@@ -8,6 +8,12 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 
 ## Confirmed state
 
+- [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP pages
+  through IPv6 DNS and TCP. Its bounded HTML and CSS renderer supports links,
+  history, scrolling and fragment navigation. The compositor supports larger
+  resizable windows and batched bitmap drawing. The browser is an early
+  document viewer without HTTPS, JavaScript or image rendering.
+
 - C AEX programs support initialized and zero-filled local-exec thread-local
   storage. The runtime creates a separate block per thread and the kernel
   restores its FS base on return to user mode. See [Thread-local storage](TLS.md).

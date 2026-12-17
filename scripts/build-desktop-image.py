@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Build an AFS development volume containing the desktop and browser."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import afs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / "build/AETHER-desktop.afs")
+    parser.add_argument("--web-root", type=Path, default=ROOT / "assets/web",
+                        help="directory containing index.html and about.html")
+    parser.add_argument("--replace", action="store_true", help="replace an existing regular output file")
+    args = parser.parse_args()
+    output = args.output.absolute()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.is_symlink() or (output.exists() and (not args.replace or not output.is_file())):
+        parser.error("output exists or is a symlink; choose a new path or use --replace for a regular file")
+
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".desktop-") as directory:
+        work = Path(directory)
+
+        def run(*command):
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+
+        run("as", "--64", "-o", work / "init.o", ROOT / "examples/init.S")
+        for section in ("text", "data"):
+            run("objcopy", "-O", "binary", f"--only-section=.{section}", work / "init.o", work / section)
+        run(sys.executable, ROOT / "tools/aex.py", "pack", work / "init.aex",
+            "--code", work / "text", "--data", work / "data", "--bss-size", "0", "--stack-pages", "2")
+        run(ROOT / "scripts/build-aex-c.sh", ROOT / "userspace/compositor_service.c",
+            work / "compositor.aex", "compositor")
+        run(ROOT / "scripts/build-browser.sh", work / "browser.aex")
+        run(ROOT / "scripts/build-network-service.sh", work / "network.aex")
+        (work / "services.cfg").write_text("compositor\n")
+        image = work / "desktop.afs"
+        afs.format_image(image, 8 * 1024 * 1024)
+        for name in ("init.aex", "services.cfg"):
+            afs.put_file(image, name, work / name)
+        for name in ("compositor", "browser", "network"):
+            afs.put_file(image, name, work / (name + ".aex"))
+        for name in ("index.html", "about.html"):
+            afs.put_file(image, name, args.web_root / name)
+        if args.replace:
+            os.replace(image, output)
+        else:
+            os.link(image, output)
+    print(f"Desktop AFS image: {output}")
+
+
+if __name__ == "__main__":
+    main()

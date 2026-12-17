@@ -6,7 +6,15 @@ build:
 network-service:
 	./scripts/build-network-service.sh
 
-test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
+.PHONY: browser
+browser:
+	./scripts/build-browser.sh
+
+.PHONY: desktop-image
+desktop-image: uefi-build
+	python3 scripts/build-desktop-image.py --replace
+
+test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -77,6 +85,17 @@ editor-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/editor_buffer.c tests/test_editor.c -o build/test-editor
 	./build/test-editor
+
+.PHONY: html-test browser-qemu-test
+html-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/html_document.c userspace/html_layout.c tests/test_html.c -o build/test-html
+	./build/test-html
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/browser_url.c tests/test_browser_url.c -o build/test-browser-url
+	./build/test-browser-url
+
+browser-qemu-test: uefi-build html-test
+	python3 scripts/test-browser-qemu.py
 
 aex-test:
 	python3 tests/test_aex.py
