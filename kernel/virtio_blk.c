@@ -41,12 +41,20 @@ static volatile uint8_t request_status __attribute__((aligned(16)));
 /* The device never receives a pointer into a caller's stack or buffer. */
 static uint8_t request_data[4096] __attribute__((aligned(16)));
 static uint8_t cache_data[4096] __attribute__((aligned(16)));
-static bool pending, pending_prefetch, cached, irq_active, msix_unavailable, destination_set;
+static uint8_t async_data[4096] __attribute__((aligned(16)));
+static bool pending, pending_prefetch, pending_async, cached;
+static bool async_done, async_ok, irq_active, msix_unavailable, destination_set;
+static uint64_t async_owner;
+static size_t async_bytes;
 static uint8_t irq_destination;
 static uint64_t cached_sector;
 static size_t cached_count;
 static uint32_t pending_length;
 static uint16_t pending_index;
+static unsigned pending_ticks;
+#if AETHER_TEST_STORAGE_WAIT == 1
+static unsigned test_hold_ticks;
+#endif
 #if AETHER_TEST_VIRTIO_BLK == 2
 static bool inject_timeout, inject_reset_failure;
 #endif
@@ -97,7 +105,11 @@ static volatile struct virtq_used_elem *used_ring(void) {
 /* Called under the kernel lock. Reclaim queues only after reset is acknowledged. */
 static bool stop_device(void) {
     ready = false;
-    pending = pending_prefetch = cached = irq_active = false;
+    pending = pending_prefetch = pending_async = cached = irq_active = false;
+    if (async_owner) {
+        async_done = true;
+        async_ok = false;
+    }
     if (modern) aether_virtio_pci_msix_mask(&transport);
     bool stopped = false;
 #if AETHER_TEST_VIRTIO_BLK == 2
@@ -284,6 +296,7 @@ bool aether_virtio_blk_recover(void) {
    Prefetch leaves that request outstanding across the return to user space. */
 static bool start_request(uint32_t minimum_length) {
     pending = true;
+    pending_ticks = 0;
     pending_length = minimum_length;
     pending_index = last_used;
     notify_queue();
@@ -305,6 +318,18 @@ static bool collect_request(void) {
     if (result.id != 0 || result.length < pending_length) return false;
     ++last_used;
     pending = false;
+#if AETHER_TEST_STORAGE_WAIT == 2
+    if (pending_async) {
+        static bool injected;
+        if (!injected) {
+            injected = true;
+            pending_async = false;
+            async_done = true;
+            async_ok = false;
+            return false;
+        }
+    }
+#endif
 #if AETHER_TEST_VIRTIO_BLK == 4
     if (pending_prefetch) {
         static bool injected;
@@ -319,7 +344,17 @@ static bool collect_request(void) {
 #endif
     if (request_status != 0) {
         pending_prefetch = false;
+        if (pending_async) {
+            pending_async = false;
+            async_done = true;
+            async_ok = false;
+        }
         return false;
+    }
+    if (pending_async) {
+        for (size_t i = 0; i < async_bytes; ++i) async_data[i] = request_data[i];
+        pending_async = false;
+        async_done = async_ok = true;
     }
     if (pending_prefetch) {
         for (size_t i = 0; i < cached_count * 512u; ++i) cache_data[i] = request_data[i];
@@ -342,12 +377,12 @@ static bool finish_request(void) {
     return false;
 }
 
-/* A failed speculative read does not fail an unrelated foreground operation.
-   A timeout or malformed completion still stops the device. */
+/* An independently owned read reports its error to its owner. A timeout
+   or malformed completion still stops the device. */
 static bool drain_request(void) {
     if (!pending) return ready;
-    bool speculative = pending_prefetch;
-    return finish_request() || (speculative && ready && !pending);
+    bool independent = pending_prefetch || pending_async;
+    return finish_request() || (independent && ready && !pending);
 }
 
 static bool valid_range(uint64_t sector, size_t count) {
@@ -374,6 +409,80 @@ static bool begin_transfer(uint64_t sector, size_t count, bool write) {
     return start_request(write ? 1u : bytes + 1u);
 }
 
+int aether_virtio_blk_async_start(uint64_t owner, uint64_t sector, size_t count) {
+    if (!owner || !valid_range(sector, count)) return -1;
+    if (async_owner || pending) return 0;
+    async_owner = owner;
+    async_done = async_ok = false;
+    async_bytes = count * 512u;
+    if (cached && sector == cached_sector && count == cached_count
+#if AETHER_TEST_STORAGE_WAIT == 1
+        && false
+#endif
+        ) {
+        for (size_t i = 0; i < async_bytes; ++i) async_data[i] = cache_data[i];
+        cached = false;
+        async_done = async_ok = true;
+#if AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4
+        extern void aether_blk_test_cache_hit(void);
+        aether_blk_test_cache_hit();
+#endif
+        return 1;
+    }
+    if (!begin_transfer(sector, count, false)) {
+        async_owner = 0;
+        return -1;
+    }
+    pending_async = true;
+#if AETHER_TEST_STORAGE_WAIT == 1
+    test_hold_ticks = 25;
+#endif
+    return 1;
+}
+
+int aether_virtio_blk_async_take(uint64_t owner, size_t offset, void *out, size_t length) {
+    if (!owner || owner != async_owner || !out || offset > async_bytes ||
+        length > async_bytes - offset) return -1;
+    if (!async_done) return 0;
+    bool ok = async_ok;
+    if (ok)
+        for (size_t i = 0; i < length; ++i) ((uint8_t *)out)[i] = async_data[offset + i];
+    async_owner = 0;
+    async_done = async_ok = false;
+    return ok ? 1 : -1;
+}
+
+bool aether_virtio_blk_async_available(uint64_t owner) {
+    return !ready || (async_owner == owner && async_done) ||
+           (!async_owner && !pending);
+}
+
+void aether_virtio_blk_poll(void) {
+#if AETHER_TEST_STORAGE_WAIT == 1
+    if (pending_async && test_hold_ticks) {
+        --test_hold_ticks;
+        return;
+    }
+#endif
+    if (!ready || !pending) return;
+    if (*used_index() == pending_index) {
+        /* A speculative read has no waiting task to enforce a deadline. */
+        if (pending_prefetch && ++pending_ticks >= 500u && stop_device())
+            (void)aether_virtio_blk_recover();
+        return;
+    }
+    if (!collect_request() && pending) (void)stop_device();
+}
+
+void aether_virtio_blk_async_cancel(uint64_t owner) {
+    if (!owner || owner != async_owner) return;
+    aether_virtio_blk_poll();
+    /* A device may still own the DMA buffer. Reset before releasing it. */
+    if (pending_async && stop_device()) (void)aether_virtio_blk_recover();
+    async_owner = 0;
+    async_done = async_ok = false;
+}
+
 bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
     if (!valid_range(sector, count) || pending) return false;
     if (cached && cached_sector == sector && cached_count == count) return true;
@@ -387,6 +496,9 @@ bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
 
 bool aether_virtio_blk_handle_irq(void) {
     if (!ready || !irq_active || !pending || *used_index() == pending_index) return false;
+#if AETHER_TEST_STORAGE_WAIT == 1
+    if (pending_async && test_hold_ticks) return false;
+#endif
     if (!collect_request() && pending) (void)stop_device();
     return true;
 }

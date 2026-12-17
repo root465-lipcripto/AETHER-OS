@@ -32,7 +32,7 @@ kernel-owned cache. AFS requests the next block within a file's extent.
 Writes and flushes invalidate the cache after completing any outstanding
 request. A failed speculative read is discarded, so a later foreground read
 can issue its own request. A timeout or malformed completion still stops the
-device. Ordinary reads, writes and flushes wait for completion while holding
+device. Kernel-only reads, writes and flushes wait for completion while holding
 the kernel lock. Read-only and FLUSH features are negotiated.
 AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
@@ -42,17 +42,18 @@ The driver validates the PCI table aperture, masks the function during setup,
 and verifies the queue-vector assignment. A failed assignment resets the
 device and retries without MSI-X. Devices without MSI-X and legacy devices
 use a timed polling fallback for network RX. Modern block devices also use
-MSI-X for queue completions when available. The interrupt handler collects
-completed read-ahead data. Without MSI-X, a later request collects it by
-polling.
+MSI-X for queue completions when available. The interrupt handler collects completed read-ahead data and wakes blocked
+readers. Without MSI-X, the bootstrap timer polls for completion.
 
 The network wait syscall blocks a task until an RX notification, IPC, or
 its deadline. It checks the used ring while holding the kernel lock before
 blocking, so a packet already in the queue is immediately visible. The IRQ
 handler wakes waiters and acknowledges the local APIC. Network TX and
-foreground block requests still poll for completion. Mergeable buffers,
-offloads, multiple queue pairs, legacy INTx routing and blocking task waits
-for storage remain open.
+foreground block writes and kernel-only requests still poll for completion.
+Ring-3 reads block only their calling task while a data block is in flight.
+The driver has one owned asynchronous read slot, and competing readers wait
+for it. Mergeable buffers, offloads, multiple queue pairs and legacy INTx
+routing remain open.
 
 On a timeout or an invalid completion the drivers
 reset the device before reclaiming queue memory. If reset is not acknowledged,
@@ -106,3 +107,7 @@ MSI-X completion. A separate test build simulates rejection of the MSI-X
 assignment and verifies the polling fallback. It also injects a failed
 speculative read and checks that foreground reads continue. The test uses
 disposable AFS images and verifies the written file bytes on the host.
+
+`make storage-wait-qemu-test` checks normal and delayed completions with BIOS and UEFI, one and four CPUs, and modern, MSI-X-disabled and legacy devices. The delayed test build holds observation for 25 timer ticks. It verifies another task runs while the reader is blocked, concurrent readers complete, a write invalidates a suspended read, and terminating a reader leaves storage usable. The normal modern cases require a task wake from an actual MSI-X interrupt.
+
+The error test build injects one failed asynchronous read and verifies that the caller receives an I/O error and a subsequent read succeeds. It runs with BIOS and UEFI, with and without MSI-X.

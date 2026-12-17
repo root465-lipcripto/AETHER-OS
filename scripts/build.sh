@@ -10,6 +10,7 @@ TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
 TEST_TLB="${AETHER_TEST_TLB:-0}"
+TEST_STORAGE_WAIT="${AETHER_TEST_STORAGE_WAIT:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
 TEST_BIOS_PADDING_BYTES="${AETHER_TEST_BIOS_PADDING_BYTES:-131072}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
@@ -69,6 +70,9 @@ if [[ "$TEST_INPUT_BLOCK" != 0 && "$TEST_INPUT_BLOCK" != 1 ]]; then
 fi
 if [[ "$TEST_TLB" != 0 && "$TEST_TLB" != 1 ]]; then
     echo "AETHER_TEST_TLB must be 0 or 1" >&2; exit 1
+fi
+if [[ "$TEST_STORAGE_WAIT" != 0 && "$TEST_STORAGE_WAIT" != 1 && "$TEST_STORAGE_WAIT" != 2 ]]; then
+    echo "AETHER_TEST_STORAGE_WAIT must be 0, 1 or 2" >&2; exit 1
 fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -144,7 +148,8 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-virtio-pci.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" -c "$ROOT/kernel/virtio_blk.c" \
+    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
+    -DAETHER_TEST_STORAGE_WAIT="$TEST_STORAGE_WAIT" -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \

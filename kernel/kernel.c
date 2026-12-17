@@ -505,13 +505,23 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     /* A spurious APIC interrupt has no in-service bit to acknowledge. */
     if (frame->vector == AETHER_LAPIC_SPURIOUS_VECTOR) return (uint64_t)(uintptr_t)frame;
     if (frame->vector == AETHER_VIRTIO_BLK_VECTOR) {
-        static bool observed;
-        if (aether_virtio_blk_handle_irq() && !observed) {
+        static bool observed, wake_observed;
+        bool completion = aether_virtio_blk_handle_irq();
+        if (completion && !observed) {
             serial_puts("AETHER VirtIO block MSI-X completion observed\n");
             observed = true;
         }
         aether_lapic_eoi();
-        return (uint64_t)(uintptr_t)frame;
+        bool woke = aether_task_storage_ready();
+        if (completion && woke && !wake_observed) {
+            serial_puts("AETHER storage task woken by MSI-X\n");
+            wake_observed = true;
+        }
+        struct aether_exception_frame *next = aether_task_idle_wake(frame);
+        if (!next) return 0;
+        if (next != frame && (next->cs & 3u) == 3u)
+            set_current_kernel_stack(aether_task_kernel_stack_top());
+        return (uint64_t)(uintptr_t)next;
     }
     if (frame->vector == AETHER_VIRTIO_NET_VECTOR) {
         static bool observed;

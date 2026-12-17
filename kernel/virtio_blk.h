@@ -18,6 +18,14 @@ bool aether_virtio_blk_read_sectors(uint64_t sector, void *buffer, size_t count)
 bool aether_virtio_blk_write_sectors(uint64_t sector, const void *buffer, size_t count);
 bool aether_virtio_blk_prefetch(uint64_t sector, size_t count);
 bool aether_virtio_blk_handle_irq(void);
+/* One owned asynchronous read. Start returns 1 for submitted, 0 for busy,
+   or -1 for a device error. Take returns 1 for success, 0 for pending, -1
+   for failure. All calls require the kernel lock. */
+int aether_virtio_blk_async_start(uint64_t owner, uint64_t sector, size_t count);
+int aether_virtio_blk_async_take(uint64_t owner, size_t offset, void *out, size_t length);
+bool aether_virtio_blk_async_available(uint64_t owner);
+void aether_virtio_blk_async_cancel(uint64_t owner);
+void aether_virtio_blk_poll(void);
 bool aether_virtio_blk_flush_supported(void);
 bool aether_virtio_blk_flush(void);
 bool aether_virtio_blk_test(void);

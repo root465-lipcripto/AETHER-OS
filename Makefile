@@ -32,6 +32,10 @@ virtio-msix-qemu-test:
 virtio-prefetch-qemu-test:
 	python3 scripts/test-virtio-prefetch.py
 
+.PHONY: storage-wait-qemu-test
+storage-wait-qemu-test:
+	python3 scripts/test-storage-wait.py
+
 .PHONY: virtio-pci-net-qemu-test
 virtio-pci-net-qemu-test:
 	python3 scripts/test-virtio-net.py --interface legacy --http --firmware both

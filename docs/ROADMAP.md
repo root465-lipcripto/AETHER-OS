@@ -117,6 +117,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Mount and validate root metadata read-only from a VirtIO disk; verify malformed-image rejection in QEMU.
 - [x] Add root-directory file lookup and bounded byte-range reads; validate cross-block reads and EOF from a QEMU VirtIO image.
 - [x] Add journaled kernel file writes, allocation updates, copy-on-write replacement, and prepared-record recovery checks.
+- [x] Suspend individual ring-3 readers during VirtIO data requests, with MSI-X wakeups, timer fallback, cancellation and filesystem-generation validation.
 - [x] Expose bounded root-file reads and journaled create/replace writes to ring-3 programs, with mapped-buffer validation and QEMU persistence checks.
 - [x] Attempt AFS mount and `init.aex` launch during normal startup when a supported VirtIO disk is attached; continue to the kernel console if the device, volume, or init program is unavailable.
 - [x] Add optional root-level `services.cfg` startup entries, start each AEX with no AFS rights except the compositor’s scoped configuration read, and test bounded parsing and invalid-entry continuation in BIOS QEMU.

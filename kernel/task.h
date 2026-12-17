@@ -15,6 +15,7 @@ struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame);
 void aether_task_console_input_ready(void);
 void aether_task_net_input_ready(void);
+bool aether_task_storage_ready(void);
 uint64_t aether_task_graphics_input_owner(void);
 struct aether_exception_frame *aether_task_idle_wake(
     struct aether_exception_frame *frame);

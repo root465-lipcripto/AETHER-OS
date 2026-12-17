@@ -36,6 +36,7 @@ static uint64_t mounted_backup;
 static uint64_t mounted_bitmap_blocks;
 static uint64_t journal_sequence;
 static bool mounted_journaled;
+static uint64_t filesystem_generation;
 static uint64_t journal_targets[38];
 
 static bool load_file_inode(uint32_t inode_id, uint64_t *size_out,
@@ -190,6 +191,8 @@ static void set_bit(uint8_t *bitmap, uint64_t block, bool value) {
 bool aether_afs_file_write(const char *name, const void *data, uint64_t size) {
     if (!mounted || !mounted_journaled || !aether_virtio_blk_flush_supported() ||
         !name || (!data && size != 0)) return false;
+    /* Invalidate readers before any part of a replacement can reach disk. */
+    ++filesystem_generation;
     uint32_t name_length = 0;
     while (name_length <= 56u && name[name_length] != '\0') {
         if (name[name_length] == '/') return false;
@@ -405,6 +408,7 @@ static bool validate_bitmap(uint64_t total, uint64_t bitmap_start,
 }
 
 bool aether_afs_mount(void) {
+    ++filesystem_generation;
     mounted = false;
     mounted_blocks = 0;
     mounted_bitmap_blocks = 0;
@@ -550,6 +554,18 @@ static bool load_file_inode(uint32_t inode_id, uint64_t *size_out,
     *size_out = size;
     *extent_start_out = extent_start;
     *extent_blocks_out = extent_blocks;
+    return true;
+}
+
+uint64_t aether_afs_generation(void) { return filesystem_generation; }
+
+bool aether_afs_read_extent(const struct aether_afs_file *file, uint64_t *start,
+                             uint64_t *generation) {
+    uint64_t size, blocks;
+    if (!file || !start || !generation ||
+        !load_file_inode(file->inode_id, &size, start, &blocks) || size != file->size)
+        return false;
+    *generation = filesystem_generation;
     return true;
 }
 
