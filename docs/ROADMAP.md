@@ -35,7 +35,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Status: GDT/TSS/IDT path, central BSS initialization, kernel-owned page tables, CR0.WP, and diagnostic exception panic implemented. Targeted QEMU coverage passes for `#UD`/`#DE`, `#PF`, and `#DF`/IST on BIOS+UEFI.**
 
-- Define the supported x86-64 baseline and CPUID policy.
+- [x] Define the supported x86-64 baseline and CPUID policy. Decode AMD topology when advertised and verify fallback on BIOS and UEFI. See [CPU identification](CPU.md).
 - [x] Install an AETHER GDT, TSS, IDT exception gates, and dedicated double-fault IST stack.
 - [x] Clear the linker-defined BSS before selecting the kernel stack.
 - [x] Report deliberate invalid-opcode and divide-error exceptions with register context over COM1 in BIOS and UEFI QEMU.

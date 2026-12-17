@@ -17,6 +17,10 @@ The first stage loads the 512-sector payload with eight 64-sector BIOS EDD reque
 
 ## CPU descriptor and exception foundation
 
+The bootstrap CPU is checked against the required CPUID baseline before FPU
+initialization. [CPU identification](CPU.md) documents the feature mask and
+the AMD and standard topology decoding paths.
+
 At kernel entry, AETHER installs its own flat GDT (null, 64-bit code, data, and 64-bit TSS descriptor) and reloads CS before loading the data selectors. The TSS supplies `RSP0` and a 16 KiB dedicated interrupt-stack-table (IST) stack for vector 8 (double fault). A 256-entry IDT is allocated with gates installed for CPU exceptions 0–31, PIT IRQ0 at vector 32, optional PS/2 IRQ1 at vector 33, and COM1 receive IRQ4 at vector 36. During the normal AFS user session, the 8259 PIC is remapped, the PIT is programmed at 100 Hz, and available input drivers buffer data in interrupt handlers; unrelated PIC IRQs remain masked. The timer rotates runnable ring-3 tasks. BIOS QEMU covers timer scheduling, UART input, and keyboard input; physical AMD interrupt stability remains unverified.
 
 The kernel entry clears the complete linker-defined BSS range before selecting its own stack or calling C code. This makes BIOS and UEFI startup consistent even though only the UEFI loader currently zero-fills the kernel allocation. The freestanding kernel is compiled with `-mgeneral-regs-only` until AETHER defines and initializes per-CPU FPU/SIMD state management.

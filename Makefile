@@ -45,7 +45,7 @@ virtio-pci-net-qemu-test:
 desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 
-test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
+test: build cpu-test acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
 	python3 scripts/check-bios-image.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -317,6 +317,15 @@ clean:
 	rm -f build/*
 
 .PHONY: acpi-test acpi-qemu-test
+.PHONY: cpu-test cpu-qemu-test
+cpu-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/cpu.c tests/test_cpu.c -o build/test-cpu
+	./build/test-cpu
+
+cpu-qemu-test: build uefi-build cpu-test
+	python3 scripts/test-cpu-qemu.py
+
 acpi-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/acpi.c tests/test_acpi.c -o build/test-acpi

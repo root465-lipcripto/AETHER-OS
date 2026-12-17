@@ -24,6 +24,7 @@
 #include "framebuffer.h"
 #include "compositor.h"
 #include "fpu.h"
+#include "cpu.h"
 #include "tls.h"
 #include "rtc.h"
 
@@ -1009,20 +1010,38 @@ static void write_at(size_t row, size_t col, const char *s) {
     }
 }
 
-static void cpu_vendor(char out[13]) {
-    uint32_t a = 0, b = 0, c = 0, d = 0;
-    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
-    for (unsigned i = 0; i < 4; ++i) {
-        out[i] = (char)(b >> (i * 8));
-        out[i + 4] = (char)(d >> (i * 8));
-        out[i + 8] = (char)(c >> (i * 8));
+static void report_cpu(const struct aether_cpu_info *cpu) {
+    if (cpu->brand[0]) {
+        serial_puts("AETHER CPU brand="); serial_puts(cpu->brand); serial_puts("\n");
     }
-    out[12] = '\0';
+    serial_puts("AETHER CPU family="); serial_put_u64(cpu->family);
+    serial_puts(" model="); serial_put_u64(cpu->model);
+    serial_puts(" stepping="); serial_put_u64(cpu->stepping);
+    serial_puts(" features="); serial_put_hex_width(cpu->features, 8);
+    serial_puts(" physical-bits="); serial_put_u64(cpu->physical_address_bits);
+    serial_puts(" virtual-bits="); serial_put_u64(cpu->virtual_address_bits);
+    serial_puts("\nAETHER CPU topology=");
+    serial_puts(cpu->topology_source == AETHER_CPU_TOPOLOGY_AMD ? "amd" :
+                cpu->topology_source == AETHER_CPU_TOPOLOGY_EXTENDED ? "extended" : "legacy");
+    serial_puts(" apic="); serial_put_u64(cpu->apic_id);
+    serial_puts(" threads-per-core="); serial_put_u64(cpu->threads_per_core);
+    serial_puts(" logical-per-package="); serial_put_u64(cpu->logical_per_package);
+    if (cpu->topology_source == AETHER_CPU_TOPOLOGY_AMD) {
+        serial_puts(" node="); serial_put_u64(cpu->amd_node_id);
+        serial_puts(" nodes-per-package="); serial_put_u64(cpu->amd_nodes_per_package);
+    }
+    serial_puts("\n");
 }
 
 void kernel_main(struct aether_boot_info *boot_info) {
-    char vendor[13];
+    struct aether_cpu_info cpu;
     serial_init();
+    if (!aether_cpu_current(&cpu) || !aether_cpu_supported(&cpu)) {
+        serial_puts("AETHER CPU baseline unsupported\n");
+        kernel_halt();
+    }
+    const char *vendor = cpu.vendor_id;
+    report_cpu(&cpu);
     if (aether_rtc_init()) {
         serial_puts("AETHER RTC UTC=");
         serial_put_u64(aether_rtc_utc(0));
@@ -1059,7 +1078,6 @@ void kernel_main(struct aether_boot_info *boot_info) {
     }
     if (!boot_info) boot_info = prepare_bios_boot_info();
     aether_install_exceptions();
-    cpu_vendor(vendor);
 
     serial_puts("AETHER OS BOOT OK\n");
     serial_puts("AetherKernel entered long mode.\n");

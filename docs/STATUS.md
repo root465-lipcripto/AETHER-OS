@@ -593,3 +593,13 @@ cache visibility and remount. QEMU regression results are recorded in the
 storage and journal test suites. The cache reserves up to 512 KiB for inodes
 and 4 KiB for the directory. Mount and recovery still wait for device I/O.
 The mounted disk requires exclusive ownership.
+
+## 2026-12-17 — CPU identification and baseline
+
+The kernel now decodes CPUID into a bounded processor description and checks
+the required x86-64 features before starting the FPU. Boot logs include
+family, model, stepping, feature mask, address widths and topology source.
+Synthetic fixtures cover AMD TopologyExtensions and invalid topology.
+BIOS and UEFI QEMU boots cover EPYC-v4 and Nehalem, with a separate
+missing-NX rejection test. The available TCG build uses the standard
+extended topology fallback for EPYC. Physical AMD validation remains open.
