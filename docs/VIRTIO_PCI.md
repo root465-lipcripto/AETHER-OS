@@ -32,7 +32,7 @@ kernel-owned cache. AFS requests the next block within a file's extent.
 Writes and flushes invalidate the cache after completing any outstanding
 request. A failed speculative read is discarded, so a later foreground read
 can issue its own request. A timeout or malformed completion still stops the
-device. Kernel-only reads, writes and flushes wait for completion while holding
+device. Kernel-only requests and journal publication wait for completion while holding
 the kernel lock. Read-only and FLUSH features are negotiated.
 AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
@@ -49,10 +49,12 @@ The network wait syscall blocks a task until an RX notification, IPC, or
 its deadline. It checks the used ring while holding the kernel lock before
 blocking, so a packet already in the queue is immediately visible. The IRQ
 handler wakes waiters and acknowledges the local APIC. Network TX and
-foreground block writes and kernel-only requests still poll for completion.
+kernel-only block requests and journal publication still poll for completion.
 Ring-3 reads block only their calling task while a data block is in flight.
-The driver has one owned asynchronous read slot, and competing readers wait
-for it. Mergeable buffers, offloads, multiple queue pairs and legacy INTx
+Ring-3 data writes and their initial flush also use the owned asynchronous slot.
+AFS serializes transactions and blocks competing filesystem operations until
+publication or cancellation. The driver has one owned slot for reads, writes
+and flushes. Mergeable buffers, offloads, multiple queue pairs and legacy INTx
 routing remain open.
 
 On a timeout or an invalid completion the drivers
@@ -108,6 +110,8 @@ assignment and verifies the polling fallback. It also injects a failed
 speculative read and checks that foreground reads continue. The test uses
 disposable AFS images and verifies the written file bytes on the host.
 
-`make storage-wait-qemu-test` checks normal and delayed completions with BIOS and UEFI, one and four CPUs, and modern, MSI-X-disabled and legacy devices. The delayed test build holds observation for 25 timer ticks. It verifies another task runs while the reader is blocked, concurrent readers complete, a write invalidates a suspended read, and terminating a reader leaves storage usable. The normal modern cases require a task wake from an actual MSI-X interrupt.
+`make storage-wait-qemu-test` checks normal and delayed completions with BIOS and UEFI, one and four CPUs, and modern, MSI-X-disabled and legacy devices. The delayed test build holds observation for 25 timer ticks. It verifies another task runs while the reader is blocked, concurrent readers complete, a write waits for an owned read, and terminating a reader leaves storage usable. The normal modern cases require a task wake from an actual MSI-X interrupt.
 
 The error test build injects one failed asynchronous read and verifies that the caller receives an I/O error and a subsequent read succeeds. It runs with BIOS and UEFI, with and without MSI-X.
+
+`make storage-writes-qemu-test` exercises task-local data writes, serialized competing operations, cancellation before publication, error recovery and host-side image validation. Journal publication remains synchronous.

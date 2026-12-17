@@ -58,10 +58,10 @@ enum task_block_reason {
     TASK_BLOCK_EVENT, TASK_BLOCK_SEND, TASK_BLOCK_FUTEX, TASK_BLOCK_NET, TASK_BLOCK_STORAGE
 };
 
-struct storage_read {
+struct storage_operation {
     uint64_t extent, generation, file_size, offset, target, deadline;
     uint32_t total, progress, within, chunk;
-    bool active, submitted, deferred;
+    bool active, submitted, deferred, writing;
 };
 
 struct task_memory {
@@ -102,7 +102,9 @@ struct task_control {
     bool graphics_visible;
     uint32_t afs_rights;
     bool network_right;
-    struct storage_read storage;
+    struct storage_operation storage;
+    bool fs_wait, fs_wait_driver;
+    uint64_t fs_wait_deadline;
     uint32_t afs_file_cap_count;
     struct aether_task_file_cap afs_file_caps[TASK_FILE_CAPS_MAX];
     bool executable;
@@ -825,9 +827,18 @@ bool aether_task_storage_ready(void) {
     bool woke = false;
     for (uint32_t i = 0; i < TASK_COUNT; ++i) {
         struct task_control *task = &tasks[i];
-        if (task->state == TASK_BLOCKED && task->block_reason == TASK_BLOCK_STORAGE &&
-            ((int64_t)(clock_ticks - task->storage.deadline) >= 0 ||
-             aether_virtio_blk_async_available(task->handle))) {
+        if (task->state != TASK_BLOCKED || task->block_reason != TASK_BLOCK_STORAGE)
+            continue;
+        bool ready;
+        if (task->fs_wait) {
+            ready = (int64_t)(clock_ticks - task->fs_wait_deadline) >= 0 ||
+                ((!aether_afs_write_busy() || aether_afs_write_owned(task->handle)) &&
+                 (!task->fs_wait_driver || aether_virtio_blk_async_available(task->handle)));
+        } else {
+            ready = (int64_t)(clock_ticks - task->storage.deadline) >= 0 ||
+                aether_virtio_blk_async_available(task->handle);
+        }
+        if (ready) {
             task->block_reason = TASK_BLOCK_NONE;
             task->state = TASK_READY;
             woke = true;
@@ -1084,6 +1095,7 @@ static void wake_send_waiters(uint64_t receiver, uint64_t sender) {
 
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
     if (task->storage.active) {
+        if (task->storage.writing) aether_afs_write_cancel(task->handle);
         aether_virtio_blk_async_cancel(task->handle);
         clear_bytes(&task->storage, sizeof(task->storage));
         aether_task_storage_ready();
@@ -1156,8 +1168,9 @@ struct aether_exception_frame *aether_task_fault(struct aether_exception_frame *
     return switch_to(select_next());
 }
 
-static struct aether_exception_frame *storage_read_finish(struct task_control *task,
+static struct aether_exception_frame *storage_finish(struct task_control *task,
     struct aether_exception_frame *frame, int64_t result) {
+    if (task->storage.writing) aether_afs_write_cancel(task->handle);
     aether_virtio_blk_async_cancel(task->handle);
     clear_bytes(&task->storage, sizeof(task->storage));
     aether_task_storage_ready();
@@ -1165,9 +1178,9 @@ static struct aether_exception_frame *storage_read_finish(struct task_control *t
     return frame;
 }
 
-static struct aether_exception_frame *storage_read_block(struct task_control *task,
-    struct aether_exception_frame *frame) {
-    frame->rax = AETHER_SYSCALL_AFS_READ;
+static struct aether_exception_frame *storage_block(struct task_control *task,
+    struct aether_exception_frame *frame, uint64_t syscall_number) {
+    frame->rax = syscall_number;
     frame->rip -= 2u; /* Re-enter int 0x80 when this task is ready. */
     task->block_reason = TASK_BLOCK_STORAGE;
     task->state = TASK_BLOCKED;
@@ -1179,18 +1192,18 @@ static struct aether_exception_frame *storage_read_block(struct task_control *ta
    the validated arguments and extent, so user memory cannot change the plan. */
 static struct aether_exception_frame *storage_read_resume(struct task_control *task,
     struct aether_exception_frame *frame) {
-    struct storage_read *read = &task->storage;
+    struct storage_operation *read = &task->storage;
     if ((int64_t)(clock_ticks - read->deadline) >= 0)
-        return storage_read_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
+        return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
     if (read->generation != aether_afs_generation())
-        return storage_read_finish(task, frame, -(int64_t)AETHER_SYSERR_EAGAIN);
+        return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EAGAIN);
     if (!user_range(task, read->target, read->total, true))
-        return storage_read_finish(task, frame, -(int64_t)AETHER_SYSERR_EFAULT);
+        return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EFAULT);
     if (read->submitted) {
         int result = aether_virtio_blk_async_take(task->handle, read->within,
             (void *)(uintptr_t)(read->target + read->progress), read->chunk);
         if (result < 0)
-            return storage_read_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
+            return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
         if (result > 0) {
             uint64_t block = (read->offset + read->progress) / 4096u;
             read->progress += read->chunk;
@@ -1199,7 +1212,7 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
                 (void)aether_virtio_blk_prefetch((read->extent + block + 1u) * 8u, 8);
             aether_task_storage_ready();
             if (read->progress == read->total)
-                return storage_read_finish(task, frame, read->total);
+                return storage_finish(task, frame, read->total);
         }
     }
     if (!read->submitted) {
@@ -1211,10 +1224,28 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
         uint64_t sector = (read->extent + position / 4096u) * 8u;
         int result = aether_virtio_blk_async_start(task->handle, sector, 8);
         if (result < 0)
-            return storage_read_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
+            return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
         read->submitted = result > 0;
     }
-    return storage_read_block(task, frame);
+    return storage_block(task, frame, AETHER_SYSCALL_AFS_READ);
+}
+
+static struct aether_exception_frame *storage_write_resume(struct task_control *task,
+    struct aether_exception_frame *frame) {
+    if ((int64_t)(clock_ticks - task->storage.deadline) >= 0)
+        return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
+    int result = aether_afs_write_step(task->handle);
+    if (result < 0) return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
+    if (result > 0) return storage_finish(task, frame, task->storage.total);
+    return storage_block(task, frame, AETHER_SYSCALL_AFS_WRITE);
+}
+
+static bool syscall_uses_afs(uint64_t number) {
+    return number == AETHER_SYSCALL_AFS_READ || number == AETHER_SYSCALL_AFS_WRITE ||
+        number == AETHER_SYSCALL_AFS_LIST || number == AETHER_SYSCALL_TASK_CREATE ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
 }
 
 struct aether_exception_frame *aether_task_dispatch(
@@ -1229,6 +1260,28 @@ struct aether_exception_frame *aether_task_dispatch(
         return switch_to(select_next());
     }
     uint64_t syscall_number = frame->rax;
+    /* A transaction owns AFS metadata until its journal is published. Wait
+       before any syscall that could read or modify that metadata. */
+    if (user_interrupts_enabled && syscall_uses_afs(syscall_number)) {
+        bool other_writer = aether_afs_write_busy() && !aether_afs_write_owned(current->handle);
+        bool need_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE &&
+            !aether_afs_write_owned(current->handle) &&
+            !aether_virtio_blk_async_available(current->handle);
+        if (current->fs_wait && (int64_t)(clock_ticks - current->fs_wait_deadline) >= 0) {
+            current->fs_wait = current->fs_wait_driver = false;
+            if (current->storage.active)
+                return storage_finish(current, frame, -(int64_t)AETHER_SYSERR_EIO);
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        if (other_writer || need_driver) {
+            if (!current->fs_wait) current->fs_wait_deadline = clock_ticks + 10000u;
+            current->fs_wait = true;
+            current->fs_wait_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE;
+            return storage_block(current, frame, syscall_number);
+        }
+        current->fs_wait = current->fs_wait_driver = false;
+    }
     switch (syscall_number) {
     case AETHER_SYSCALL_TLS_GET:
         frame->rax = current->tls_base;
@@ -1734,9 +1787,9 @@ struct aether_exception_frame *aether_task_dispatch(
         if (current->storage.active) {
             if (!current->storage.deferred) return storage_read_resume(current, frame);
             if ((int64_t)(clock_ticks - current->storage.deadline) >= 0)
-                return storage_read_finish(current, frame, -(int64_t)AETHER_SYSERR_EIO);
+                return storage_finish(current, frame, -(int64_t)AETHER_SYSERR_EIO);
             if (!aether_virtio_blk_async_available(current->handle))
-                return storage_read_block(current, frame);
+                return storage_block(current, frame, AETHER_SYSCALL_AFS_READ);
             storage_deadline = current->storage.deadline;
             clear_bytes(&current->storage, sizeof(current->storage));
         }
@@ -1776,7 +1829,7 @@ struct aether_exception_frame *aether_task_dispatch(
             !aether_virtio_blk_async_available(current->handle)) {
             current->storage.active = current->storage.deferred = true;
             current->storage.deadline = storage_deadline;
-            return storage_read_block(current, frame);
+            return storage_block(current, frame, AETHER_SYSCALL_AFS_READ);
         }
         if (!aether_afs_file_lookup(name, &file)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENOENT;
@@ -1789,7 +1842,7 @@ struct aether_exception_frame *aether_task_dispatch(
                 return frame;
             }
             uint64_t remaining = file.size - frame->rdx;
-            current->storage = (struct storage_read){
+            current->storage = (struct storage_operation){
                 .extent = extent, .generation = generation, .file_size = file.size,
                 .offset = frame->rdx,
                 .target = frame->r10, .deadline = storage_deadline,
@@ -1831,6 +1884,8 @@ struct aether_exception_frame *aether_task_dispatch(
         return frame;
     }
     case AETHER_SYSCALL_AFS_WRITE: {
+        if (current->storage.active && current->storage.writing)
+            return storage_write_resume(current, frame);
         if (!task_has_any_afs_right(current, AETHER_TASK_RIGHT_AFS_WRITE)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
@@ -1855,6 +1910,18 @@ struct aether_exception_frame *aether_task_dispatch(
         if (!user_range(current, frame->rdx, size, false)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
             return frame;
+        }
+        if (user_interrupts_enabled) {
+            if (!aether_afs_write_begin(current->handle, name,
+                    (const void *)(uintptr_t)frame->rdx, size)) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+                return frame;
+            }
+            current->storage = (struct storage_operation){
+                .active = true, .writing = true, .total = (uint32_t)size,
+                .deadline = clock_ticks + 1000u
+            };
+            return storage_write_resume(current, frame);
         }
         if (!aether_afs_is_mounted() || !aether_afs_file_write(name,
                 (const void *)(uintptr_t)frame->rdx, size)) {

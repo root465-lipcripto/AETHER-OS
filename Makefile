@@ -371,3 +371,7 @@ fpu-qemu-test: build uefi-build
 .PHONY: tls-qemu-test
 tls-qemu-test: build uefi-build
 	python3 scripts/test-tls-qemu.py
+
+.PHONY: storage-writes-qemu-test
+storage-writes-qemu-test:
+	python3 scripts/test-storage-writes.py

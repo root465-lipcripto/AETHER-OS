@@ -20,6 +20,12 @@ bool aether_afs_read_extent(const struct aether_afs_file *file, uint64_t *start,
                              uint64_t *generation);
 uint64_t aether_afs_generation(void);
 bool aether_afs_file_write(const char *name, const void *data, uint64_t size);
+/* One task-owned transaction, serialized against other filesystem operations. */
+bool aether_afs_write_busy(void);
+bool aether_afs_write_owned(uint64_t owner);
+bool aether_afs_write_begin(uint64_t owner, const char *name, const void *data, uint64_t size);
+int aether_afs_write_step(uint64_t owner);
+void aether_afs_write_cancel(uint64_t owner);
 bool aether_afs_list(char *buffer, uint32_t capacity, uint32_t *bytes_out);
 bool aether_afs_file_selftest(void);
 

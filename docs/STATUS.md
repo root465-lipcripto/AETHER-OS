@@ -550,3 +550,17 @@ UEFI header, checksum, empty and missing files were checked in QEMU. The
 UEFI build also corrects signed section relocation addends when converting
 ELF objects to PE. Allocation, memory-map and exit failure codes have not been
 tested with injected firmware failures. See [Boot failure records](BOOT_FAILURES.md).
+
+## 2026-12-17 — Task-local AFS data writes
+
+Ring-3 writes now snapshot their input and suspend the calling task during
+data-block writes and the first flush. A single transaction serializes
+competing AFS calls and executable loads. Cancellation before journal
+publication preserves the old file. Journal staging, publication and
+metadata lookups still use synchronous I/O under the kernel lock.
+
+`make storage-writes-qemu-test` passed 28 BIOS/UEFI configurations.
+It checks normal writes through the 64 KiB limit, truncation, delayed
+completion, competing writers and readers, cancellation, injected I/O
+failure and retry. The host validates the resulting AFS images and file
+contents. Physical storage and power interruption remain untested.

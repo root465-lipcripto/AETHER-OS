@@ -42,8 +42,12 @@ int aether_main(void) {
     for (unsigned i = 0; i < sizeof(replacement); ++i)
         replacement[i] = (uint8_t)(i * 13u + (i / 4096u) * 29u + 7u);
     if (aether_syscall6(AETHER_SYS_AFS_WRITE, (uintptr_t)"payload.bin", 11,
-                        (uintptr_t)replacement, sizeof(replacement), 0, 0) != sizeof(replacement) ||
-        aether_call1(AETHER_SYS_TASK_WAIT, child) != 11) goto failed;
+                        (uintptr_t)replacement, sizeof(replacement), 0, 0) != sizeof(replacement))
+        goto failed;
+    /* A writer now waits for an owned read slot. The reader can finish
+       before the write starts or report a generation change. */
+    int64_t read_result = aether_call1(AETHER_SYS_TASK_WAIT, child);
+    if (read_result != 0 && read_result != 11) goto failed;
 
     child = launch();
     if (child <= 0 || !wait_blocked(child) ||

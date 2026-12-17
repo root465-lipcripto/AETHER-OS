@@ -43,7 +43,7 @@ static uint8_t request_data[4096] __attribute__((aligned(16)));
 static uint8_t cache_data[4096] __attribute__((aligned(16)));
 static uint8_t async_data[4096] __attribute__((aligned(16)));
 static bool pending, pending_prefetch, pending_async, cached;
-static bool async_done, async_ok, irq_active, msix_unavailable, destination_set;
+static bool async_done, async_ok, async_read, irq_active, msix_unavailable, destination_set;
 static uint64_t async_owner;
 static size_t async_bytes;
 static uint8_t irq_destination;
@@ -352,7 +352,8 @@ static bool collect_request(void) {
         return false;
     }
     if (pending_async) {
-        for (size_t i = 0; i < async_bytes; ++i) async_data[i] = request_data[i];
+        if (async_read)
+            for (size_t i = 0; i < async_bytes; ++i) async_data[i] = request_data[i];
         pending_async = false;
         async_done = async_ok = true;
     }
@@ -377,7 +378,7 @@ static bool finish_request(void) {
     return false;
 }
 
-/* An independently owned read reports its error to its owner. A timeout
+/* An independently owned request reports its error to its owner. A timeout
    or malformed completion still stops the device. */
 static bool drain_request(void) {
     if (!pending) return ready;
@@ -409,10 +410,29 @@ static bool begin_transfer(uint64_t sector, size_t count, bool write) {
     return start_request(write ? 1u : bytes + 1u);
 }
 
+static bool begin_flush(void) {
+    cached = false;
+    struct virtq_desc *descs = (struct virtq_desc *)(uintptr_t)queue_physical;
+    request_header.type = 4u;
+    request_header.reserved = 0;
+    request_header.sector = 0;
+    request_status = 0xffu;
+    descs[0] = (struct virtq_desc){(uintptr_t)&request_header,
+        sizeof(request_header), DESC_NEXT, 1};
+    descs[1] = (struct virtq_desc){(uintptr_t)&request_status, 1u, DESC_WRITE, 0};
+    uint16_t avail = *avail_index();
+    avail_ring()[avail % queue_size] = 0;
+    __asm__ volatile("sfence" ::: "memory");
+    *avail_index() = (uint16_t)(avail + 1u);
+    __asm__ volatile("sfence" ::: "memory");
+    return start_request(1u);
+}
+
 int aether_virtio_blk_async_start(uint64_t owner, uint64_t sector, size_t count) {
     if (!owner || !valid_range(sector, count)) return -1;
     if (async_owner || pending) return 0;
     async_owner = owner;
+    async_read = true;
     async_done = async_ok = false;
     async_bytes = count * 512u;
     if (cached && sector == cached_sector && count == cached_count
@@ -440,8 +460,57 @@ int aether_virtio_blk_async_start(uint64_t owner, uint64_t sector, size_t count)
     return 1;
 }
 
+/* Writes and flushes use the same owned slot as reads. The input is copied
+   into driver-owned DMA memory before the request is published. */
+int aether_virtio_blk_async_write(uint64_t owner, uint64_t sector,
+                                  const void *data, size_t count) {
+    if (!owner || !data || !valid_range(sector, count) || read_only) return -1;
+    if (async_owner || pending) return 0;
+    async_owner = owner;
+    async_read = false;
+    async_done = async_ok = false;
+    cached = false;
+    for (size_t i = 0; i < count * 512u; ++i)
+        request_data[i] = ((const uint8_t *)data)[i];
+    if (!begin_transfer(sector, count, true)) {
+        async_owner = 0;
+        return -1;
+    }
+    pending_async = true;
+#if AETHER_TEST_STORAGE_WAIT == 1
+    test_hold_ticks = 25;
+#endif
+    return 1;
+}
+
+int aether_virtio_blk_async_flush(uint64_t owner) {
+    if (!owner || !aether_virtio_blk_flush_supported()) return -1;
+    if (async_owner || pending) return 0;
+    async_owner = owner;
+    async_read = false;
+    async_done = async_ok = false;
+    if (!begin_flush()) {
+        async_owner = 0;
+        return -1;
+    }
+    pending_async = true;
+#if AETHER_TEST_STORAGE_WAIT == 1
+    test_hold_ticks = 25;
+#endif
+    return 1;
+}
+
+int aether_virtio_blk_async_finish(uint64_t owner) {
+    if (!owner || owner != async_owner || async_read) return -1;
+    if (!async_done) return 0;
+    bool ok = async_ok;
+    async_owner = 0;
+    async_done = async_ok = false;
+    return ok ? 1 : -1;
+}
+
 int aether_virtio_blk_async_take(uint64_t owner, size_t offset, void *out, size_t length) {
-    if (!owner || owner != async_owner || !out || offset > async_bytes ||
+    if (!owner || owner != async_owner || !async_read || !out || offset > async_bytes ||
         length > async_bytes - offset) return -1;
     if (!async_done) return 0;
     bool ok = async_ok;
@@ -545,21 +614,7 @@ bool aether_virtio_blk_flush_supported(void) {
 bool aether_virtio_blk_flush(void) {
     if (!ready || !flush_supported || read_only) return false;
     if (pending && !drain_request()) return false;
-    cached = false;
-    struct virtq_desc *descs = (struct virtq_desc *)(uintptr_t)queue_physical;
-    request_header.type = 4u;
-    request_header.reserved = 0;
-    request_header.sector = 0;
-    request_status = 0xffu;
-    descs[0] = (struct virtq_desc){(uintptr_t)&request_header,
-        sizeof(request_header), DESC_NEXT, 1};
-    descs[1] = (struct virtq_desc){(uintptr_t)&request_status, 1u, DESC_WRITE, 0};
-    uint16_t avail = *avail_index();
-    avail_ring()[avail % queue_size] = 0;
-    __asm__ volatile("sfence" ::: "memory");
-    *avail_index() = (uint16_t)(avail + 1u);
-    __asm__ volatile("sfence" ::: "memory");
-    return start_request(1u) && finish_request();
+    return begin_flush() && finish_request();
 }
 
 #if AETHER_TEST_VIRTIO_BLK == 2
