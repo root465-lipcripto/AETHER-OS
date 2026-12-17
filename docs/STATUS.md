@@ -8,6 +8,11 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 
 ## Confirmed state
 
+- [TLS protocol components](TLS_PROTOCOL.md) provide SHA-256, HKDF, X25519,
+  ChaCha20-Poly1305, TLS 1.3 key derivation and encrypted records. Published
+  vectors run in host and AEX tests. The handshake and certificate validation
+  remain open, and HTTPS is not enabled in the browser.
+
 - [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP pages
   through IPv6 DNS and TCP. Its bounded HTML and CSS renderer supports links,
   history, scrolling and fragment navigation. The compositor supports larger
