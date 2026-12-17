@@ -15,6 +15,45 @@
 #define MIN_WINDOW_WIDTH 16u
 #define MIN_WINDOW_HEIGHT 16u
 #define NO_WINDOW UINT32_MAX
+#ifndef AETHER_DAMAGE_MERGE_EXTRA_PERCENT
+#define AETHER_DAMAGE_MERGE_EXTRA_PERCENT 0u
+#endif
+#ifndef AETHER_COMPOSITOR_PROFILE
+#define AETHER_COMPOSITOR_PROFILE 0
+#endif
+
+#if AETHER_COMPOSITOR_PROFILE
+static uint64_t profile_clock(void) {
+    uint32_t low, high;
+    __asm__ volatile("lfence; rdtsc; lfence" : "=a"(low), "=d"(high) :: "memory");
+    return ((uint64_t)high << 32) | low;
+}
+
+static char *profile_number(char *out, uint64_t value) {
+    char digits[20];
+    unsigned count = 0;
+    do {
+        digits[count++] = (char)('0' + value % 10u);
+        value /= 10u;
+    } while (value);
+    while (count) *out++ = digits[--count];
+    return out;
+}
+
+static void profile_repaint(uint64_t pixels, uint64_t cycles, size_t regions) {
+    char line[96];
+    char *out = line;
+    const char *prefix = "AETHER REPAINT PROFILE ";
+    while (*prefix) *out++ = *prefix++;
+    out = profile_number(out, pixels);
+    *out++ = ' ';
+    out = profile_number(out, cycles);
+    *out++ = ' ';
+    out = profile_number(out, regions);
+    *out++ = '\n';
+    aether_write(line, (size_t)(out - line));
+}
+#endif
 
 struct user_window {
     uint64_t owner;
@@ -574,6 +613,9 @@ static bool repaint_region(struct repaint_rect region,
 
 static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
     if (regions == 0 || count == 0 || count > DAMAGE_REGION_CAPACITY) return false;
+#if AETHER_COMPOSITOR_PROFILE
+    uint64_t profile_start = profile_clock();
+#endif
     struct repaint_rect pending[DAMAGE_REGION_CAPACITY];
     size_t pending_count = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -603,8 +645,8 @@ static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
                 int64_t area_b = (b.right - b.left) * (b.bottom - b.top);
                 int64_t area_bounds = (bounds.right - bounds.left) *
                                       (bounds.bottom - bounds.top);
-                /* Do not merge when the bounding box adds more pixel work. */
-                if (area_bounds > area_a + area_b) continue;
+                if (area_bounds * 100 > (area_a + area_b) *
+                    (100u + AETHER_DAMAGE_MERGE_EXTRA_PERCENT)) continue;
                 pending[i] = bounds;
                 for (size_t move = j + 1u; move < pending_count; ++move)
                     pending[move - 1u] = pending[move];
@@ -630,7 +672,15 @@ static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
     }
     for (size_t i = 0; i < pending_count; ++i)
         if (!repaint_region(pending[i], layers, layer_count)) return false;
-    return aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) == 0;
+    bool presented = aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) == 0;
+#if AETHER_COMPOSITOR_PROFILE
+    uint64_t profile_end = profile_clock(), pixels = 0;
+    for (size_t i = 0; i < pending_count; ++i)
+        pixels += (uint64_t)(pending[i].right - pending[i].left) *
+                  (uint64_t)(pending[i].bottom - pending[i].top);
+    profile_repaint(pixels, profile_end - profile_start, pending_count);
+#endif
+    return presented;
 }
 
 static void update_icon_hover(void) {

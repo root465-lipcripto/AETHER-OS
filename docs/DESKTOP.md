@@ -135,3 +135,42 @@ The [W3C guidance on animation from interactions](https://www.w3.org/WAI/WCAG21/
 recommends allowing users to disable nonessential motion. The desktop motion
 setting follows that principle. Hover feedback remains visible when animation
 is disabled. This is a design reference for the native desktop.
+
+## Compositor redraw benchmark
+
+`make compositor-benchmark` builds instrumented compositor variants in a
+temporary directory. Two clients open overlapping 480×300 and 400×240 windows.
+The foreground window moves horizontally, diagonally and across a larger
+distance. Each scenario measures 12 redraws per boot. The default runs three
+boots per policy in alternating order. Use
+`python3 scripts/test-compositor-benchmark.py --runs 5` after `make uefi-build`
+to collect more samples.
+
+The measured interval starts inside the compositor's damage processing and
+ends after the surface presentation syscall. The report includes the number of
+pixels, the median serialized TSC delta and the number of repaint regions.
+The client uses window move requests, which share the damage composition path
+with mouse dragging. Input delivery latency is outside this measurement.
+Instrumentation is disabled in the normal compositor build.
+
+One run on QEMU/OVMF with the emulated EPYC-v4 profile produced these results.
+Each median combines 36 redraws per scenario and policy.
+
+| Extra bounding area | Movement | Pixels per boot | Median TSC ticks | Regions per boot |
+| --- | --- | ---: | ---: | ---: |
+| 0% | Horizontal | 1,281,228 | 116,261,166 | 12 |
+| 5% | Horizontal | 1,281,228 | 119,307,202 | 12 |
+| 15% | Horizontal | 1,281,228 | 117,691,980 | 12 |
+| 0% | Diagonal | 1,353,724 | 121,193,478 | 12 |
+| 5% | Diagonal | 1,353,724 | 124,409,306 | 12 |
+| 15% | Diagonal | 1,353,724 | 123,622,646 | 12 |
+| 0% | Jump | 2,483,124 | 185,245,816 | 23 |
+| 5% | Jump | 2,572,048 | 175,203,812 | 12 |
+| 15% | Jump | 2,572,048 | 177,840,194 | 12 |
+
+The larger thresholds reduced region count for jumps at the cost of more
+pixels. Horizontal and diagonal scenarios used identical regions across
+policies. The production threshold remains 0% because the observed timing
+differences are limited to an emulated workload and do not establish a
+general improvement. TSC deltas include scheduling and syscall time and
+cannot be treated as physical AMD measurements.

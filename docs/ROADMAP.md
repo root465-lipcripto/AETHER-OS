@@ -149,7 +149,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Increase bounded client windows to 120x120 and verify drawing at the maximum-size corner in UEFI QEMU.
 - [x] Render focused/unfocused title bars and drag a window by holding its title bar; verify focus colors and moved content in UEFI QEMU.
 - [x] Track old/new window and cursor rectangles independently, compose ordered layers once per damage batch, and verify restoration across overlapping windows in UEFI QEMU.
-- Benchmark large-window drag/redraw cost and tune the damage merge threshold if evidence warrants it.
+- [x] Benchmark large-window redraw cost using the shared move/drag damage path. Compare merge thresholds in QEMU and retain the default pending physical measurements. See [Desktop redraw benchmark](DESKTOP.md#compositor-redraw-benchmark).
 - [x] Document the synchronous window and basic text helpers and build a keyboard-driven AFS file manager.
 - [x] Build a bounded AFS text editor on the window client API with per-file capabilities and QEMU keyboard/save coverage.
 - [x] Build desktop settings for persistent themes and reduced motion, with a windowed client and QEMU restart verification.

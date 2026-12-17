@@ -451,3 +451,7 @@ afs-delete-qemu-test: build uefi-build
 afs-delete-fault-test:
 	mkdir -p build
 	python3 scripts/test-afs-delete-qemu.py --fault
+
+.PHONY: compositor-benchmark
+compositor-benchmark: uefi-build
+	python3 scripts/test-compositor-benchmark.py
