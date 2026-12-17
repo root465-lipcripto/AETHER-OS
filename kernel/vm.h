@@ -67,6 +67,10 @@ bool aether_vm_kernel_region_destroy(uintptr_t base);
 bool aether_vm_kernel_region_translate(uintptr_t virtual_address,
                                        uint64_t *physical_address,
                                        uint64_t *flags);
+#if AETHER_TEST_TLB == 1
+/* Test-only replacement of the sole page of a writable kernel region. */
+bool aether_vm_test_replace_kernel_page(uintptr_t base, uint64_t physical);
+#endif
 bool aether_vm_space_create(struct aether_vm_space *space);
 /* Reserve a page-aligned user region and optional unmapped guard pages. */
 bool aether_vm_space_region_add(struct aether_vm_space *space,

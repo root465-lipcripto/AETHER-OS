@@ -146,6 +146,9 @@ bool aether_lapic_send_init(uint8_t destination) {
 bool aether_lapic_send_startup(uint8_t destination, uint8_t vector) {
     return send_ipi(destination, 0x4600u | vector);
 }
+bool aether_lapic_send_fixed(uint8_t destination, uint8_t vector) {
+    return vector >= 32u && vector < 255u && send_ipi(destination, 0x4000u | vector);
+}
 bool aether_lapic_delay_us(uint32_t microseconds) {
     if (!microseconds || microseconds > 50000u) return false;
     uint32_t count = (uint32_t)(((uint64_t)PIT_HZ * microseconds + 999999u) / 1000000u);

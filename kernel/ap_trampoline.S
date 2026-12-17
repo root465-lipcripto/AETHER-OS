@@ -27,6 +27,7 @@ aether_ap_protected:
     movw %ax, %es
     movw %ax, %ss
     movl %cr4, %eax
+    andl $~((1 << 7) | (1 << 17)), %eax /* No global translations or PCIDs. */
     orl $0x20, %eax
     movl %eax, %cr4
     movl 0x1000(%ebx), %eax

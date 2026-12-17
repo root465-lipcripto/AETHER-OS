@@ -5,6 +5,7 @@
 #include "lapic.h"
 #include "smp.h"
 #include "kernel_lock.h"
+#include "tlb.h"
 #include "ioapic.h"
 #include "interrupts.h"
 #include "memory.h"
@@ -323,8 +324,9 @@ void aether_install_exceptions(void) {
     idt[44].offset_high = (uint32_t)(mouse_address >> 32);
     idt[44].reserved = 0;
 
-    const unsigned lapic_vectors[] = {AETHER_LAPIC_TIMER_VECTOR, AETHER_LAPIC_SPURIOUS_VECTOR};
-    for (unsigned i = 0; i < 2; ++i) {
+    const unsigned lapic_vectors[] = {AETHER_LAPIC_TIMER_VECTOR, AETHER_LAPIC_SPURIOUS_VECTOR,
+                                      AETHER_TLB_VECTOR};
+    for (unsigned i = 0; i < 3; ++i) {
         unsigned vector = lapic_vectors[i];
         uintptr_t address = image_base + (aether_lapic_link_addresses[i] - AETHER_KERNEL_LINK_BASE);
         idt[vector].offset_low = (uint16_t)address;
@@ -519,6 +521,56 @@ static __attribute__((noreturn)) void kernel_halt(void) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+#if AETHER_TEST_TLB == 1
+/* Run with all schedulers online and the kernel lock held. */
+static bool tlb_selftest(void) {
+    const uint64_t first = UINT64_C(0x544c422d46495253);
+    const uint64_t second = UINT64_C(0x544c422d5345434f);
+    uintptr_t base = 0;
+    uint64_t original = 0, replacement = aether_page_alloc();
+    uint64_t before[AETHER_SMP_CPU_MAX];
+    if (!replacement || !aether_vm_kernel_region_create(1, AETHER_VM_WRITE, &base) ||
+        !aether_vm_kernel_region_translate(base, &original, 0)) return false;
+    *(volatile uint64_t *)base = first;
+    *(volatile uint64_t *)(uintptr_t)replacement = second;
+    if (!aether_tlb_test_probe(base, first)) return false;
+    for (uint32_t cpu = 0; cpu < aether_smp_cpu_count(); ++cpu)
+        before[cpu] = aether_tlb_test_flush_count(cpu);
+    if (!aether_vm_test_replace_kernel_page(base, replacement) ||
+        !aether_tlb_test_probe(base, second)) return false;
+    for (uint32_t cpu = 0; cpu < aether_smp_cpu_count(); ++cpu)
+        if (aether_tlb_test_flush_count(cpu) <= before[cpu]) return false;
+    if (!aether_vm_test_replace_kernel_page(base, original) ||
+        !aether_vm_kernel_region_destroy(base) || !aether_page_free(replacement)) return false;
+
+    /* Exercise a root simultaneously loaded on every CPU. The probe reads
+       without flushing, so a stale user translation is observable. */
+    struct aether_vm_space shared = {0};
+    const uint64_t user = AETHER_VM_USER_BASE + AETHER_VM_PAGE_SIZE;
+    uint64_t page_a = aether_page_alloc(), page_b = aether_page_alloc();
+    if (!page_a || !page_b || !aether_vm_space_create(&shared) ||
+        !aether_vm_space_region_add(&shared, user, 1, AETHER_VM_WRITE, 0, 0) ||
+        !aether_vm_space_map_page(&shared, user, page_a, AETHER_VM_WRITE)) return false;
+    *(volatile uint64_t *)(uintptr_t)page_a = first;
+    *(volatile uint64_t *)(uintptr_t)page_b = second;
+    if (!aether_tlb_test_switch_root(shared.root_physical) ||
+        !aether_tlb_test_probe(user, first) || aether_vm_space_destroy(&shared)) return false;
+    for (uint32_t cpu = 0; cpu < aether_smp_cpu_count(); ++cpu)
+        before[cpu] = aether_tlb_test_flush_count(cpu);
+    if (!aether_vm_space_unmap_page(&shared, user) ||
+        !aether_vm_space_map_page(&shared, user, page_b, AETHER_VM_WRITE) ||
+        !aether_tlb_test_probe(user, second)) return false;
+    for (uint32_t cpu = 0; cpu < aether_smp_cpu_count(); ++cpu)
+        if (aether_tlb_test_flush_count(cpu) <= before[cpu]) return false;
+    /* Leave only the remote CPUs on the shared root. Destruction must still
+       fail even though the calling CPU has switched back. */
+    aether_tlb_test_restore_local_root();
+    if (aether_vm_space_destroy(&shared)) return false;
+    return aether_tlb_test_switch_root(0) && aether_vm_space_destroy(&shared) &&
+        aether_page_free(page_a) && aether_page_free(page_b);
+}
+#endif
+
 uint64_t aether_syscall_dispatch(struct aether_exception_frame *frame) {
     if (!frame || frame->vector != 128u || (frame->cs & 3u) != 3u) return 0;
     if (aether_task_active()) {
@@ -624,6 +676,16 @@ static bool run_loaded_aex_tasks(bool verify_selftest) {
     }
     if (parallel) {
         aether_kernel_lock();
+        aether_tlb_enable(true);
+#if AETHER_TEST_TLB == 1
+        if (!tlb_selftest()) {
+            serial_puts("AETHER TLB SELFTEST FAILED\n");
+            kernel_halt();
+        }
+        serial_puts("AETHER TLB remote remap verified cpus=");
+        serial_put_u64(aether_smp_cpu_count());
+        serial_puts("\n");
+#endif
         serial_puts("AETHER SMP scheduler enabled cpus=");
         serial_put_u64(aether_smp_cpu_count());
         serial_puts("\n");
@@ -632,7 +694,12 @@ static bool run_loaded_aex_tasks(bool verify_selftest) {
     (void)aether_enter_ring3(entry,
                              aether_task_first_user_stack(), 0,
                              verify_selftest ? 0x2u : 0x202u);
-    if (parallel && !aether_smp_scheduler_enable(false)) kernel_halt();
+    if (parallel) {
+        aether_kernel_lock();
+        aether_tlb_enable(false);
+        aether_kernel_unlock();
+        if (!aether_smp_scheduler_enable(false)) kernel_halt();
+    }
     if (parallel) {
         serial_puts("AETHER SMP scheduler peak_running=");
         serial_put_u64(aether_task_peak_running());

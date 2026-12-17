@@ -8,6 +8,7 @@
 .extern aether_kernel_lock
 .extern aether_kernel_unlock
 .extern aether_smp_cpu_index
+.extern aether_tlb_interrupt
 
 .macro AETHER_ISR_NO_ERROR vector
 .global aether_isr_\vector
@@ -101,6 +102,14 @@ aether_lapic_timer_irq:
     jmp aether_irq_common
 .size aether_lapic_timer_irq, .-aether_lapic_timer_irq
 
+.global aether_tlb_irq
+.type aether_tlb_irq,@function
+aether_tlb_irq:
+    pushq $0
+    pushq $50
+    jmp aether_irq_common
+.size aether_tlb_irq, .-aether_tlb_irq
+
 .global aether_lapic_spurious_irq
 .type aether_lapic_spurious_irq,@function
 aether_lapic_spurious_irq:
@@ -182,12 +191,20 @@ aether_irq_common:
     movw $0x10, %ax
     movw %ax, %ds
     movw %ax, %es
+    cmpq $50, 120(%rbx)
+    je .Ltlb_interrupt
     movq %rbx, %rdi
     andq $-16, %rsp
     call aether_kernel_lock
     movq %rbx, %rdi
     call aether_interrupt_dispatch
     jmp aether_locked_return
+.Ltlb_interrupt:
+    /* Shootdowns must work even when another CPU owns the kernel lock. */
+    andq $-16, %rsp
+    call aether_tlb_interrupt
+    movq %rbx, %rax
+    jmp .Lrestore_frame
 .global aether_locked_return
 aether_locked_return:
     testq %rax, %rax
@@ -197,6 +214,10 @@ aether_locked_return:
     andq $-16, %rsp
     call aether_kernel_unlock
     movq %r12, %rsp
+    jmp .Lrestore_at_rsp
+.Lrestore_frame:
+    movq %rax, %rsp
+.Lrestore_at_rsp:
     testb $3, 144(%rsp)
     jz 1f
     movw $0x33, %ax
@@ -387,3 +408,4 @@ aether_mouse_link_address:
 aether_lapic_link_addresses:
     .quad aether_lapic_timer_irq
     .quad aether_lapic_spurious_irq
+    .quad aether_tlb_irq

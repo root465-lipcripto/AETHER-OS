@@ -17,6 +17,7 @@ bool aether_smp_cpu_observed(uint32_t index, uint32_t *apic_id,
                               uint64_t *stack_pointer, uint64_t *cr3, uint64_t *timer_ticks, uint64_t *ist_pointer);
 uint32_t aether_smp_cpu_index(void);
 uint32_t aether_smp_cpu_count(void);
+uint8_t aether_smp_apic_id(uint32_t cpu);
 void aether_smp_set_rsp0(uint32_t cpu, uintptr_t stack);
 /* Enable AP scheduling for a user session, or wait for APs to return to workers. */
 bool aether_smp_scheduler_enable(bool enabled);

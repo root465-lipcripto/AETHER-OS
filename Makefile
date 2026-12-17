@@ -208,6 +208,11 @@ uefi-compositor-service-test: uefi-build
 smp-desktop-test: uefi-build
 	AETHER_QEMU_SMP=4 python3 ./scripts/test-uefi-user-compositor.py
 
+.PHONY: tlb-qemu-test
+tlb-qemu-test:
+	AETHER_TEST_TLB=1 AETHER_BUILD_DIR="$(CURDIR)/build/tlb-test" ./scripts/build-uefi.sh
+	python3 ./scripts/test-tlb-qemu.py
+
 clean:
 	rm -f build/*
 

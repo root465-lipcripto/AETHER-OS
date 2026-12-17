@@ -1,5 +1,6 @@
 #include "vm.h"
 #include "memory.h"
+#include "tlb.h"
 
 #define VM_PRESENT UINT64_C(0x001)
 #define VM_WRITABLE UINT64_C(0x002)
@@ -13,6 +14,8 @@
 #define VM_EXECUTE_POLICY UINT64_C(0x200)
 #define VM_NX (UINT64_C(1) << 63)
 #define VM_CR4_LA57 (UINT64_C(1) << 12)
+#define VM_CR4_PGE (UINT64_C(1) << 7)
+#define VM_CR4_PCIDE (UINT64_C(1) << 17)
 #define VM_ADDRESS_MASK UINT64_C(0x000ffffffffff000)
 #define VM_LARGE_ADDRESS_MASK UINT64_C(0x000fffffffe00000)
 #define VM_LARGE_PAGE_SIZE UINT64_C(0x200000)
@@ -86,19 +89,25 @@ static bool protect_identity_range(uint64_t base, uint64_t end,
     if (base >= end || (base & (VM_PAGE_SIZE - 1u)) != 0 ||
         (end & (VM_PAGE_SIZE - 1u)) != 0 ||
         end > AETHER_VM_DIRECT_MAP_LIMIT) return false;
+    bool changed = false;
     for (uint64_t address = base; address < end; address += VM_PAGE_SIZE) {
         uint64_t *pde = directory_entry(address);
-        if (!pde || (*pde & VM_PRESENT) == 0) return false;
-        if ((*pde & VM_LARGE) != 0 && !split_large_page(pde)) return false;
+        if (!pde || (*pde & VM_PRESENT) == 0) goto failed;
+        if ((*pde & VM_LARGE) != 0 && !split_large_page(pde)) goto failed;
         uint64_t *table = table_pointer(*pde);
-        if (!table) return false;
+        if (!table) goto failed;
         uint32_t index = (uint32_t)((address >> 12) & 0x1ffu);
         uint64_t entry = table[index];
         if ((entry & VM_PRESENT) == 0 ||
-            (entry & VM_ADDRESS_MASK) != address) return false;
+            (entry & VM_ADDRESS_MASK) != address) goto failed;
         table[index] = address | VM_PRESENT | permissions;
+        changed = true;
     }
+    if (changed) aether_tlb_flush();
     return true;
+failed:
+    if (changed) aether_tlb_flush();
+    return false;
 }
 
 static uint64_t *directory_entry(uint64_t virtual_address) {
@@ -195,6 +204,7 @@ static bool coalesce_page_table(uint32_t directory_index) {
 
     *pde = physical_base | common_flags | VM_LARGE;
     __asm__ volatile("mfence" : : : "memory");
+    aether_tlb_flush();
     if (!aether_page_free(table_address)) {
         *pde = old_directory_entry;
         __asm__ volatile("mfence" : : : "memory");
@@ -214,6 +224,7 @@ static bool reclaim_empty_page_table(uint64_t *directory_entry) {
 
     *directory_entry = 0;
     __asm__ volatile("mfence" : : : "memory");
+    aether_tlb_flush();
     if (!aether_page_free(old & VM_ADDRESS_MASK)) {
         *directory_entry = old;
         __asm__ volatile("mfence" : : : "memory");
@@ -295,6 +306,11 @@ bool aether_vm_init(const struct aether_boot_info *boot_info,
         return false;
     }
     __asm__ volatile("mov %0, %%cr3" : : "r"((uintptr_t)pml4) : "memory");
+    /* The shootdown protocol reloads CR3. Disable global translations and
+       PCIDs so a reload invalidates every translation used by AETHER. The
+       new CR3 has a zero PCID before clearing PCIDE. */
+    cr4 &= ~(VM_CR4_PGE | VM_CR4_PCIDE);
+    __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
     uintptr_t cr0;
     __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
     cr0 |= (uintptr_t)1u << 16; /* Enforce read-only supervisor mappings. */
@@ -419,6 +435,7 @@ static bool kernel_region_unmap(uint64_t virtual_address,
     pt[pt_index] = 0;
     if (physical_address) *physical_address = old & VM_ADDRESS_MASK;
     invalidate_page(virtual_address);
+    aether_tlb_flush();
     if (reclaim_empty_page_table(&pd[pd_index])) {
         bool empty = true;
         for (uint32_t i = 0; i < VM_DIRECTORY_COUNT; ++i)
@@ -426,6 +443,8 @@ static bool kernel_region_unmap(uint64_t virtual_address,
         if (empty) {
             uint64_t old_pd = kernel_region_pdpt[pdpt_index];
             kernel_region_pdpt[pdpt_index] = 0;
+            __asm__ volatile("mfence" : : : "memory");
+            aether_tlb_flush();
             (void)aether_page_free(old_pd & VM_ADDRESS_MASK);
         }
     }
@@ -523,6 +542,28 @@ bool aether_vm_kernel_region_destroy(uintptr_t base) {
     kernel_regions[slot] = (struct kernel_region_record){0};
     return true;
 }
+
+#if AETHER_TEST_TLB == 1
+bool aether_vm_test_replace_kernel_page(uintptr_t base, uint64_t physical) {
+    if ((physical & (VM_PAGE_SIZE - 1u)) || physical >= AETHER_VM_DIRECT_MAP_LIMIT)
+        return false;
+    for (uint32_t i = 0; i < VM_KERNEL_REGION_MAX; ++i) {
+        struct kernel_region_record *r = &kernel_regions[i];
+        if (!r->active || r->base != base || r->end != base + VM_PAGE_SIZE ||
+            r->flags != VM_WRITABLE) continue;
+        uint64_t *table;
+        uint32_t index;
+        if (!kernel_region_lookup(base, false, &table, &index) ||
+            !(table[index] & VM_PRESENT)) return false;
+        table[index] = physical | (table[index] & VM_PTE_FLAGS);
+        __asm__ volatile("mfence" : : : "memory");
+        invalidate_page(base);
+        aether_tlb_flush();
+        return true;
+    }
+    return false;
+}
+#endif
 
 bool aether_vm_kernel_region_selftest(void) {
     uintptr_t rw_base = 0, ro_base = 0;
@@ -755,15 +796,20 @@ bool aether_vm_space_map_page(struct aether_vm_space *space,
     pt[pte_index] = physical_address | VM_PRESENT | VM_USER |
                     pte_permissions(flags);
     __asm__ volatile("mfence" : : : "memory");
+    if (aether_tlb_root_in_use(space->root_physical)) aether_tlb_flush();
     return true;
 
 rollback:
     if (made_pt) {
         pd[pde_index] = 0;
+        __asm__ volatile("mfence" : : : "memory");
+        if (aether_tlb_root_in_use(space->root_physical)) aether_tlb_flush();
         (void)aether_page_free(pt_address);
     }
     if (made_pd) {
         space_pdpt[pdpt_index] = 0;
+        __asm__ volatile("mfence" : : : "memory");
+        if (aether_tlb_root_in_use(space->root_physical)) aether_tlb_flush();
         (void)aether_page_free(pd_address);
     }
     return false;
@@ -800,6 +846,7 @@ bool aether_vm_space_unmap_page(struct aether_vm_space *space,
     __asm__ volatile("mov %%cr3, %0" : "=r"(current_cr3));
     if ((current_cr3 & VM_ADDRESS_MASK) == space->root_physical)
         invalidate_page(virtual_address);
+    if (aether_tlb_root_in_use(space->root_physical)) aether_tlb_flush();
     if (reclaim_empty_page_table(&pd[pde_index])) {
         bool empty_pd = true;
         for (uint32_t i = 0; i < VM_DIRECTORY_COUNT; ++i) {
@@ -808,6 +855,7 @@ bool aether_vm_space_unmap_page(struct aether_vm_space *space,
         if (empty_pd) {
             space_pdpt[pdpt_index] = 0;
             __asm__ volatile("mfence" : : : "memory");
+            if (aether_tlb_root_in_use(space->root_physical)) aether_tlb_flush();
             return aether_page_free(pdpt_entry & VM_ADDRESS_MASK);
         }
     }
@@ -820,11 +868,13 @@ bool aether_vm_space_activate(const struct aether_vm_space *space) {
         return false;
     __asm__ volatile("mov %0, %%cr3" : : "r"((uintptr_t)space->root_physical)
                      : "memory");
+    aether_tlb_set_root(space->root_physical);
     return true;
 }
 
 void aether_vm_activate_kernel(void) {
     __asm__ volatile("mov %0, %%cr3" : : "r"((uintptr_t)pml4) : "memory");
+    aether_tlb_set_root(0);
 }
 
 bool aether_vm_space_destroy(struct aether_vm_space *space) {
@@ -833,7 +883,8 @@ bool aether_vm_space_destroy(struct aether_vm_space *space) {
         return false;
     uint64_t current_cr3;
     __asm__ volatile("mov %%cr3, %0" : "=r"(current_cr3));
-    if ((current_cr3 & VM_ADDRESS_MASK) == space->root_physical) return false;
+    if ((current_cr3 & VM_ADDRESS_MASK) == space->root_physical ||
+        aether_tlb_root_in_use(space->root_physical)) return false;
     uint64_t *space_pdpt = (uint64_t *)(uintptr_t)space->pdpt_physical;
     for (uint32_t d = (uint32_t)(AETHER_VM_USER_BASE >> 30);
          d < VM_DIRECTORY_COUNT; ++d) {
@@ -984,6 +1035,7 @@ bool aether_vm_mark_mmio(uint64_t address) {
     table[index] = entry | VM_WRITE_THROUGH | VM_CACHE_DISABLE | VM_NX;
     __asm__ volatile("mfence" : : : "memory");
     invalidate_page(address);
+    aether_tlb_flush();
     return true;
 }
 
@@ -1009,6 +1061,7 @@ bool aether_vm_map_page(uint64_t virtual_address, uint64_t physical_address,
                    pte_permissions(flags);
     __asm__ volatile("mfence" : : : "memory");
     invalidate_page(virtual_address);
+    aether_tlb_flush();
     (void)coalesce_page_table((uint32_t)(virtual_address / VM_LARGE_PAGE_SIZE));
     return true;
 }
@@ -1025,6 +1078,7 @@ bool aether_vm_unmap_page(uint64_t virtual_address) {
     table[index] = 0;
     __asm__ volatile("mfence" : : : "memory");
     invalidate_page(virtual_address);
+    aether_tlb_flush();
     uint64_t *pde = directory_entry(virtual_address);
     if (pde) (void)reclaim_empty_page_table(pde);
     return true;

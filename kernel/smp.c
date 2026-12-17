@@ -61,6 +61,7 @@ static struct ap_mailbox mailboxes[AETHER_ACPI_CPU_MAX];
 static bool started;
 static uint32_t cpu_count = 1;
 static uint8_t cpu_indices[256];
+static uint8_t cpu_apic_ids[AETHER_SMP_CPU_MAX];
 static struct ap_mailbox *cpu_mailboxes[AETHER_SMP_CPU_MAX];
 static uint32_t scheduler_enabled;
 extern void aether_kernel_load_scheduler_idt(void);
@@ -258,6 +259,7 @@ struct aether_smp_result aether_smp_start(const struct aether_boot_info *boot,
     if (started || !topology || !aether_lapic_timer_active()) return result;
     started = true;
     uint32_t bsp = aether_lapic_id();
+    cpu_apic_ids[0] = (uint8_t)bsp;
     bool found_bsp = false;
     for (uint32_t i = 0; i < topology->cpu_count; ++i)
         if ((topology->cpus[i].flags & 1u) && topology->cpus[i].apic_id == bsp)
@@ -312,6 +314,7 @@ struct aether_smp_result aether_smp_start(const struct aether_boot_info *boot,
         }
         mailbox->accepted = true;
         cpu_indices[cpu->apic_id] = (uint8_t)result.online;
+        cpu_apic_ids[result.online] = (uint8_t)cpu->apic_id;
         cpu_mailboxes[result.online] = mailbox;
         ++result.online;
         __atomic_store_n(&cpu_count, result.online, __ATOMIC_RELEASE);
@@ -333,6 +336,9 @@ bool aether_smp_cpu_observed(uint32_t index, uint32_t *id, uint64_t *stack, uint
 
 uint32_t aether_smp_cpu_count(void) {
     return __atomic_load_n(&cpu_count, __ATOMIC_ACQUIRE);
+}
+uint8_t aether_smp_apic_id(uint32_t cpu) {
+    return cpu < aether_smp_cpu_count() ? cpu_apic_ids[cpu] : 0xffu;
 }
 uint32_t aether_smp_cpu_index(void) {
     if (aether_smp_cpu_count() == 1u) return 0;

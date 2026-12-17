@@ -40,13 +40,21 @@ selected kernel stack before releasing the lock, preventing another CPU from
 reusing a stack that is still in use. Each CPU has its own TSS kernel-stack
 pointer. A user-mode fault retires the affected scheduled task.
 
-On entry to the locked kernel path, the CPU reloads CR3 to discard stale
-non-global translations. User address spaces are private to individual tasks
-and are not modified while the task is running on another CPU. This design
-does not yet support shared writable address spaces or general remote TLB
-shootdowns. Kernel execution remains serialized, and AP timers use the BSP's
-calibration. x2APIC IDs above 254 and CPU hotplug are unsupported. Physical
-hardware remains unverified.
+On entry to the locked kernel path, the CPU reloads CR3. Shared page-table
+changes also issue a synchronous xAPIC invalidation request to every online
+CPU. Each CPU reloads CR3 and acknowledges the request before the caller may
+reclaim page tables or frames. A CPU waiting for the kernel lock checks for
+pending requests while spinning. The dedicated interrupt handler can service
+requests without acquiring that lock. A failed delivery or missing
+acknowledgement halts the requesting CPU rather than allowing unsafe reuse.
+
+The kernel disables global translations and PCIDs when installing its page
+tables. It tracks each CPU's active user root and refuses to destroy a root
+still in use. The VM layer invalidates active user mappings when changed.
+The current process API still gives each task a private address space.
+Kernel execution remains serialized, and AP timers use the BSP's calibration.
+x2APIC IDs above 254 and CPU hotplug are unsupported. Physical hardware remains
+unverified.
 
 If startup fails or times out, the kernel retains the AP stack and startup
 configuration and does not start additional CPUs. This allows a late AP to
@@ -67,6 +75,12 @@ isolation and termination of a child running on another CPU. A termination
 request is applied when that task next enters the kernel. `make smp-desktop-test` exercises the desktop
 with four virtual CPUs under UEFI, including hover, launches and saved settings.
 QEMU's CPU model can be selected with `AETHER_QEMU_CPU`.
+
+`make tlb-qemu-test` builds a separate test image and verifies remapping with
+2, 4 and 8 CPUs under BIOS and UEFI. Each CPU first reads the old mapping,
+then reads the replacement without a probe-side flush. The test checks actual
+flush acknowledgements for shared kernel mappings and for a user root loaded
+on every CPU. It also checks that an active root cannot be destroyed.
 
 Architecture reference for the processor modes and multiprocessor mechanisms
 is the [AMD64 Architecture Programmer's Manual, Volume 2](https://docs.amd.com/v/u/en-US/24593_3.44_APM_Vol2).

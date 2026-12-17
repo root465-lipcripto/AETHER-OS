@@ -9,6 +9,7 @@ TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
 TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
+TEST_TLB="${AETHER_TEST_TLB:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
 PAYLOAD_SECTORS=200
@@ -55,6 +56,9 @@ fi
 if [[ "$TEST_INPUT_BLOCK" != 0 && "$TEST_INPUT_BLOCK" != 1 ]]; then
     echo "AETHER_TEST_INPUT_BLOCK must be 0 or 1" >&2; exit 1
 fi
+if [[ "$TEST_TLB" != 0 && "$TEST_TLB" != 1 ]]; then
+    echo "AETHER_TEST_TLB must be 0 or 1" >&2; exit 1
+fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
@@ -62,6 +66,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -DAETHER_TEST_VIRTIO_NET="$TEST_VIRTIO_NET" \
     -DAETHER_TEST_AFS_MOUNT="$TEST_AFS_MOUNT" \
     -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
+    -DAETHER_TEST_TLB="$TEST_TLB" \
     -DAETHER_FORCE_PIC="$FORCE_PIC" \
     -nostdlib -c "$ROOT/kernel/kernel.c" \
     -o "$BUILD/kernel.o"
@@ -71,7 +76,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-memory.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/vm.c" \
+    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_TLB="$TEST_TLB" -c "$ROOT/kernel/vm.c" \
     -o "$BUILD/kernel-vm.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -134,10 +139,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
-for source in acpi acpi_platform lapic ioapic ioapic_platform smp kernel_lock; do
+for source in acpi acpi_platform lapic ioapic ioapic_platform smp kernel_lock tlb; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-        -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/$source.c" \
+        -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_TLB="$TEST_TLB" -c "$ROOT/kernel/$source.c" \
         -o "$BUILD/kernel-$source.o"
 done
 ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
@@ -151,7 +156,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
-    "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-kernel_lock.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
+    "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-kernel_lock.o" "$BUILD/kernel-tlb.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

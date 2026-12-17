@@ -50,7 +50,8 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Discover and validate RSDP, RSDT/XSDT and MADT tables, retaining bounded processor, I/O APIC and interrupt override records without writing firmware tables.
 - [x] Start enabled secondary processors in long mode with private GDT/TSS, stacks and local timer interrupts. See [SMP](SMP.md).
 - [x] Schedule private user tasks on secondary processors with per-CPU task state, serialized kernel dispatch and CR3 refresh on kernel entry. See [SMP](SMP.md).
-- [ ] Add remote TLB shootdowns and shared address spaces before supporting concurrent changes to mappings used by other CPUs.
+- [x] Add synchronous xAPIC TLB shootdowns, active-root tracking and QEMU tests of shared kernel and user mappings. See [SMP](SMP.md).
+- [ ] Expose shared address spaces through a process or thread API with explicit ownership and lifetime rules.
 
 **Acceptance so far:** QEMU/SeaBIOS and QEMU/OVMF delivered `#UD` (`vector=6`), `#DE` (`vector=0`), general `#PF` (`vector=14`, expected CR2), a read-only 4 KiB write `#PF`, and `#DF` (`vector=8`) with `DOUBLE FAULT IST=ok`. Separate BIOS QEMU runs prove PIT preemption through CPU-bound parent/child ordering and COM1 IRQ4 delivery through received-byte counts in the shell test. Timer and UART stability and AMD physical hardware remain unverified; IRQs other than PIT IRQ0 and COM1 IRQ4 remain masked.
 
