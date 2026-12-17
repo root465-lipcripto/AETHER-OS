@@ -102,7 +102,8 @@ def main():
                                 time.sleep(0.15)
                             key("q")
                             wait_for(b"AETHER " + application + b" CLOSED")
-                print("UEFI: Files, Settings and Editor launched and closed from the development volume")
+                source = "GPT system disk" if args.system_disk else "development volume"
+                print(f"UEFI: Files, Settings and Editor launched and closed from the {source}")
             finally:
                 process.terminate()
                 try:

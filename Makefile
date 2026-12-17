@@ -411,3 +411,10 @@ system-disk: desktop-image
 system-disk-qemu-test: system-disk
 	python3 scripts/test-system-disk-qemu.py
 	python3 scripts/test-desktop-image-qemu.py --system-disk
+
+.PHONY: system-disk-4k system-disk-4k-qemu-test
+system-disk-4k: desktop-image
+	python3 scripts/build-system-disk-4k.py
+
+system-disk-4k-qemu-test: system-disk-4k
+	python3 scripts/test-system-disk-4k-qemu.py

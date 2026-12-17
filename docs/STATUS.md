@@ -635,3 +635,5 @@ The UEFI loader passes the ESP identity to the kernel, which probes supported
 storage controllers and rejects ambiguous matches. QEMU tests boot the desktop
 from the same disk and check writes, remounts, unrelated disks and damaged boot
 files. See [System disk](SYSTEM_DISK.md) for limits and build instructions.
+The system image can also be built with 4 KiB logical sectors. OVMF boots
+that image from NVMe and verifies AFS persistence in QEMU.

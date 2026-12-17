@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-import shutil
 import struct
 import uuid
 import zlib
@@ -15,10 +14,20 @@ DATA_TYPE = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
 ESP_TYPE = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
 ENTRIES = 128
 ENTRY_SIZE = 128
+ZERO_CHUNK = bytes(1024 * 1024)
 
 
 def crc(data):
     return zlib.crc32(data) & 0xffffffff
+
+
+def copy_sparse(source, target):
+    """Copy into a newly truncated image, leaving zero chunks as holes."""
+    while chunk := source.read(len(ZERO_CHUNK)):
+        if chunk == ZERO_CHUNK[:len(chunk)]:
+            target.seek(len(chunk), os.SEEK_CUR)
+        else:
+            target.write(chunk)
 
 
 def header(logical, current, alternate, first, last, disk_id, entries_lba, table_crc):
@@ -86,7 +95,7 @@ def create_partitioned_image(output: Path, logical: int, contents):
         for _, begin, _, _, path in partitions:
             image.seek(begin * logical)
             with path.open("rb") as part:
-                shutil.copyfileobj(part, image)
+                copy_sparse(part, image)
         image.flush()
         os.fsync(image.fileno())
 

@@ -18,7 +18,7 @@ import system_disk
 read_file = runpy.run_path(str(ROOT / "scripts/test-storage-writes.py"))["read_file"]
 
 
-def command(work, disk, device, extra=None, extra_device=None):
+def command(work, disk, device, extra=None, extra_device=None, logical=512, snapshot=False):
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     code = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
     variables = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
@@ -30,10 +30,14 @@ def command(work, disk, device, extra=None, extra_device=None):
            "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
            "-drive", f"if=pflash,unit=1,format=raw,file={var}"]
     def add(path, kind, name, boot=False):
-        cmd.extend(["-drive", f"if=none,id={name},format=raw,file={path}"])
+        mode = ",snapshot=on" if snapshot else ""
+        cmd.extend(["-drive", f"if=none,id={name},format=raw,file={path}{mode}"])
         options = ",bootindex=1" if boot else ""
         if kind == "virtio":
             cmd.extend(["-device", f"virtio-blk-pci,drive={name},disable-legacy=on{options}"])
+        elif logical == 4096 and boot:
+            cmd.extend(["-device", f"nvme,id={name}ctrl,serial={name}",
+                        "-device", f"nvme-ns,drive={name},bus={name}ctrl,logical_block_size=4096,physical_block_size=4096{options}"])
         else:
             cmd.extend(["-device", f"nvme,drive={name},serial={name}{options}"])
     if extra:
@@ -81,15 +85,15 @@ def run(cmd, marker, require_identity=True, expect_rejected=False):
         proc.stdout.close()
 
 
-def afs_extent(image):
+def afs_extent(image, logical=512):
     with image.open("rb") as f:
-        f.seek(2 * 512)
+        f.seek(2 * logical)
         entries = f.read(128 * 128)
     for offset in range(0, len(entries), 128):
         if entries[offset:offset + 16] == gpt.AFS_TYPE.bytes_le:
             import struct
             first, last = struct.unpack_from("<QQ", entries, offset + 32)
-            return first * 512, (last + 1) * 512
+            return first * logical, (last + 1) * logical
     raise AssertionError("AFS partition missing")
 
 

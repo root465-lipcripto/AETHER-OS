@@ -42,10 +42,18 @@ python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs buil
 ```
 
 The tool accepts regular input files and creates a new output by default.
-`--replace` explicitly permits replacing a regular output file. The system
-image currently uses 512-byte logical sectors. BIOS still uses the separate
-bootstrap image. Native BIOS boot from this GPT image, 4 KiB logical-sector
-ESPs, Secure Boot signing, an interactive installer and physical hardware
+`--replace` explicitly permits replacing a regular output file. The default
+system image uses 512-byte logical sectors. `make system-disk-4k` builds
+`build/AETHER-system-4k.raw` with a 4096-byte FAT32 ESP and GPT sectors.
+Use `make system-disk-4k-qemu-test` to verify direct NVMe boot, AFS writes,
+remount and preservation of bytes outside AFS. The 4 KiB ESP has a 300 MiB
+logical size to accommodate FAT32. The generated image uses sparse files
+where supported by the host filesystem.
+
+To assemble an image with an existing matching ESP, pass `--logical-size 4096`.
+The tool checks the ESP's sector size. BIOS still uses the separate bootstrap
+image. Native BIOS boot from this GPT image, Secure Boot signing, an
+interactive installer and physical hardware
 validation remain open. Do not write the development image to a disk with
 valuable data.
 
