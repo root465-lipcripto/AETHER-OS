@@ -67,7 +67,21 @@ make desktop-test
 ```
 
 The artwork can be replaced without changing hover detection or application
-launch behavior. The optional preview generator requires Pillow and runs with
+launch behavior. To use your own artwork, add `files.png`, `settings.png` or
+`editor.png` to that directory. An animated PNG or GIF with the same name is
+also supported. Supply one image per icon, at exactly 24 by 20 pixels. The first
+frame is the resting image. Additional frames play while the pointer is over
+the icon. A single-frame image stays static. PNG transparency is blended with
+the desktop background.
+
+The compiler accepts up to 32 frames per icon. Frame durations are rounded to
+the nearest 10 ms, with a minimum of 10 ms and a maximum of 10 seconds per
+frame. Images without timing information use 250 ms. Remove an image override
+to restore the corresponding text artwork. PNG/GIF imports require Pillow
+when regenerating or checking the atlas. The generated header is sufficient
+for ordinary system builds.
+
+The optional preview generator requires Pillow and runs with
 `python3 tools/preview-desktop-icons.py`.
 
 Init grants the compositor read access to `desktop.cfg` and grants the settings
@@ -92,6 +106,11 @@ of four unreaped children, including the compositor.
 ## Verification
 
 `make desktop-test` checks config parsing, encoding, icon bounds and frames.
+When Pillow is available it also compiles and checks sample PNG/GIF imports,
+including transparency and unequal frame durations.
+`make desktop-art-qemu-test` requires Pillow and checks an imported animated
+PNG in OVMF/QEMU. It verifies the blended resting color, the hover frame and
+restoration after the pointer leaves.
 `make uefi-compositor-service-test` checks hover animation and restoration,
 unauthorized theme-change denial, settings access, live changes, saved config,
 and the theme and reduced-motion setting after reboot in OVMF/QEMU. It also

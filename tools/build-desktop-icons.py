@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import sys
+from desktop_icon_images import read_image
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ("files", "settings", "editor")
@@ -15,10 +16,18 @@ PALETTE = {
 }
 
 
-def compile_atlas():
+def compile_atlas(root=ROOT):
     icons = []
+    custom = {}
     for name in NAMES:
-        path = ROOT / "assets" / "desktop" / (name + ".txt")
+        directory = root / "assets" / "desktop"
+        overrides = [directory / (name + extension) for extension in (".png", ".gif")
+                     if (directory / (name + extension)).exists()]
+        if len(overrides) > 1:
+            raise ValueError(f"{name}: provide only one PNG or GIF override")
+        if overrides:
+            custom[len(icons)] = read_image(overrides[0], WIDTH, HEIGHT)
+        path = directory / (name + ".txt")
         frames = path.read_text(encoding="ascii").strip().split("\n\n")
         if len(frames) != FRAMES:
             raise ValueError(f"{path}: expected {FRAMES} frames")
@@ -58,7 +67,54 @@ def compile_atlas():
     ])
     lines.extend(f"    case '{symbol}': return UINT32_C(0x{color:08x});"
                  for symbol, color in PALETTE.items())
-    lines.extend(["    default: return 0;", "    }", "}", "#endif", ""])
+    lines.extend(["    default: return 0;", "    }", "}"])
+    for icon, frames in custom.items():
+        lines.append(f"static const uint32_t aether_icon_custom_{icon}"
+                     f"[{len(frames)}][{WIDTH * HEIGHT}] = {{")
+        for _, pixels in frames:
+            lines.append("    {")
+            for offset in range(0, len(pixels), WIDTH):
+                lines.append("        " + ", ".join(f"0x{p:08x}u" for p in pixels[offset:offset + WIDTH]) + ",")
+            lines.append("    },")
+        lines.append("};")
+        ticks = ", ".join(str(ticks) + "u" for ticks, _ in frames)
+        lines.append(f"static const unsigned aether_icon_ticks_{icon}[] = {{{ticks}}};")
+    lines.extend([
+        "static inline int aether_icon_art_custom(int icon) {",
+        "    switch (icon) {",
+    ])
+    lines.extend(f"    case {icon}: return 1;" for icon in custom)
+    lines.extend(["    default: return 0;", "    }", "}"])
+    lines.extend([
+        "static inline uint32_t aether_icon_custom_pixel(int icon, int x, int y, unsigned frame) {",
+        "    (void)x; (void)y; (void)frame;",
+        "    switch (icon) {",
+    ])
+    for icon, frames in custom.items():
+        lines.append(f"    case {icon}: return aether_icon_custom_{icon}[frame % {len(frames)}u][y * {WIDTH} + x];")
+    lines.extend(["    default: return 0;", "    }", "}"])
+    lines.extend([
+        "static inline unsigned aether_icon_frame_at(int icon, uint64_t elapsed) {",
+        "    switch (icon) {",
+    ])
+    for icon, frames in custom.items():
+        lines.extend([
+            f"    case {icon}: {{",
+            f"        const unsigned *ticks = aether_icon_ticks_{icon};",
+            f"        elapsed %= {sum(ticks for ticks, _ in frames)}u;",
+            f"        for (unsigned i = 0; i < {len(frames)}u; ++i) {{",
+            "            if (elapsed < ticks[i]) return i;",
+            "            elapsed -= ticks[i];",
+            "        }",
+            "        return 0;",
+            "    }",
+        ])
+    lines.extend([
+        "    default: return (unsigned)(elapsed / 25u % AETHER_ICON_ART_FRAMES);",
+        "    }",
+        "}",
+        "#endif", "",
+    ])
     return "\n".join(lines)
 
 

@@ -293,4 +293,20 @@ static inline uint32_t aether_icon_art_color(char symbol) {
     default: return 0;
     }
 }
+static inline int aether_icon_art_custom(int icon) {
+    switch (icon) {
+    default: return 0;
+    }
+}
+static inline uint32_t aether_icon_custom_pixel(int icon, int x, int y, unsigned frame) {
+    (void)x; (void)y; (void)frame;
+    switch (icon) {
+    default: return 0;
+    }
+}
+static inline unsigned aether_icon_frame_at(int icon, uint64_t elapsed) {
+    switch (icon) {
+    default: return (unsigned)(elapsed / 25u % AETHER_ICON_ART_FRAMES);
+    }
+}
 #endif

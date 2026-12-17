@@ -69,6 +69,7 @@ services-qemu-test: build service-config-test
 desktop-test:
 	mkdir -p build
 	python3 tools/build-desktop-icons.py --check
+	python3 tests/test_desktop_art.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace/include tests/test_desktop.c -o build/test-desktop
 	./build/test-desktop
 
@@ -207,6 +208,10 @@ uefi-compositor-service-test: uefi-build
 .PHONY: smp-desktop-test
 smp-desktop-test: uefi-build
 	AETHER_QEMU_SMP=4 python3 ./scripts/test-uefi-user-compositor.py
+
+.PHONY: desktop-art-qemu-test
+desktop-art-qemu-test: uefi-build
+	python3 scripts/test-desktop-art-qemu.py
 
 .PHONY: tlb-qemu-test
 tlb-qemu-test:

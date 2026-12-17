@@ -26,15 +26,21 @@ int main(void) {
     assert(aether_desktop_icon_at(48, 16) == -1 && aether_desktop_icon_at(8, 58) == -1);
     assert(aether_desktop_icon_at(12, 70) == 1 && aether_desktop_icon_at(12, 124) == 2);
     uint32_t resting = aether_desktop_icon_pixel(22, 23, -1, 2);
-    assert(resting == UINT32_C(0xff101923));
     assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
-    assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
+    if (!aether_icon_art_custom(0)) {
+        assert(resting == UINT32_C(0xff101923));
+        assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
+    }
     assert(aether_desktop_icon_pixel(8, 16, 0, 0) == UINT32_C(0xff64b5ff));
     assert(!aether_desktop_icon_art(-1, 0, 0, 0));
     assert(!aether_desktop_icon_art(AETHER_DESKTOP_ICON_COUNT, 0, 0, 0));
     assert(!aether_desktop_icon_art(0, -1, 0, 0));
     assert(!aether_desktop_icon_art(0, 0, AETHER_ICON_ART_HEIGHT, 0));
     for (int icon = 0; icon < AETHER_DESKTOP_ICON_COUNT; ++icon) {
+        /* Imported artwork may have any number of frames, including one. */
+        if (aether_icon_art_custom(icon)) continue;
+        assert(aether_icon_frame_at(icon, 24) == 0);
+        assert(aether_icon_frame_at(icon, 25) == 1);
         bool animated = false;
         bool changed[AETHER_DESKTOP_ICON_FRAMES] = {false};
         for (int y = aether_desktop_icon_y(icon); y < aether_desktop_icon_y(icon) + AETHER_DESKTOP_ICON_HEIGHT; ++y) {

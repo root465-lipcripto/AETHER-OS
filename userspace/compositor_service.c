@@ -465,7 +465,7 @@ static bool repaint_region(struct repaint_rect region,
                 int64_t x = chunk_x + column;
                 uint32_t pixel = aether_desktop_theme_color(desktop_config.theme);
                 uint32_t icon = aether_desktop_icon_pixel((int)x, (int)y, hovered_icon, icon_phase);
-                if (icon) pixel = icon;
+                if (icon) pixel = blend(icon, pixel);
                 for (uint32_t layer = 0; layer < layer_count; ++layer) {
                     const struct user_window *window = &windows[layers[layer]];
                     if (x < window->x || y < window->y ||
@@ -606,8 +606,7 @@ static void update_icon_hover(void) {
         hover_started = now;
         icon_phase = 0;
     } else if (next >= 0 && desktop_config.motion) {
-        icon_phase = (unsigned)((now - hover_started) / AETHER_DESKTOP_ICON_FRAME_TICKS %
-                                AETHER_DESKTOP_ICON_FRAMES);
+        icon_phase = aether_icon_frame_at(next, now - hover_started);
     } else {
         icon_phase = 0;
     }
