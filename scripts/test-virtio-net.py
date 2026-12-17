@@ -142,9 +142,9 @@ def test_ipv6_control(connection: socket.socket) -> None:
                         bytes.fromhex("333300000001"), 136, dad_body, 255)
 
 
-def check_dad_probe(connection: socket.socket) -> None:
+def check_dad_probe(connection: socket.socket, address: str = "fe80::5054:ff:fe12:3456") -> None:
     frame = frame_read(connection, 5)
-    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    local = ipaddress.IPv6Address(address).packed
     destination = ipaddress.IPv6Address("ff02::1:ff12:3456").packed
     if len(frame) < 78 or frame[:6] != bytes.fromhex("3333ff123456") or \
             frame[6:12] != MAC or frame[22:38] != bytes(16) or \
@@ -156,7 +156,7 @@ def check_dad_probe(connection: socket.socket) -> None:
         raise RuntimeError("invalid DAD solicitation checksum")
 
 
-def test_router_discovery(connection: socket.socket) -> None:
+def test_router_discovery(connection: socket.socket, global_echo: bool = True) -> None:
     local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
     routers = ipaddress.IPv6Address("ff02::2").packed
     frame = frame_read(connection, 5)
@@ -178,6 +178,21 @@ def test_router_discovery(connection: socket.socket) -> None:
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), bad, 255))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 254))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 255))
+    check_dad_probe(connection, "2001:db8:1:0:5054:ff:fe12:3456")
+    second = ipaddress.IPv6Address("2001:db8:2:0:5054:ff:fe12:3456").packed
+    second_ra = bytearray(ra)
+    second_ra[-16:] = ipaddress.IPv6Address("2001:db8:2::").packed
+    frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), second_ra, 255))
+    check_dad_probe(connection, "2001:db8:2:0:5054:ff:fe12:3456")
+    conflict = bytes((136, 0, 0, 0, 0x20, 0, 0, 0)) + second + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), conflict, 255))
+    if not global_echo:
+        return
+    time.sleep(1.2)
+    first = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    body = b"\x12\x34\0\x01SLAAC"
+    frame_write(connection, icmpv6_frame(peer, first, peer_mac, MAC, bytes((128, 0, 0, 0)) + body, 64))
+    check_control_reply(frame_read(connection, 5), first, peer, peer_mac, 129, body, 64)
 
 
 def check_neighbor_probe(connection: socket.socket, number: int) -> None:
@@ -262,7 +277,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "ipv6-control.aex"), "ipv6-control",
                     str(ROOT / "kernel/net_packet.c"), str(ROOT / "kernel/ipv6_packet.c"),
                     str(ROOT / "kernel/ipv6_control.c"), str(ROOT / "kernel/ipv6_neighbor.c"),
-                    str(ROOT / "kernel/ipv6_router.c")], cwd=ROOT, check=True)
+                    str(ROOT / "kernel/ipv6_router.c"), str(ROOT / "kernel/ipv6_slaac.c")], cwd=ROOT, check=True)
     if neighbors:
         for source, name in (("neighbor_init.c", "init.aex"), ("neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
@@ -348,7 +363,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         if neighbors:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
-            test_router_discovery(connection)
+            test_router_discovery(connection, global_echo=False)
             test_neighbor_resolution(connection)
             wait_serial(process, selector, serial, b"AETHER NEIGHBOR CLIENT PASS", 15)
             print(f"IPv6 neighbor resolution, cache and timeout passed under QEMU {firmware.upper()}")

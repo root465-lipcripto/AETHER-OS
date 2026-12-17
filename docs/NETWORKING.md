@@ -21,7 +21,7 @@ Build the service with the shared packet code and place the AEX in an AFS volume
 ```sh
 scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
   ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c \
-  kernel/ipv6_neighbor.c kernel/ipv6_router.c
+  kernel/ipv6_neighbor.c kernel/ipv6_router.c kernel/ipv6_slaac.c
 python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
 ```
 
@@ -91,8 +91,7 @@ flags indicate on-link and autonomous eligibility. When both flags are set,
 the valid lifetime returned is the autonomous lifetime. Empty slots return
 `AETHER_ROUTER_EMPTY`. Slot numbers are not stable across expiry and reuse.
 
-Advertised prefixes are stored for future address configuration. Global
-addresses, their DAD and lifetime management, route selection and use of
+Autonomous /64 prefixes feed SLAAC as described below. Route selection and use of
 advertised neighbor timers remain unimplemented. Router Advertisements are
 unauthenticated. The current service accepts one interface and uses bounded
 tables, so additional routers and prefixes may be ignored.
@@ -101,6 +100,29 @@ tables, so additional routers and prefixes may be ignored.
 inject malformed and valid advertisements and verify solicitation framing.
 `make neighbor-qemu-test` also queries the learned router and prefix through
 IPC on BIOS and UEFI. The protocol follows
-[RFC 4861](https://www.rfc-editor.org/rfc/rfc4861#section-6.3) and stores
-autonomous prefix information for the procedures in
+[RFC 4861](https://www.rfc-editor.org/rfc/rfc4861#section-6.3) and supplies
+autonomous prefixes to the procedures in
 [RFC 4862](https://www.rfc-editor.org/rfc/rfc4862#section-5.5.3).
+
+## Stateless address autoconfiguration
+
+The service forms an address from each autonomous /64 prefix and the interface
+identifier used for its link-local address. It sends a DAD solicitation before
+using the address. A detected conflict leaves the address in the duplicate
+state. Successful addresses answer ICMPv6 echo and neighbor solicitations.
+The service tracks up to eight addresses, with preferred, deprecated and
+invalid transitions driven by advertised lifetimes.
+
+Unauthenticated advertisements follow the two-hour valid-lifetime protection
+in [RFC 4862 section 5.5.3](https://www.rfc-editor.org/rfc/rfc4862#section-5.5.3).
+The preferred lifetime is updated independently. Query address slots using
+`AETHER_ROUTER_KIND_ADDRESS`. The response flags contain an
+`AETHER_ADDRESS_*` state and the lifetime fields contain remaining seconds.
+Duplicate addresses are retained until their valid lifetime expires. The
+current interface identifier is MAC-derived and does not provide privacy
+addresses or automatic recovery with a new identifier after a conflict.
+
+`make ipv6-slaac-test` checks lifetime transitions and the two-hour rule.
+The QEMU network tests verify global DAD, conflict rejection, global echo
+replies and address queries. Global neighbor resolution, source selection
+for transport sockets and routing remain open.

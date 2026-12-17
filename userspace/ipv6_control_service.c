@@ -2,6 +2,7 @@
 #include "ipv6_control.h"
 #include "ipv6_neighbor.h"
 #include "ipv6_router.h"
+#include "ipv6_slaac.h"
 #include "include/neighbor_protocol.h"
 #include "include/router_protocol.h"
 
@@ -10,7 +11,7 @@ static void put32(uint8_t out[4], uint32_t value) {
     out[2] = (uint8_t)(value >> 8); out[3] = (uint8_t)value;
 }
 
-static void router_query(const struct aether_router_state *state, const uint8_t *query,
+static void router_query(const struct aether_router_state *state, const struct aether_slaac *slaac, const uint8_t *query,
                          struct aether_router_result *reply, uint64_t now) {
     *reply = (struct aether_router_result){.operation = AETHER_ROUTER_RESULT,
                                             .status = AETHER_ROUTER_INVALID};
@@ -23,6 +24,15 @@ static void router_query(const struct aether_router_state *state, const uint8_t 
             reply->flags = (uint8_t)r->preference;
             for (unsigned i = 0; i < 16; ++i) reply->address[i] = r->address[i];
             put32(reply->valid_seconds, aether_router_remaining(r->lifetime, r->since, now));
+        }
+    } else if (query[1] == AETHER_ROUTER_KIND_ADDRESS && index < AETHER_SLAAC_COUNT) {
+        const struct aether_slaac_address *a = &slaac->addresses[index];
+        reply->status = a->state == AETHER_SLAAC_EMPTY ? AETHER_ROUTER_EMPTY : AETHER_ROUTER_OK;
+        if (reply->status == AETHER_ROUTER_OK) {
+            reply->flags = (uint8_t)a->state; reply->prefix_length = 64;
+            for (unsigned i = 0; i < 16; ++i) reply->address[i] = a->address[i];
+            put32(reply->valid_seconds, aether_slaac_remaining(a->valid_seconds, a->valid_since, now));
+            put32(reply->preferred_seconds, aether_slaac_remaining(a->preferred_seconds, a->preferred_since, now));
         }
     } else if (query[1] == AETHER_ROUTER_KIND_PREFIX && index < AETHER_PREFIX_COUNT) {
         const struct aether_prefix_entry *p = &state->prefixes[index];
@@ -74,6 +84,7 @@ int aether_main(void) {
     aether_write("AETHER IPV6 CONTROL READY\n", 26);
     struct aether_router_state routers = {.mtu = 1500, .reachable_ms = 30000,
                                           .retrans_ms = 1000, .hop_limit = 64};
+    struct aether_slaac slaac = {0};
     unsigned router_probes = 0;
     uint64_t router_last = 0;
     struct aether_neighbor_cache cache = {0};
@@ -90,6 +101,9 @@ int aether_main(void) {
     for (;;) {
         uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
         aether_router_expire(&routers, now);
+        aether_slaac_tick(&slaac, now);
+        size_t dad = aether_slaac_probe(&slaac, mac, now, outgoing, sizeof(outgoing));
+        if (dad && aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, dad) != (int64_t)dad) return 1;
         bool have_router = false;
         for (unsigned i = 0; i < AETHER_ROUTER_COUNT; ++i)
             if (routers.routers[i].valid) have_router = true;
@@ -123,7 +137,7 @@ int aether_main(void) {
                     for (unsigned i = 0; i < 16; ++i) request.address[i] = message[i + 1];
                 }
                 if (received == sizeof(struct aether_router_query) && message[0] == AETHER_ROUTER_QUERY) {
-                    router_query(&routers, message, &response.router, now);
+                    router_query(&routers, &slaac, message, &response.router, now);
                     response_size = sizeof(response.router);
                 } else if ((!resolve && !confirm) || !aether_neighbor_on_link(request.address)) {
                     response.neighbor.status = AETHER_NEIGHBOR_INVALID;
@@ -180,7 +194,11 @@ int aether_main(void) {
             aether_write("AETHER IPV6 CONTROL RECEIVE FAILED\n", 35);
             return 1;
         }
-        if (aether_router_advertisement(&routers, incoming, (size_t)length, mac, address, now)) continue;
+        if (aether_router_advertisement(&routers, incoming, (size_t)length, mac, address, now)) {
+            aether_slaac_advertisement(&slaac, incoming, (size_t)length, address, now);
+            continue;
+        }
+        aether_slaac_receive(&slaac, incoming, (size_t)length, mac);
         if (resolving && aether_neighbor_advertisement(incoming, (size_t)length, mac, address,
                                                         request.address, response.neighbor.mac)) {
             aether_neighbor_confirm(&cache, request.address, response.neighbor.mac, now);
@@ -190,8 +208,15 @@ int aether_main(void) {
         }
         if (aether_neighbor_refresh(&cache, incoming, (size_t)length, mac, address, now)) continue;
         size_t reply_length = 0;
-        if (!aether_ipv6_control_reply(incoming, (size_t)length, mac, address,
-                                       outgoing, sizeof(outgoing), &reply_length)) continue;
+        bool reply = aether_ipv6_control_reply(incoming, (size_t)length, mac, address,
+                                                outgoing, sizeof(outgoing), &reply_length);
+        for (unsigned i = 0; !reply && i < AETHER_SLAAC_COUNT; ++i) {
+            const struct aether_slaac_address *a = &slaac.addresses[i];
+            if (a->state == AETHER_SLAAC_PREFERRED || a->state == AETHER_SLAAC_DEPRECATED)
+                reply = aether_ipv6_control_reply(incoming, (size_t)length, mac, a->address,
+                                                 outgoing, sizeof(outgoing), &reply_length);
+        }
+        if (!reply) continue;
         result = aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, reply_length);
         if (result != (int64_t)reply_length) {
             aether_write("AETHER IPV6 CONTROL SEND FAILED\n", 32);

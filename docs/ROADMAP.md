@@ -147,6 +147,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a Ring 3 ICMPv6 service for link-local echo replies and responses to Neighbor Solicitations. Verify checksums and replies through QEMU on BIOS and UEFI.
 - [x] Resolve link-local neighbors through IPC, with a bounded cache, expiration, solicitation retries and timeout. Verify the exchange on BIOS and UEFI.
 - [x] Track neighbor reachability through REACHABLE, STALE, DELAY and PROBE, including unicast probes, expiry after failed probes, and trusted upper-layer confirmation.
+- [x] Configure autonomous /64 addresses with DAD, lifetime transitions and the unauthenticated two-hour rule. Verify global ICMPv6 and duplicate rejection in QEMU.
 - [x] Solicit routers and retain validated default-router and prefix advertisements with lifetimes and an IPC query interface. Check discovery on BIOS and UEFI.
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.
 - Implement DHCP, DNS, TCP, and HTTP only after lower layers have validation suites.

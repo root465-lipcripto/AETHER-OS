@@ -57,12 +57,31 @@ static int check_router(uint64_t service, uint8_t kind) {
     return 1;
 }
 
+static int check_address(uint64_t service, uint8_t index, uint8_t state) {
+    struct aether_router_query query = {AETHER_ROUTER_QUERY, AETHER_ROUTER_KIND_ADDRESS, index};
+    struct aether_router_result result;
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        uint64_t sender = 0;
+        if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)&query, sizeof(query)) != sizeof(query) ||
+            aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result,
+                         sizeof(result), (uintptr_t)&sender) != sizeof(result) || sender != service ||
+            result.operation != AETHER_ROUTER_RESULT) return 1;
+        if (result.status == AETHER_ROUTER_OK && result.flags == state)
+            return result.address[5] != index + 1;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 500);
+    return 1;
+}
+
 int aether_main(void) {
     uint64_t service = 0, sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service,
                      sizeof(service), (uintptr_t)&sender) != sizeof(service)) return 1;
     if (check_router(service, AETHER_ROUTER_KIND_DEFAULT) ||
         check_router(service, AETHER_ROUTER_KIND_PREFIX)) return 1;
+    if (check_address(service, 0, AETHER_ADDRESS_PREFERRED) ||
+        check_address(service, 1, AETHER_ADDRESS_DUPLICATE)) return 1;
     struct aether_neighbor_request request = {.operation = AETHER_NEIGHBOR_RESOLVE,
                                              .address = {0xfe, 0x80, [15] = 1}};
     struct aether_neighbor_result response;
