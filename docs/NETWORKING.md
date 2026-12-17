@@ -399,8 +399,23 @@ interval while the peer keeps its window closed. See
 [RFC 6582](https://datatracker.ietf.org/doc/html/rfc6582) and
 [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298).
 
+SYN and SYN-ACK advertise SACK permission. When the peer also advertises
+support, the receiver reports up to four ranges of buffered out-of-order
+data, with the most recently received range first. The sender records
+selectively acknowledged bytes until a cumulative ACK releases them.
+During fast recovery it can retransmit a later hole while skipping
+acknowledged ranges. A retransmission timeout clears this record so that
+data discarded by the receiver can be sent again. With SACK enabled, data
+segments reserve 36 bytes for the largest padded SACK option to keep IPv6
+packets within 1280 bytes. See
+[RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018) and
+[RFC 6675](https://datatracker.ietf.org/doc/html/rfc6675). Loss detection
+uses a bounded byte scoreboard and a conservative threshold of more than
+two MSS of selectively acknowledged data above a hole. The implementation
+does not implement the complete RFC 6675 pipe algorithm or DSACK.
+
 The transport does not yet implement
-window scaling, SACK, timestamps, ECN, simultaneous open,
+window scaling, timestamps, ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and
 returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The
@@ -413,6 +428,8 @@ timeouts and close. `make tcp-qemu-test` exercises active and passive
 connections with an independent IPv6 peer on BIOS and UEFI, including a
 retransmission after a deliberately withheld ACK. The bulk-transfer test
 drops a segment and checks retransmission after three duplicate ACKs.
+It also negotiates SACK, checks the receiver's gap report and sends
+selective acknowledgements during bulk loss recovery.
 
 ## System randomness
 

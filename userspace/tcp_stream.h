@@ -29,13 +29,16 @@ struct aether_tcp_stream {
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint64_t data_timer, last_data_sent;
     uint32_t cwnd, ssthresh, recover, avoidance_credit, probe_interval;
+    uint32_t recent_received;
     uint16_t peer_window, peer_mss, tx_length, tx_offset, rx_start, rx_length;
-    uint16_t reorder_head;
+    uint16_t reorder_head, reorder_count;
     uint32_t fin_sequence;
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries;
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
-    bool fast_recovery, retransmit, have_sent_data;
+    bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];
+    /* Indexed by absolute sequence number modulo the send-buffer capacity. */
+    uint8_t sacked[(AETHER_TCP_TX_CAPACITY + 7u) / 8u];
     uint8_t tx[AETHER_TCP_TX_CAPACITY], rx[AETHER_TCP_RX_CAPACITY];
     uint8_t reorder[AETHER_TCP_RX_CAPACITY], present[(AETHER_TCP_RX_CAPACITY + 7u) / 8u];
 };

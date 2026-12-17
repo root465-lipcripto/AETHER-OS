@@ -164,6 +164,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Retain released TIME-WAIT connections in a separate bounded table.
 - [x] Buffer out-of-order TCP data and FINs within the receive window.
 - [x] Add a bounded multi-segment TCP sender with slow start, congestion avoidance, fast retransmit and recovery.
+- [x] Negotiate TCP SACK and track selectively acknowledged ranges during loss recovery.
 - Extend TCP with more options and conformance testing.
 - Implement DHCP and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.

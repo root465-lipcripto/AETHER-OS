@@ -3,6 +3,19 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Recalculate the IPv6 pseudo-header checksum after changing TCP options. */
+static void seal(uint8_t *frame, size_t size) {
+    uint8_t *tcp = frame + 54;
+    size_t length = size - 54;
+    tcp[16] = tcp[17] = 0;
+    uint32_t sum = (uint32_t)length + 6;
+    for (unsigned i = 22; i < 54; i += 2) sum += (uint32_t)frame[i] * 256 + frame[i + 1];
+    for (size_t i = 0; i < length; i += 2)
+        sum += (uint32_t)tcp[i] * 256 + (i + 1 < length ? tcp[i + 1] : 0);
+    while (sum >> 16) sum = (sum & 65535u) + (sum >> 16);
+    sum = (~sum) & 65535u;
+    tcp[16] = (uint8_t)(sum >> 8); tcp[17] = (uint8_t)sum;
+}
 int main(void) {
     const uint8_t mac[6] = {2, 0, 0, 0, 0, 1}, peer[6] = {2, 0, 0, 0, 0, 2};
     uint8_t frame[1514], payload[] = {1, 2, 3, 4, 5};
@@ -24,6 +37,24 @@ int main(void) {
     assert(!aether_tcp_parse(frame, n, mac, &out));
     assert(!aether_tcp_frame(peer, mac, &s, 0, frame, sizeof(frame)));
     s.length = 1441;
+    assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
+    s.length = 0; s.sack_permitted = true;
+    n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
+    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.sack_permitted && !out.sack_count);
+    frame[78] = 5; seal(frame, n);
+    assert(!aether_tcp_parse(frame, n, mac, &out));
+    s.flags = AETHER_TCP_ACK; s.sack_permitted = false; s.sack_count = 4;
+    for (unsigned i = 0; i < 4; ++i)
+        s.sacks[i] = (struct aether_tcp_sack){UINT32_MAX - 10 + i * 4, UINT32_MAX - 6 + i * 4};
+    n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
+    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.sack_count == 4);
+    for (unsigned i = 0; i < 4; ++i)
+        assert(out.sacks[i].left == s.sacks[i].left && out.sacks[i].right == s.sacks[i].right);
+    frame[75] = 9; seal(frame, n);
+    assert(!aether_tcp_parse(frame, n, mac, &out));
+    s.sack_count = 5;
+    assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
+    s.sack_count = 1; s.flags = AETHER_TCP_SYN;
     assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
     puts("IPv6 TCP framing, checksum and bounds tests passed");
     return 0;

@@ -474,7 +474,10 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
     frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
 
+    last_options: dict[int, bytes] = {}
+
     def receive() -> tuple[int, int, int, int, int, bytes]:
+        nonlocal last_options
         frame = frame_read(connection, 5)
         if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
                 frame[22:38] != local or frame[38:54] != peer:
@@ -483,11 +486,32 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         header = (tcp[12] >> 4) * 4
         if header < 20 or header > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
             raise RuntimeError("invalid outbound TCP checksum or header")
+        last_options = {}
+        at = 20
+        while at < header:
+            kind = tcp[at]
+            if kind == 0:
+                break
+            if kind == 1:
+                at += 1
+                continue
+            if at + 2 > header or tcp[at + 1] < 2 or at + tcp[at + 1] > header or kind in last_options:
+                raise RuntimeError("invalid outbound TCP option")
+            size = tcp[at + 1]
+            last_options[kind] = tcp[at + 2:at + size]
+            at += size
         src, dst, seq, ack = struct.unpack_from("!HHII", tcp)
         return src, dst, seq, ack, tcp[13], tcp[header:]
 
-    def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0) -> None:
+    def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0,
+             sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None) -> None:
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
+        if sack_permitted:
+            options += b"\x04\x02"
+        if sacks:
+            options += bytes((5, 2 + 8 * len(sacks)))
+            options += b"".join(struct.pack("!II", left & 0xffffffff, right & 0xffffffff) for left, right in sacks)
+        options += bytes((-len(options)) % 4)
         tcp = bytearray(struct.pack("!HHIIHHHH", src, dst, seq & 0xffffffff, ack & 0xffffffff,
                                     ((20 + len(options)) // 4 << 12) | flags, 4096, 0, 0) + options + data)
         struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
@@ -505,10 +529,10 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("expected TCP segment not received")
 
     syn = until(2)
-    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5]:
+    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5] or 4 not in last_options:
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
-    send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024)
+    send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024, sack_permitted=True)
     first = until(data=True)
     if first[:4] != (40000, 8080, (syn[2] + 1) & 0xffffffff, peer_seq + 1) or first[5] != b"hello":
         raise RuntimeError("invalid TCP data")
@@ -525,6 +549,8 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             break
     else:
         raise RuntimeError("missing TCP gap acknowledgement")
+    if last_options.get(5) != struct.pack("!II", peer_seq + 3, peer_seq + 6):
+        raise RuntimeError("missing TCP selective acknowledgement for gap")
     send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"wo")
     fin = until(1)
     if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
@@ -576,12 +602,13 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing bulk TCP connection")
     base = (syn[2] + 1) & 0xffffffff
     remote = 50000
-    send(8080, 40200, remote, base, 0x12, mss=100)
+    send(8080, 40200, remote, base, 0x12, mss=100, sack_permitted=True)
     received = bytearray(1500)
     contiguous = 0
     dropped = None
     duplicate_acks = 0
     repaired = False
+    saw_selective_ack = False
     for _ in range(512):
         src, dst, seq, ack, flags, data = receive()
         if (src, dst) != (40200, 8080):
@@ -596,6 +623,8 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         offset = (seq - base) & 0xffffffff
         if offset + len(data) > len(received) or data != bytes(i % 251 for i in range(offset, offset + len(data))):
             raise RuntimeError("invalid bulk TCP payload")
+        if saw_selective_ack and any(received[offset:offset + len(data)]):
+            raise RuntimeError("bulk TCP retransmitted selectively acknowledged data")
         if contiguous and dropped is None and offset == contiguous:
             dropped = offset
             continue
@@ -608,9 +637,23 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             contiguous += 1
         if dropped is not None and not repaired and offset > dropped:
             duplicate_acks += 1
-        send(8080, 40200, remote + 1, base + contiguous, 0x10)
+        blocks = []
+        i = contiguous
+        while i < len(received) and len(blocks) < 4:
+            if not received[i]:
+                i += 1
+                continue
+            left = i
+            while i < len(received) and received[i]:
+                i += 1
+            blocks.append((base + left, base + i))
+        if blocks:
+            saw_selective_ack = True
+        send(8080, 40200, remote + 1, base + contiguous, 0x10, sacks=blocks)
     else:
         raise RuntimeError("bulk TCP did not finish")
+    if not saw_selective_ack:
+        raise RuntimeError("bulk TCP did not exercise selective acknowledgements")
     final = until(0x10)
     if final[:2] != (40200, 8080) or final[3] != remote + 2:
         raise RuntimeError("invalid bulk TCP final ACK")

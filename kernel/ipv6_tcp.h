@@ -12,16 +12,23 @@
 #define AETHER_TCP_URG 0x20u
 #define AETHER_TCP_MAX_PAYLOAD 1440u
 #define AETHER_TCP_IPV6_MSS 1220u
+#define AETHER_TCP_MAX_SACK 4u
+
+struct aether_tcp_sack { uint32_t left, right; };
 
 struct aether_tcp_segment {
     uint8_t source[16], destination[16];
     uint16_t source_port, destination_port, window, mss;
     uint32_t sequence, acknowledgement;
     uint8_t flags;
+    bool sack_permitted;
+    uint8_t sack_count;
+    struct aether_tcp_sack sacks[AETHER_TCP_MAX_SACK];
     const uint8_t *payload;
     size_t length;
 };
-/* MSS is emitted only on SYN. The returned frame excludes Ethernet FCS. */
+/* MSS and SACK-permitted are emitted on SYN. SACK blocks are emitted on ACK.
+   The returned frame excludes Ethernet FCS. */
 size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer_mac[6],
     const struct aether_tcp_segment *segment, uint8_t hop_limit, uint8_t *frame, size_t capacity);
 bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],

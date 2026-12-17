@@ -16,13 +16,15 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->sent_at = s->time_wait_since = s->state_since = s->last_probe = 0;
     s->peer_window = 65535; s->peer_mss = AETHER_TCP_IPV6_MSS;
     s->tx_length = s->tx_offset = s->rx_start = s->rx_length = 0;
-    s->reorder_head = 0; s->fin_sequence = 0; s->fin_pending = false;
+    s->reorder_head = s->reorder_count = 0; s->fin_sequence = 0; s->fin_pending = false;
     s->data_timer = s->last_data_sent = 0;
     s->probe_interval = INITIAL_RTO;
     s->cwnd = 2u * AETHER_TCP_IPV6_MSS; s->ssthresh = AETHER_TCP_TX_CAPACITY;
     s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
     s->fast_recovery = s->retransmit = s->have_sent_data = false;
+    s->peer_sack = s->have_recent = false; s->recent_received = 0;
     for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
+    for (size_t i = 0; i < sizeof(s->sacked); ++i) s->sacked[i] = 0;
     s->flight_flags = s->retries = 0;
     s->flight = s->sent = s->ack_pending = s->close_requested = s->have_rtt = false;
 }
@@ -56,6 +58,76 @@ static void update_rtt(struct aether_tcp_stream *s, uint64_t elapsed) {
 }
 static uint32_t minimum(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static uint32_t maximum(uint32_t a, uint32_t b) { return a > b ? a : b; }
+_Static_assert((AETHER_TCP_TX_CAPACITY & (AETHER_TCP_TX_CAPACITY - 1u)) == 0, "power of two send buffer");
+static bool is_sacked(const struct aether_tcp_stream *s, uint32_t sequence) {
+    unsigned index = sequence & (AETHER_TCP_TX_CAPACITY - 1u);
+    return (s->sacked[index / 8] & (1u << (index % 8))) != 0;
+}
+static void mark_sacked(struct aether_tcp_stream *s, uint32_t sequence, bool value) {
+    unsigned index = sequence & (AETHER_TCP_TX_CAPACITY - 1u);
+    uint8_t mask = (uint8_t)(1u << (index % 8));
+    if (value) s->sacked[index / 8] |= mask;
+    else s->sacked[index / 8] &= (uint8_t)~mask;
+}
+static void clear_sacks(struct aether_tcp_stream *s) {
+    for (size_t i = 0; i < sizeof(s->sacked); ++i) s->sacked[i] = 0;
+}
+static void receive_sacks(struct aether_tcp_stream *s, const struct aether_tcp_segment *p) {
+    if (!s->peer_sack || !(p->flags & AETHER_TCP_ACK) || p->sack_count > AETHER_TCP_MAX_SACK ||
+        after(s->snd_una, p->acknowledgement) || after(p->acknowledgement, s->snd_nxt)) return;
+    uint32_t ack_offset = p->acknowledgement - s->snd_una;
+    for (unsigned i = 0; i < p->sack_count; ++i) {
+        uint32_t left = p->sacks[i].left - s->snd_una, right = p->sacks[i].right - s->snd_una;
+        if (left < ack_offset || right <= left || right > s->tx_offset) continue;
+        for (uint32_t j = left; j < right; ++j) mark_sacked(s, s->snd_una + j, true);
+    }
+}
+/* Locate a hole with more than two MSS of selectively acknowledged data
+   above it. Retransmitted records are skipped until the cumulative ACK moves. */
+static bool sack_lost(const struct aether_tcp_stream *s) {
+    if (!s->peer_sack) return false;
+    for (unsigned i = 0; i < s->sent_count; ++i) {
+        const struct aether_tcp_sent *seg = &s->segments[i];
+        if (seg->retransmitted) continue;
+        uint32_t start = seg->sequence - s->snd_una, end = start + seg->length;
+        bool hole = false;
+        for (uint32_t j = start; j < end; ++j) if (!is_sacked(s, s->snd_una + j)) { hole = true; break; }
+        if (!hole) continue;
+        unsigned above = 0;
+        for (uint32_t j = end; j < s->tx_offset; ++j) if (is_sacked(s, s->snd_una + j)) ++above;
+        if (above > 2u * s->peer_mss) return true;
+    }
+    return false;
+}
+/* Prefer an unsacked range in a record not yet retransmitted. If a partial
+   ACK leaves only previously retransmitted data, retry the oldest hole. */
+static struct aether_tcp_sent *retransmit_range(struct aether_tcp_stream *s,
+                                               uint32_t *offset, uint16_t *length) {
+    bool have_sacks = false;
+    if (s->peer_sack) {
+        for (uint32_t i = 0; i < s->tx_offset; ++i)
+            if (is_sacked(s, s->snd_una + i)) { have_sacks = true; break; }
+    }
+    if (!have_sacks) {
+        *offset = 0; *length = s->segments[0].length;
+        return &s->segments[0];
+    }
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < s->sent_count; ++i) {
+            struct aether_tcp_sent *seg = &s->segments[i];
+            if (!pass && seg->retransmitted) continue;
+            uint32_t start = seg->sequence - s->snd_una, end = start + seg->length;
+            while (start < end && is_sacked(s, s->snd_una + start)) ++start;
+            if (start == end) continue;
+            uint32_t stop = start + 1;
+            while (stop < end && !is_sacked(s, s->snd_una + stop)) ++stop;
+            *offset = start; *length = (uint16_t)(stop - start);
+            return seg;
+        }
+    }
+    *offset = 0; *length = s->segments[0].length;
+    return &s->segments[0];
+}
 static void congestion_loss(struct aether_tcp_stream *s) {
     s->ssthresh = maximum(s->tx_offset / 2u, 2u * s->peer_mss);
     if (s->ssthresh > AETHER_TCP_TX_CAPACITY) s->ssthresh = AETHER_TCP_TX_CAPACITY;
@@ -79,6 +151,7 @@ static void acknowledge_data(struct aether_tcp_stream *s, uint32_t amount, uint6
             --s->sent_count;
         }
     }
+    for (uint32_t i = 0; i < amount; ++i) mark_sacked(s, s->snd_una + i, false);
     for (unsigned i = amount; i < s->tx_length; ++i) s->tx[i - amount] = s->tx[i];
     s->tx_length -= (uint16_t)amount; s->tx_offset -= (uint16_t)amount;
     s->snd_una += amount; s->data_timer = now; s->data_retries = s->duplicate_acks = 0;
@@ -129,6 +202,7 @@ static void duplicate_ack(struct aether_tcp_stream *s) {
         s->recover = s->snd_nxt; s->fast_recovery = true; s->retransmit = true;
     } else if (s->duplicate_acks > 3 && s->fast_recovery) {
         s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + s->peer_mss);
+        if (sack_lost(s)) s->retransmit = true;
     }
 }
 static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_segment *p, uint64_t now) {
@@ -137,6 +211,7 @@ static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_se
     if (!p->window) { s->last_probe = now; s->probe_interval = s->rto; }
     s->peer_mss = p->mss ? (uint16_t)minimum(p->mss, AETHER_TCP_IPV6_MSS) : AETHER_TCP_IPV6_MSS;
     s->cwnd = 2u * s->peer_mss;
+    s->peer_sack = p->sack_permitted;
 }
 static bool present(const struct aether_tcp_stream *s, unsigned index) {
     return (s->present[index / 8] & (1u << (index % 8))) != 0;
@@ -146,12 +221,36 @@ static void set_present(struct aether_tcp_stream *s, unsigned index, bool value)
     if (value) s->present[index / 8] |= mask;
     else s->present[index / 8] &= (uint8_t)~mask;
 }
+static bool received_at(const struct aether_tcp_stream *s, unsigned offset) {
+    return present(s, (s->reorder_head + offset) % AETHER_TCP_RX_CAPACITY);
+}
+static void report_sack(const struct aether_tcp_stream *s, struct aether_tcp_segment *out) {
+    out->sack_count = 0; out->sack_permitted = (out->flags & AETHER_TCP_SYN) != 0;
+    if (!s->peer_sack || !s->reorder_count || !(out->flags & AETHER_TCP_ACK) || (out->flags & AETHER_TCP_SYN)) return;
+    unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
+    unsigned first = window, end = window;
+    uint32_t recent = s->recent_received - s->rcv_nxt;
+    if (s->have_recent && recent < window && received_at(s, recent)) {
+        first = recent; end = recent + 1;
+        while (first && received_at(s, first - 1)) --first;
+        while (end < window && received_at(s, end)) ++end;
+        out->sacks[out->sack_count++] = (struct aether_tcp_sack){s->rcv_nxt + first, s->rcv_nxt + end};
+    }
+    for (unsigned i = 0; i < window && out->sack_count < AETHER_TCP_MAX_SACK;) {
+        if (i == first) { i = end; continue; }
+        if (!received_at(s, i)) { ++i; continue; }
+        unsigned left = i++;
+        while (i < window && i != first && received_at(s, i)) ++i;
+        out->sacks[out->sack_count++] = (struct aether_tcp_sack){s->rcv_nxt + left, s->rcv_nxt + i};
+    }
+}
 static void receive_fin(struct aether_tcp_stream *s, uint64_t now) {
     if (s->state == AETHER_TCP_ESTABLISHED) s->state = AETHER_TCP_CLOSE_WAIT;
     else if (s->state == AETHER_TCP_FIN_WAIT_1) s->state = AETHER_TCP_CLOSING;
     else if (s->state == AETHER_TCP_FIN_WAIT_2) time_wait(s, now);
     else return;
     ++s->rcv_nxt; s->fin_pending = false;
+    s->reorder_count = 0;
     for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
 }
 /* Store only bytes inside the advertised receive window. The bitmap maps
@@ -171,7 +270,10 @@ static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_se
         if ((uint64_t)at >= window || (s->fin_pending &&
             (uint32_t)at >= s->fin_sequence - s->rcv_nxt)) break;
         unsigned index = (s->reorder_head + (unsigned)at) % AETHER_TCP_RX_CAPACITY;
-        if (!present(s, index)) { s->reorder[index] = p->payload[i]; set_present(s, index, true); }
+        if (!present(s, index)) {
+            s->reorder[index] = p->payload[i]; set_present(s, index, true); ++s->reorder_count;
+        }
+        s->recent_received = s->rcv_nxt + (uint32_t)at; s->have_recent = true;
     }
     while (s->rx_length < AETHER_TCP_RX_CAPACITY) {
         if (s->fin_pending && s->fin_sequence == s->rcv_nxt) {
@@ -184,6 +286,7 @@ static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_se
         }
         s->rx[s->rx_start + s->rx_length++] = s->reorder[index];
         set_present(s, index, false);
+        --s->reorder_count;
         s->reorder_head = (uint16_t)((index + 1) % AETHER_TCP_RX_CAPACITY);
         ++s->rcv_nxt;
     }
@@ -251,6 +354,7 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     if (!(p->flags & AETHER_TCP_ACK) || after(p->acknowledgement, s->snd_nxt)) {
         s->ack_pending = true; return;
     }
+    receive_sacks(s, p);
     bool window_update = !after(s->snd_una, p->acknowledgement) &&
         (after(p->sequence, s->snd_wl1) ||
          (p->sequence == s->snd_wl1 && !after(s->snd_wl2, p->acknowledgement)));
@@ -305,6 +409,9 @@ static uint16_t sendable(const struct aether_tcp_stream *s) {
     if (s->sent_count >= AETHER_TCP_MAX_FLIGHT || s->tx_offset >= s->tx_length ||
         s->tx_offset >= s->cwnd || s->tx_offset >= s->peer_window) return 0;
     uint32_t count = minimum(s->tx_length - s->tx_offset, s->peer_mss);
+    /* Reserve room for the largest padded SACK option on later retransmits.
+       This keeps IPv6 packets within the 1280-byte minimum MTU. */
+    if (s->peer_sack) count = minimum(count, AETHER_TCP_IPV6_MSS - 36u);
     count = minimum(count, s->cwnd - s->tx_offset);
     return (uint16_t)minimum(count, s->peer_window - s->tx_offset);
 }
@@ -370,12 +477,17 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 ++s->data_retries;
                 congestion_loss(s); s->cwnd = s->peer_mss;
                 s->fast_recovery = false; s->duplicate_acks = 0;
+                clear_sacks(s);
                 s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
             }
-            struct aether_tcp_sent *seg = &s->segments[0];
-            out->sequence = seg->sequence; out->length = seg->length; out->payload = s->tx;
+            uint32_t offset = 0;
+            uint16_t length = s->segments[0].length;
+            struct aether_tcp_sent *seg = timeout ? &s->segments[0] : retransmit_range(s, &offset, &length);
+            out->sequence = s->snd_una + offset; out->length = length; out->payload = s->tx + offset;
             seg->retransmitted = true;
-            s->retransmit = false; s->data_timer = now; data = true;
+            s->retransmit = false;
+            if (!offset) s->data_timer = now;
+            data = true;
         } else {
             uint16_t count = sendable(s);
             if (count) {
@@ -383,6 +495,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 seg->sequence = s->snd_nxt; seg->length = count; seg->sent_at = now; seg->retransmitted = false;
                 out->sequence = s->snd_nxt; out->length = count; out->payload = s->tx + s->tx_offset;
                 if (!s->tx_offset) s->data_timer = now;
+                for (unsigned i = 0; i < count; ++i) mark_sacked(s, s->snd_nxt + i, false);
                 s->tx_offset += count; s->snd_nxt += count; data = true;
             }
         }
@@ -398,6 +511,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
     }
     out->acknowledgement = s->rcv_nxt;
     out->window = (uint16_t)(AETHER_TCP_RX_CAPACITY - s->rx_length);
+    report_sack(s, out);
     s->ack_pending = false;
     return true;
 }

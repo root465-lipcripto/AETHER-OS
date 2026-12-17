@@ -253,4 +253,17 @@ Zero-window persistence uses bounded exponential probe intervals.
 Host tests cover window growth, loss recovery, timeout backoff, idle restart
 and stale window updates. BIOS and UEFI QEMU tests transfer 1500 bytes to an
 independent peer that drops a segment and sends duplicate ACKs. Window
-scaling, SACK and a full TCP conformance suite remain open.
+scaling and a full TCP conformance suite remain open.
+
+## 2026-12-16 — TCP selective acknowledgements
+
+The transport negotiates SACK during the handshake and reports up to four
+out-of-order receive ranges. A bounded sender scoreboard tracks selectively
+acknowledged bytes and skips them during fast recovery. Timeout recovery
+clears the scoreboard to allow retransmission after receiver reneging.
+
+Host tests cover option framing, malformed options, sequence wraparound,
+multiple holes and timeout recovery. The QEMU TCP peer checks the gap report
+and supplies SACK blocks during a deliberately interrupted bulk transfer.
+The implementation uses conservative loss detection and does not implement
+the full RFC 6675 pipe algorithm or DSACK.

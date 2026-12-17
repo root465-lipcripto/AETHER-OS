@@ -112,6 +112,60 @@ static void test_persist(void) {
     p.window = 2048; aether_tcp_input(&s, &p, now);
     assert(s.peer_window == 2048 && s.probe_interval == 100);
 }
+static void test_sack(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    uint32_t base = UINT32_MAX - 5;
+    aether_tcp_open(&s, 100);
+    assert(aether_tcp_poll(&s, 0, &out) && out.sack_permitted);
+    p = input(base - 1, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    p.sack_permitted = true;
+    aether_tcp_input(&s, &p, 1);
+    assert(aether_tcp_poll(&s, 1, &out) && !out.sack_count && s.peer_sack);
+    p = input(base + 4, 101, AETHER_TCP_ACK, "efgh"); aether_tcp_input(&s, &p, 2);
+    assert(aether_tcp_poll(&s, 2, &out) && out.sack_count == 1 &&
+           out.sacks[0].left == base + 4 && out.sacks[0].right == base + 8);
+    p = input(base + 10, 101, AETHER_TCP_ACK, "kl"); aether_tcp_input(&s, &p, 3);
+    p = input(base + 8, 101, AETHER_TCP_ACK, "ij"); aether_tcp_input(&s, &p, 4);
+    assert(aether_tcp_poll(&s, 4, &out) && out.sack_count == 1 &&
+           out.sacks[0].left == base + 4 && out.sacks[0].right == base + 12);
+    p = input(base + 16, 101, AETHER_TCP_ACK, "qrst"); aether_tcp_input(&s, &p, 5);
+    assert(aether_tcp_poll(&s, 5, &out) && out.sack_count == 2 &&
+           out.sacks[0].left == base + 16 && out.sacks[1].left == base + 4);
+    p = input(base, 101, AETHER_TCP_ACK, "abcd"); aether_tcp_input(&s, &p, 6);
+    assert(aether_tcp_poll(&s, 6, &out) && out.acknowledgement == base + 12 &&
+           out.sack_count == 1 && out.sacks[0].left == base + 16);
+
+    const uint8_t data[] = "abcdefghijklmnopqrstuvwxyz012345";
+    s.cwnd = 32;
+    assert(aether_tcp_write(&s, data, 32) == 32);
+    for (unsigned i = 0; i < 8; ++i)
+        assert(aether_tcp_poll(&s, 7 + i, &out) && out.sequence == 101 + 4 * i);
+    p = input(base + 20, 101, AETHER_TCP_ACK, 0);
+    p.sack_count = 3;
+    p.sacks[0] = (struct aether_tcp_sack){105, 109};
+    p.sacks[1] = (struct aether_tcp_sack){113, 133};
+    p.sacks[2] = (struct aether_tcp_sack){133, 999};
+    for (unsigned i = 0; i < 3; ++i) aether_tcp_input(&s, &p, 20 + i);
+    assert(s.tx_offset == 32 && aether_tcp_poll(&s, 22, &out) &&
+           out.sequence == 101 && out.length == 4 && !memcmp(out.payload, data, 4));
+    aether_tcp_input(&s, &p, 23);
+    assert(aether_tcp_poll(&s, 23, &out) && out.sequence == 109 && out.length == 4 &&
+           !memcmp(out.payload, data + 8, 4));
+    assert(!aether_tcp_poll(&s, 23, &out));
+    assert(aether_tcp_poll(&s, s.data_timer + s.rto, &out) && out.sequence == 101 &&
+           !s.fast_recovery);
+    for (unsigned i = 0; i < sizeof(s.sacked); ++i) assert(!s.sacked[i]);
+    aether_tcp_open(&s, 100);
+    assert(aether_tcp_poll(&s, 0, &out));
+    p = input(999, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    p.mss = AETHER_TCP_IPV6_MSS; p.sack_permitted = true;
+    aether_tcp_input(&s, &p, 1);
+    assert(aether_tcp_poll(&s, 1, &out));
+    static uint8_t large[AETHER_TCP_IPV6_MSS];
+    assert(aether_tcp_write(&s, large, sizeof(large)) == sizeof(large));
+    assert(aether_tcp_poll(&s, 2, &out) && out.length == AETHER_TCP_IPV6_MSS - 36);
+}
 int main(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment out, p;
@@ -194,6 +248,7 @@ int main(void) {
     test_reorder();
     test_congestion();
     test_persist();
+    test_sack();
 
     aether_tcp_open(&s, 9);
     assert(aether_tcp_poll(&s, 0, &out));
