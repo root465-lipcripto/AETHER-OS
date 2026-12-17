@@ -124,7 +124,7 @@ addresses or automatic recovery with a new identifier after a conflict.
 
 `make ipv6-slaac-test` checks lifetime transitions and the two-hour rule.
 The QEMU network tests verify global DAD, conflict rejection, global echo
-replies and address queries. Transport sockets and integration of source selection into datagram delivery remain open.
+replies and address queries. Full socket semantics remain open.
 
 ## Route and source selection
 
@@ -156,30 +156,68 @@ on-link neighbor over VirtIO-net.
 
 ## IPv6 UDP endpoints
 
-The control service also provides UDP endpoints to trusted IPC clients.
-[udp_protocol.h](../userspace/include/udp_protocol.h) defines the byte layouts.
-A client binds one nonzero port, sends a destination address and port with up
-to 40 payload bytes, and closes the binding when finished. The service chooses
-the source and next hop, resolves the neighbor on a cache miss, and reports
-send failures or timeout. Incoming datagrams carry the source address and both
-ports. Clients must distinguish asynchronous datagrams from operation results
-and verify the IPC sender. A full IPC mailbox drops incoming datagrams.
+The control service provides UDP endpoints to trusted IPC clients. The
+constants are defined in [udp_protocol.h](../userspace/include/udp_protocol.h).
+Each task may bind one nonzero port. Eight bindings are available. The service
+requires an explicit IPC send grant to the client and reclaims dead owners
+when binding a port. [neighbor_init.c](../tests/neighbor_init.c) demonstrates
+the bootstrap.
 
-Bindings are associated with task handles and are reclaimed when their owner
-exits. The service needs an explicit IPC send grant to each client. The
-parent setup in [neighbor_init.c](../tests/neighbor_init.c) and the client in
-[udp_client.c](../tests/udp_client.c) demonstrate the exchange.
+### Small datagrams
+
+The original `BIND` interface accepts `[op, port16]`. `SEND` accepts
+`[op, destination16bytes, port16, payload]` with up to 40 payload bytes.
+Incoming `DATAGRAM` messages contain the source address, source port,
+destination port and payload. The service sends operation results and
+datagrams asynchronously. A full IPC mailbox drops incoming datagrams.
+`CLOSE` releases the binding. Verify the IPC sender before accepting replies.
+
+### Queued datagrams
+
+Use `BIND_QUEUED` for payloads up to 1232 bytes. All multibyte integers use
+big-endian order. Each request receives a reply whose operation is the
+request operation plus one. The first two reply bytes contain the operation
+and status. The layouts below omit those common reply bytes.
+
+| Request | Bytes after operation | Successful reply data |
+| --- | --- | --- |
+| `BIND_QUEUED` | port16 | none |
+| `BEGIN` | destination address (16 bytes), port16, payload length16 | none |
+| `CHUNK` | offset16, 1–61 payload bytes | none |
+| `COMMIT` | none | none |
+| `CANCEL` | none | none |
+| `RECV` | none | source address (16 bytes), source port16, destination port16, length16 |
+| `READ` | offset16 | offset16, up to 60 payload bytes |
+| `RELEASE` | none | none |
+| `CLOSE` | none | none |
+
+Send chunks in order starting at offset zero. An incomplete commit leaves the
+staging buffer available for completion. Cancel discards it. A staged send
+expires after 30 seconds from `BEGIN`. A successful commit releases staging
+and returns the routing or transmission result, which can take time while
+neighbor resolution runs. Zero-length datagrams can be committed without
+chunks. An application must start a new send after a failed transmission.
+
+`RECV` returns `EMPTY` until a datagram arrives. It exposes metadata without
+removing the datagram. Read any offset up to the reported length, then release
+it. The service retains one datagram per queued binding and drops subsequent
+arrivals while that slot is occupied. Oversized incoming datagrams are also
+dropped. Closing the binding discards both buffers. The
+[large client](../tests/udp_large_client.c) exercises the protocol and checks
+payload integrity.
 
 UDP uses the IPv6 pseudo-header checksum and rejects zero or invalid
-checksums. The transport currently supports unicast with a base IPv6 header, one port per task,
-eight binding slots and at most 40 bytes per IPC datagram. Fragment
-reassembly, multicast membership, full socket semantics and IPv4 UDP remain
-open. The packet codec can represent larger Ethernet payloads, but the IPC
-interface deliberately bounds delivery to the current mailbox size.
+checksums. Routing selects the source and next hop, then resolves the neighbor
+on a cache miss. The queued limit fits a 1280-byte IPv6 packet with the base
+header and UDP header. Fragment reassembly, extension-header transport,
+multicast membership, full socket semantics and IPv4 UDP remain open. The
+frame codec can represent larger Ethernet payloads, but the queued interface
+does not expose them.
 
-Run `make ipv6-udp-test` for codec tests and `make udp-qemu-test` for
-BIOS/UEFI exchanges with an independently constructed peer. The integration
-test checks binding, route and neighbor resolution, outbound checksum,
-inbound delivery and rejection of a corrupt checksum. See
+Run `make ipv6-udp-test` for framing tests and `make udp-endpoint-test` for
+ownership, staging, expiry and queue tests. `make udp-qemu-test` checks the
+small interface on BIOS and UEFI. `make udp-large-qemu-test` checks 1232-byte
+bidirectional transfers against an independently constructed peer, including
+checksum rejection and invalid requests. See
 [RFC 768](https://www.rfc-editor.org/rfc/rfc768) and
 [RFC 8200 section 8.1](https://www.rfc-editor.org/rfc/rfc8200#section-8.1).

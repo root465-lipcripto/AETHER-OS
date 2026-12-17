@@ -8,16 +8,35 @@
 #define AETHER_UDP_DATAGRAM 14u
 #define AETHER_UDP_CLOSE 15u
 #define AETHER_UDP_CLOSE_RESULT 16u
+#define AETHER_UDP_BEGIN 17u
+#define AETHER_UDP_BEGIN_RESULT 18u
+#define AETHER_UDP_CHUNK 19u
+#define AETHER_UDP_CHUNK_RESULT 20u
+#define AETHER_UDP_COMMIT 21u
+#define AETHER_UDP_COMMIT_RESULT 22u
+#define AETHER_UDP_RECV 23u
+#define AETHER_UDP_RECV_RESULT 24u
+#define AETHER_UDP_READ 25u
+#define AETHER_UDP_READ_RESULT 26u
+#define AETHER_UDP_RELEASE 27u
+#define AETHER_UDP_RELEASE_RESULT 28u
+#define AETHER_UDP_BIND_QUEUED 29u
+#define AETHER_UDP_BIND_QUEUED_RESULT 30u
+#define AETHER_UDP_CANCEL 31u
+#define AETHER_UDP_CANCEL_RESULT 32u
 #define AETHER_UDP_OK 0u
 #define AETHER_UDP_INVALID 1u
 #define AETHER_UDP_BUSY 2u
 #define AETHER_UDP_NO_ROUTE 3u
 #define AETHER_UDP_TIMEOUT 4u
 #define AETHER_UDP_IO_ERROR 5u
+#define AETHER_UDP_EMPTY 6u
+#define AETHER_UDP_INCOMPLETE 7u
+#define AETHER_UDP_TOO_LARGE 8u
+#define AETHER_UDP_OFFSET 9u
 #define AETHER_UDP_PAYLOAD_MAX 40u
-/* Ports are big endian. Send and datagram messages end with up to 40 payload bytes. */
-/* BIND and CLOSE are [op, port_hi, port_lo] and [op], respectively.
-   SEND is [op, destination IPv6, destination port, payload].
-   DATAGRAM is [op, source IPv6, source port, destination port, payload].
-   Results are [result op, status]. Each task may bind one port. */
+#define AETHER_UDP_QUEUED_MAX 1232u
+#define AETHER_UDP_CHUNK_MAX 61u
+#define AETHER_UDP_READ_MAX 60u
+/* All ports, lengths and offsets are big endian. See docs/NETWORKING.md. */
 #endif

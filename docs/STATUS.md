@@ -115,3 +115,15 @@ Useful serial logs and images are under the ignored `build/` directory. The fixe
 ## Repository
 
 Source is tracked at [github.com/root465-lipcripto/AETHER-OS](https://github.com/root465-lipcripto/AETHER-OS). The repository is private while development continues; no installable release or physical AMD validation is claimed.
+
+## 2026-12-16 — Queued IPv6 UDP
+
+The network service supports up to 1232-byte UDP payloads through bounded
+per-task staging and a one-datagram receive slot. The original 40-byte
+interface remains available. Host tests cover ownership, staging, expiry,
+cancellation and queue reuse. BIOS and UEFI QEMU tests exchange complete
+1232-byte datagrams with an independent peer and reject corrupt checksums.
+
+The service has eight bindings, drops queued arrivals when the slot is full,
+and does not support IPv6 fragment reassembly or full socket semantics.
+Physical network hardware remains unverified.
