@@ -1,9 +1,9 @@
-.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test neighbor-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test udp-qemu-test neighbor-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
 
-test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test
+test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -78,6 +78,14 @@ ipv6-route-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c kernel/ipv6_neighbor.c kernel/ipv6_router.c kernel/ipv6_slaac.c kernel/ipv6_route.c tests/test_ipv6_route.c -o build/test-ipv6-route
 	./build/test-ipv6-route
+
+ipv6-udp-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_udp.c tests/test_ipv6_udp.c -o build/test-ipv6-udp
+	./build/test-ipv6-udp
+
+udp-qemu-test:
+	python3 ./scripts/test-virtio-net.py --udp --firmware both
 
 afs-mount-test:
 	./scripts/test-afs-mount.sh

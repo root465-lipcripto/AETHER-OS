@@ -148,6 +148,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Resolve link-local neighbors through IPC, with a bounded cache, expiration, solicitation retries and timeout. Verify the exchange on BIOS and UEFI.
 - [x] Track neighbor reachability through REACHABLE, STALE, DELAY and PROBE, including unicast probes, expiry after failed probes, and trusted upper-layer confirmation.
 - [x] Configure autonomous /64 addresses with DAD, lifetime transitions and the unauthenticated two-hour rule. Verify global ICMPv6 and duplicate rejection in QEMU.
+- [x] Provide bounded IPv6 UDP endpoints over IPC with checksum validation, route selection and neighbor resolution. Verify bidirectional datagrams in QEMU.
 - [x] Select IPv6 next hops and source addresses through IPC, and resolve global neighbors covered by an on-link prefix. Verify direct and routed destinations in QEMU.
 - [x] Solicit routers and retain validated default-router and prefix advertisements with lifetimes and an IPC query interface. Check discovery on BIOS and UEFI.
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.

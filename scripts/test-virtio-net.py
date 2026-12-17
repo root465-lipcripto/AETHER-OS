@@ -220,6 +220,7 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
     invalid = advertisement[:-6] + wrong_mac
     frame_write(connection, icmpv6_frame(peer, local, wrong_mac, MAC, invalid, 254))
     frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
+
     global_peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     frame = frame_read(connection, 5)
     multicast = ipaddress.IPv6Address("ff02::1:ff00:1").packed
@@ -238,6 +239,37 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
             checksum(local + peer + struct.pack("!I3xB", 32, 58) + frame[54:86]):
         raise RuntimeError(f"invalid unicast reachability probe: {frame.hex()}")
     frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
+
+
+def test_udp_transport(connection: socket.socket, process: subprocess.Popen[bytes],
+                       selector: selectors.BaseSelector, serial: bytearray) -> None:
+    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    peer = ipaddress.IPv6Address("2001:db8:1::1").packed
+    peer_mac = bytes.fromhex("020000000001")
+    solicitation = frame_read(connection, 5)
+    if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
+        raise RuntimeError("UDP send did not resolve its global next hop")
+    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
+    frame = frame_read(connection, 5)
+    if len(frame) < 67 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 17 or \
+            frame[22:38] != local or frame[38:54] != peer or \
+            struct.unpack_from("!HHH", frame, 54) != (40000, 9000, 13) or frame[62:67] != b"hello" or \
+            checksum(local + peer + struct.pack("!I3xB", 13, 17) + frame[54:67]):
+        raise RuntimeError(f"invalid outbound IPv6 UDP datagram: {frame.hex()}")
+    wait_serial(process, selector, serial, b"AETHER UDP SEND PASS", 5)
+    udp = bytearray(struct.pack("!HHHH", 9000, 40000, 13, 0) + b"world")
+    value = checksum(peer + local + struct.pack("!I3xB", len(udp), 17) + udp) or 0xffff
+    struct.pack_into("!H", udp, 6, value)
+    header = bytearray(40)
+    header[0], header[6], header[7] = 0x60, 17, 64
+    struct.pack_into("!H", header, 4, len(udp))
+    header[8:24], header[24:40] = peer, local
+    ethernet = MAC + peer_mac + b"\x86\xdd"
+    bad = bytearray(udp); bad[6] ^= 1
+    frame_write(connection, ethernet + header + bad)
+    frame_write(connection, ethernet + header + udp)
 
 
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
@@ -264,13 +296,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
@@ -287,9 +319,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(ROOT / "kernel/net_packet.c"), str(ROOT / "kernel/ipv6_packet.c"),
                     str(ROOT / "kernel/ipv6_control.c"), str(ROOT / "kernel/ipv6_neighbor.c"),
                     str(ROOT / "kernel/ipv6_router.c"), str(ROOT / "kernel/ipv6_slaac.c"),
-                    str(ROOT / "kernel/ipv6_route.c")], cwd=ROOT, check=True)
-    if neighbors:
-        for source, name in (("neighbor_init.c", "init.aex"), ("neighbor_client.c", "neighbor-test.aex")):
+                    str(ROOT / "kernel/ipv6_route.c"), str(ROOT / "kernel/ipv6_udp.c"),
+                    str(ROOT / "userspace/udp_endpoint.c")], cwd=ROOT, check=True)
+    if neighbors or udp:
+        for source, name in (("neighbor_init.c", "init.aex"),
+                             ("udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
                             str(directory / name), name], cwd=ROOT, check=True)
     else:
@@ -310,7 +344,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                       ("ipv6-control.aex", directory / "ipv6-control.aex")):
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         name, str(app)], cwd=ROOT, check=True)
-    if neighbors:
+    if neighbors or udp:
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         "neighbor", str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
@@ -370,6 +404,14 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         frame_write(connection, inbound_ipv6_frame())
         wait_serial(process, selector, serial,
                     b"VirtIO network RX/TX integration test: PASS", 8)
+        if udp:
+            check_dad_probe(connection)
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
+            test_router_discovery(connection, global_echo=False)
+            test_udp_transport(connection, process, selector, serial)
+            wait_serial(process, selector, serial, b"AETHER UDP CLIENT PASS", 10)
+            print(f"IPv6 UDP bind, route, send, receive and checksum rejection passed under QEMU {firmware.upper()}")
+            return
         if neighbors:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
@@ -453,10 +495,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--firmware", choices=("bios", "uefi", "both"), default="bios")
     parser.add_argument("--neighbors", action="store_true")
+    parser.add_argument("--udp", action="store_true")
     args = parser.parse_args()
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors)
+        run_guest(firmware, args.neighbors, args.udp)
     return 0
 
 

@@ -4,8 +4,20 @@
 #include "ipv6_router.h"
 #include "ipv6_slaac.h"
 #include "ipv6_route.h"
+#include "ipv6_udp.h"
+#include "udp_endpoint.h"
 #include "include/neighbor_protocol.h"
 #include "include/router_protocol.h"
+#include "include/udp_protocol.h"
+
+static unsigned send_udp(const struct aether_udp_outgoing *datagram, const uint8_t mac[6],
+                          const uint8_t peer[6], uint8_t hop_limit, uint8_t *frame, size_t capacity) {
+    size_t size = aether_udp_frame(mac, peer, datagram->source, datagram->destination,
+        datagram->source_port, datagram->destination_port, hop_limit,
+        datagram->payload, datagram->length, frame, capacity);
+    return size && aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)frame, size) == (int64_t)size
+        ? AETHER_UDP_OK : AETHER_UDP_IO_ERROR;
+}
 
 static void put32(uint8_t out[4], uint32_t value) {
     out[0] = (uint8_t)(value >> 24); out[1] = (uint8_t)(value >> 16);
@@ -89,17 +101,20 @@ int aether_main(void) {
     unsigned router_probes = 0;
     uint64_t router_last = 0;
     struct aether_neighbor_cache cache = {0};
+    struct aether_udp_endpoints endpoints = {0};
+    struct aether_udp_outgoing udp = {0};
     struct aether_neighbor_request request;
     uint8_t message[64];
     union {
         struct aether_neighbor_result neighbor;
         struct aether_router_result router;
         struct aether_route_result route;
+        struct { uint8_t operation, status; } udp;
     } response = {0};
     size_t response_size = sizeof(response.neighbor);
     uint64_t requester = 0, last_probe = 0;
     unsigned probes = 0;
-    bool resolving = false, responding = false;
+    bool resolving = false, responding = false, udp_pending = false, udp_local = false;
     for (;;) {
         uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
         aether_router_expire(&routers, now);
@@ -138,7 +153,41 @@ int aether_main(void) {
                     request.operation = message[0];
                     for (unsigned i = 0; i < 16; ++i) request.address[i] = message[i + 1];
                 }
-                if (received == sizeof(struct aether_route_query) && message[0] == AETHER_ROUTE_QUERY) {
+                if (received > 0 && (message[0] == AETHER_UDP_BIND || message[0] == AETHER_UDP_CLOSE ||
+                                     message[0] == AETHER_UDP_SEND)) {
+                    response_size = sizeof(response.udp);
+                    response.udp.operation = message[0] == AETHER_UDP_BIND ? AETHER_UDP_BIND_RESULT :
+                        message[0] == AETHER_UDP_CLOSE ? AETHER_UDP_CLOSE_RESULT : AETHER_UDP_SEND_RESULT;
+                    response.udp.status = AETHER_UDP_INVALID;
+                    if (message[0] == AETHER_UDP_BIND && received == 3)
+                        response.udp.status = (uint8_t)aether_udp_bind(&endpoints, requester,
+                            (uint16_t)((uint16_t)message[1] << 8 | message[2]));
+                    else if (message[0] == AETHER_UDP_CLOSE && received == 1)
+                        response.udp.status = (uint8_t)aether_udp_close(&endpoints, requester);
+                    else if (message[0] == AETHER_UDP_SEND && received >= 19 &&
+                             received <= 19 + AETHER_UDP_IPC_PAYLOAD_MAX) {
+                        udp.source_port = aether_udp_port(&endpoints, requester);
+                        udp.destination_port = (uint16_t)((uint16_t)message[17] << 8 | message[18]);
+                        udp.length = (size_t)received - 19;
+                        for (unsigned i = 0; i < 16; ++i) udp.destination[i] = message[i + 1];
+                        for (size_t i = 0; i < udp.length; ++i) udp.payload[i] = message[i + 19];
+                        if (udp.source_port && udp.destination_port && aether_ipv6_unicast(udp.destination)) {
+                            uint8_t hop[16], peer[6];
+                            unsigned route = aether_ipv6_route(&routers, &slaac, address, udp.destination,
+                                                               now, udp.source, hop);
+                            if (route == AETHER_ROUTE_LOCAL) {
+                                response.udp.status = AETHER_UDP_OK; udp_local = true;
+                            } else if (route != AETHER_ROUTE_OK) response.udp.status = AETHER_UDP_NO_ROUTE;
+                            else if (aether_neighbor_lookup(&cache, hop, now, peer))
+                                response.udp.status = (uint8_t)send_udp(&udp, mac, peer, routers.hop_limit,
+                                                                        outgoing, sizeof(outgoing));
+                            else {
+                                for (unsigned i = 0; i < 16; ++i) request.address[i] = hop[i];
+                                responding = false; resolving = true; udp_pending = true; probes = 0;
+                            }
+                        }
+                    }
+                } else if (received == sizeof(struct aether_route_query) && message[0] == AETHER_ROUTE_QUERY) {
                     response.route = (struct aether_route_result){.operation = AETHER_ROUTE_RESULT};
                     response.route.status = (uint8_t)aether_ipv6_route(&routers, &slaac, address, message + 1,
                         now, response.route.source, response.route.next_hop);
@@ -177,13 +226,19 @@ int aether_main(void) {
         if (resolving && (!probes || now - last_probe >= AETHER_NEIGHBOR_RETRY_TICKS)) {
             if (probes >= AETHER_NEIGHBOR_MAX_PROBES) {
                 resolving = false; responding = true;
-                response.neighbor.status = AETHER_NEIGHBOR_TIMEOUT;
+                if (udp_pending) {
+                    response.udp.operation = AETHER_UDP_SEND_RESULT; response.udp.status = AETHER_UDP_TIMEOUT;
+                    response_size = sizeof(response.udp); udp_pending = false;
+                } else response.neighbor.status = AETHER_NEIGHBOR_TIMEOUT;
             } else {
                 size_t size = aether_neighbor_solicit(mac, address, request.address,
                                                       outgoing, sizeof(outgoing));
                 if (!size || aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, size) != (int64_t)size) {
                     resolving = false; responding = true;
-                    response.neighbor.status = AETHER_NEIGHBOR_IO_ERROR;
+                    if (udp_pending) {
+                        response.udp.operation = AETHER_UDP_SEND_RESULT; response.udp.status = AETHER_UDP_IO_ERROR;
+                        response_size = sizeof(response.udp); udp_pending = false;
+                    } else response.neighbor.status = AETHER_NEIGHBOR_IO_ERROR;
                 } else {
                     ++probes;
                     last_probe = now;
@@ -193,7 +248,18 @@ int aether_main(void) {
         if (responding) {
             int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, requester,
                                         (uintptr_t)&response, response_size);
-            if (sent != -AETHER_EAGAIN) responding = false;
+            if (sent != -AETHER_EAGAIN) {
+                responding = false;
+                if (udp_local && sent == (int64_t)response_size) {
+                    struct aether_udp_packet packet = {.source_port = udp.source_port,
+                        .destination_port = udp.destination_port, .payload = udp.payload, .length = udp.length};
+                    for (unsigned i = 0; i < 16; ++i) {
+                        packet.source[i] = udp.source[i]; packet.destination[i] = udp.destination[i];
+                    }
+                    aether_udp_deliver(&endpoints, &packet);
+                }
+                udp_local = false;
+            }
         }
         uint64_t length = 0;
         int64_t result = aether_call3(AETHER_SYS_NET_FRAME_RECEIVE,
@@ -215,11 +281,27 @@ int aether_main(void) {
         if (resolving && aether_neighbor_advertisement(incoming, (size_t)length, mac, address,
                                                         request.address, response.neighbor.mac)) {
             aether_neighbor_confirm(&cache, request.address, response.neighbor.mac, now);
-            response.neighbor.status = AETHER_NEIGHBOR_OK;
+            if (udp_pending) {
+                unsigned status = send_udp(&udp, mac, response.neighbor.mac, routers.hop_limit, outgoing, sizeof(outgoing));
+                response.udp.operation = AETHER_UDP_SEND_RESULT; response.udp.status = (uint8_t)status;
+                response_size = sizeof(response.udp); udp_pending = false;
+            } else response.neighbor.status = AETHER_NEIGHBOR_OK;
             resolving = false; responding = true;
             continue;
         }
         if (aether_neighbor_refresh(&cache, incoming, (size_t)length, mac, address, now)) continue;
+        struct aether_udp_packet packet;
+        if (aether_udp_parse(incoming, (size_t)length, mac, &packet)) {
+            uint8_t source[16], hop[16];
+            static const uint8_t loopback[16] = {[15] = 1};
+            bool wire_loopback = true;
+            for (unsigned i = 0; i < 16; ++i) if (packet.destination[i] != loopback[i]) wire_loopback = false;
+            if (aether_ipv6_unicast(packet.source) &&
+                !wire_loopback &&
+                aether_ipv6_route(&routers, &slaac, address, packet.destination, now, source, hop) == AETHER_ROUTE_LOCAL)
+                aether_udp_deliver(&endpoints, &packet);
+            continue;
+        }
         size_t reply_length = 0;
         bool reply = aether_ipv6_control_reply(incoming, (size_t)length, mac, address,
                                                 outgoing, sizeof(outgoing), &reply_length);

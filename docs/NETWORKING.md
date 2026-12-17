@@ -21,7 +21,8 @@ Build the service with the shared packet code and place the AEX in an AFS volume
 ```sh
 scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
   ipv6-control kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c \
-  kernel/ipv6_neighbor.c kernel/ipv6_router.c kernel/ipv6_slaac.c
+  kernel/ipv6_neighbor.c kernel/ipv6_router.c kernel/ipv6_slaac.c \
+  kernel/ipv6_route.c kernel/ipv6_udp.c userspace/udp_endpoint.c
 python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
 ```
 
@@ -146,10 +147,39 @@ unexpired on-link prefix covers them. The current source selector implements
 a subset of [RFC 6724](https://www.rfc-editor.org/rfc/rfc6724), and the
 on-link decision follows the prefix-list model in
 [RFC 5942](https://www.rfc-editor.org/rfc/rfc5942). Policy labels, temporary
-addresses, multiple interfaces, router reachability ranking and transport
-socket integration remain open.
+addresses, multiple interfaces and router reachability ranking remain open.
 
 `make ipv6-route-test` checks route expiry, source preference, local and
 multicast results, and the distinction between on-link and routed
 destinations. The QEMU neighbor test queries routes and resolves a global
 on-link neighbor over VirtIO-net.
+
+## IPv6 UDP endpoints
+
+The control service also provides UDP endpoints to trusted IPC clients.
+[udp_protocol.h](../userspace/include/udp_protocol.h) defines the byte layouts.
+A client binds one nonzero port, sends a destination address and port with up
+to 40 payload bytes, and closes the binding when finished. The service chooses
+the source and next hop, resolves the neighbor on a cache miss, and reports
+send failures or timeout. Incoming datagrams carry the source address and both
+ports. Clients must distinguish asynchronous datagrams from operation results
+and verify the IPC sender. A full IPC mailbox drops incoming datagrams.
+
+Bindings are associated with task handles and are reclaimed when their owner
+exits. The service needs an explicit IPC send grant to each client. The
+parent setup in [neighbor_init.c](../tests/neighbor_init.c) and the client in
+[udp_client.c](../tests/udp_client.c) demonstrate the exchange.
+
+UDP uses the IPv6 pseudo-header checksum and rejects zero or invalid
+checksums. The transport currently supports unicast with a base IPv6 header, one port per task,
+eight binding slots and at most 40 bytes per IPC datagram. Fragment
+reassembly, multicast membership, full socket semantics and IPv4 UDP remain
+open. The packet codec can represent larger Ethernet payloads, but the IPC
+interface deliberately bounds delivery to the current mailbox size.
+
+Run `make ipv6-udp-test` for codec tests and `make udp-qemu-test` for
+BIOS/UEFI exchanges with an independently constructed peer. The integration
+test checks binding, route and neighbor resolution, outbound checksum,
+inbound delivery and rejection of a corrupt checksum. See
+[RFC 768](https://www.rfc-editor.org/rfc/rfc768) and
+[RFC 8200 section 8.1](https://www.rfc-editor.org/rfc/rfc8200#section-8.1).
