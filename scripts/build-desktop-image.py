@@ -37,6 +37,14 @@ def main():
             "--code", work / "text", "--data", work / "data", "--bss-size", "0", "--stack-pages", "2")
         run(ROOT / "scripts/build-aex-c.sh", ROOT / "userspace/compositor_service.c",
             work / "compositor.aex", "compositor")
+        for source, name, libraries in (
+            ("settings.c", "settings", ()),
+            ("file_manager_client.c", "file-manager.aex", ()),
+            ("text_editor.c", "editor", ("editor_buffer.c",)),
+        ):
+            run(ROOT / "scripts/build-aex-c.sh", ROOT / "userspace" / source,
+                work / (name + ".aex"), name,
+                *(ROOT / "userspace" / library for library in libraries))
         run(ROOT / "scripts/build-browser.sh", work / "browser.aex")
         run(ROOT / "scripts/build-network-service.sh", work / "network.aex")
         (work / "services.cfg").write_text("compositor\n")
@@ -44,7 +52,7 @@ def main():
         afs.format_image(image, 8 * 1024 * 1024)
         for name in ("init.aex", "services.cfg"):
             afs.put_file(image, name, work / name)
-        for name in ("compositor", "browser", "network"):
+        for name in ("compositor", "browser", "network", "settings", "file-manager.aex", "editor"):
             afs.put_file(image, name, work / (name + ".aex"))
         for name in ("index.html", "about.html"):
             afs.put_file(image, name, args.web_root / name)

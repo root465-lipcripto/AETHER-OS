@@ -42,8 +42,9 @@ hovered in turn and is separate from the QEMU screenshot above.
 
 ![Preview of the three hover animations](assets/desktop-icons-hover.gif)
 
-Both images are crops of QEMU framebuffer captures enlarged two times with
-nearest-neighbor scaling.
+The screenshot is a QEMU framebuffer crop. The animation is rendered from
+the same icon drawing code as the compositor, with the icons in their desktop
+positions and enlarged for viewing.
 
 ## Implementation and permissions
 
@@ -81,7 +82,7 @@ to restore the corresponding text artwork. PNG/GIF imports require Pillow
 when regenerating or checking the atlas. The generated header is sufficient
 for ordinary system builds.
 
-The optional preview generator requires Pillow and runs with
+The optional preview generator requires Pillow and a host C compiler and runs with
 `python3 tools/preview-desktop-icons.py`.
 
 Init grants the compositor read access to `desktop.cfg` and grants the settings
@@ -106,6 +107,8 @@ of four unreaped children, including the compositor.
 ## Verification
 
 `make desktop-test` checks config parsing, encoding, icon bounds and frames.
+`make desktop-image-qemu-test` builds the development volume and verifies that
+each desktop icon opens and closes its application in OVMF/QEMU.
 When Pillow is available it also compiles and checks sample PNG/GIF imports,
 including transparency and unequal frame durations.
 `make desktop-art-qemu-test` requires Pillow and checks an imported animated

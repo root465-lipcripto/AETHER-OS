@@ -670,9 +670,17 @@ static int64_t handle_request(uint64_t sender,
         if (request->color >= AETHER_DESKTOP_THEME_COUNT || request->width > 1)
             return -(int64_t)AETHER_EINVAL;
         struct aether_desktop_config previous = desktop_config;
+        unsigned previous_phase = icon_phase;
+        uint64_t previous_started = hover_started;
         desktop_config = (struct aether_desktop_config){request->color, request->width != 0};
+        if (desktop_config.motion != previous.motion) {
+            icon_phase = 0;
+            hover_started = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+        }
         if (!repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)) {
             desktop_config = previous;
+            icon_phase = previous_phase;
+            hover_started = previous_started;
             (void)repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             return -5;
         }

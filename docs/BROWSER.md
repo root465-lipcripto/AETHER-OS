@@ -9,7 +9,7 @@ service. The browser and renderer are project code.
 
 For a ready-to-use development volume, run `make desktop-image`. This builds
 the UEFI boot image and writes `build/AETHER-desktop.afs` with the shell,
-compositor, browser, network service and two example documents. The image
+compositor, browser, network service, desktop applications and two example documents. The image
 builder refuses existing outputs by default. The Make target replaces its
 generated image in `build/`. Use `python3 scripts/build-desktop-image.py
 --output /path/to/new.afs` for a separate volume.
