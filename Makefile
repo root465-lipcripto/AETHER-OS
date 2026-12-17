@@ -463,3 +463,7 @@ afs-path-qemu-test: build uefi-build
 .PHONY: afs-path-fault-qemu-test
 afs-path-fault-qemu-test:
 	python3 scripts/test-afs-path-fault-qemu.py
+
+.PHONY: system-image-verify-test
+system-image-verify-test: system-disk
+	python3 scripts/test-verify-system-disk.py

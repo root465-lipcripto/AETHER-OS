@@ -75,6 +75,11 @@ Secure Boot signing, an interactive installer and physical hardware
 validation remain open. Do not write the development image to a disk with
 valuable data.
 
+For a file-only integrity check and the physical test procedure, see
+[Preparing an AMD hardware test](HARDWARE_TESTING.md). The verifier produces
+a SHA-256 manifest and rejects device paths. `make system-image-verify-test`
+checks valid images and rejection of damaged GPT, AFS and kernel data.
+
 The layout follows the [UEFI media specification](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html),
 [boot manager specification](https://uefi.org/specs/UEFI/2.10/03_Boot_Manager.html)
 and [VBE specification](https://pdos.csail.mit.edu/6.828/2012/readings/hardware/vbe3.pdf).

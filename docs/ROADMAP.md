@@ -13,6 +13,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Produce a raw disk image and validate its boot signature and layout.
 - [x] Emit a minimal serial marker at kernel entry for machine-readable smoke tests.
 - [x] Boot under QEMU and capture a passing COM1 serial smoke test.
+- [x] Verify generated GPT images and document removable-media preparation and evidence collection for physical testing. See [Hardware testing](HARDWARE_TESTING.md).
 - [ ] Boot on a physical AMD-based machine (after safe test-media workflow exists).
 
 ## Milestone 1 — Modern firmware and observable boot
