@@ -204,6 +204,10 @@ runtime-console-test: uefi-build
 uefi-compositor-service-test: uefi-build
 	python3 ./scripts/test-uefi-user-compositor.py
 
+.PHONY: smp-desktop-test
+smp-desktop-test: uefi-build
+	AETHER_QEMU_SMP=4 python3 ./scripts/test-uefi-user-compositor.py
+
 clean:
 	rm -f build/*
 

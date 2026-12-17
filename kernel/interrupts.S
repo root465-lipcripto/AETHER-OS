@@ -5,6 +5,9 @@
 .extern aether_syscall_dispatch
 .extern aether_interrupt_dispatch
 .extern aether_ring3_saved_rsp
+.extern aether_kernel_lock
+.extern aether_kernel_unlock
+.extern aether_smp_cpu_index
 
 .macro AETHER_ISR_NO_ERROR vector
 .global aether_isr_\vector
@@ -131,7 +134,7 @@ aether_exception_common:
     call aether_exception_dispatch
     movq %rbx, %rsp
     testq %rax, %rax
-    jnz 1f
+    jnz aether_locked_return
     popq %r15
     popq %r14
     popq %r13
@@ -181,10 +184,19 @@ aether_irq_common:
     movw %ax, %es
     movq %rbx, %rdi
     andq $-16, %rsp
+    call aether_kernel_lock
+    movq %rbx, %rdi
     call aether_interrupt_dispatch
+    jmp aether_locked_return
+.global aether_locked_return
+aether_locked_return:
     testq %rax, %rax
-    jz aether_ring3_abort
+    jz .Llocked_abort
+    movq %rax, %r12
     movq %rax, %rsp
+    andq $-16, %rsp
+    call aether_kernel_unlock
+    movq %r12, %rsp
     testb $3, 144(%rsp)
     jz 1f
     movw $0x33, %ax
@@ -211,6 +223,16 @@ aether_irq_common:
     popq %rax
     addq $16, %rsp
     iretq
+.Llocked_abort:
+    call aether_kernel_unlock
+    call aether_smp_cpu_index
+    testl %eax, %eax
+    jnz .Lsecondary_halt
+    jmp aether_ring3_abort
+.Lsecondary_halt:
+    cli
+    hlt
+    jmp .Lsecondary_halt
 .size aether_irq_common, .-aether_irq_common
 
 /* int 0x80 saves the same frame layout as exceptions and returns with IRETQ. */
@@ -241,33 +263,10 @@ aether_syscall_gate:
     movw %ax, %es
     movq %rbx, %rdi
     andq $-16, %rsp
+    call aether_kernel_lock
+    movq %rbx, %rdi
     call aether_syscall_dispatch
-    testq %rax, %rax
-    jz aether_ring3_abort
-    movq %rax, %rsp
-    movw $0x33, %ax
-    movw %ax, %ds
-    movw %ax, %es
-    xorw %ax, %ax
-    movw %ax, %fs
-    movw %ax, %gs
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    popq %r11
-    popq %r10
-    popq %r9
-    popq %r8
-    popq %rbp
-    popq %rdi
-    popq %rsi
-    popq %rdx
-    popq %rcx
-    popq %rbx
-    popq %rax
-    addq $16, %rsp
-    iretq
+    jmp aether_locked_return
 .size aether_syscall_gate, .-aether_syscall_gate
 
 /* Save the kernel continuation, then enter a single CPL3 test image. */

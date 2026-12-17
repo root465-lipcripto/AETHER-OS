@@ -15,10 +15,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 import afs  # noqa: E402
 
 
-def make_test_disk(work):
+def make_test_disk(work, fixture="preempt"):
     images = []
-    for name, source in (("init.aex", "tests/aex-preempt-parent.S"),
-                         ("burn", "tests/aex-preempt-child.S")):
+    for name, source in (("init.aex", f"tests/aex-{fixture}-parent.S"),
+                         ("burn", f"tests/aex-{fixture}-child.S")):
         obj, code, data, image = (work / (name + suffix)
                                   for suffix in (".o", ".code", ".data", ".aex"))
         subprocess.run(["as", "--64", "-o", obj, ROOT / source], check=True)
@@ -36,7 +36,7 @@ def make_test_disk(work):
 
 
 
-def run(work, firmware, count):
+def run(work, firmware, count, fixture="preempt"):
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     cpu = os.environ.get("AETHER_QEMU_CPU", "qemu64")
     command = [qemu, "-machine", "pc" if firmware == "BIOS" else "q35",
@@ -51,7 +51,7 @@ def run(work, firmware, count):
                     "-drive", f"if=pflash,unit=1,format=raw,file={dest}"]
     image = ROOT / "build" / ("AETHER.img" if firmware == "BIOS" else "AETHER-UEFI.img")
     command += ["-drive", f"format=raw,snapshot=on,file={image},if=ide"]
-    if count == 4:
+    if count > 1:
         command += ["-drive", f"if=none,id=afs0,format=raw,snapshot=on,file={work / 'afs.raw'}",
                     "-device", "virtio-blk-pci,drive=afs0,disable-modern=on"]
     with (work / f"{firmware}-{count}.stderr").open("wb") as errors:
@@ -92,11 +92,23 @@ def run(work, firmware, count):
                 assert len(stacks) == count - 1 and all(s % 16 == 0 for s in stacks), stacks
                 assert len(roots) == 1 and next(iter(roots)) % 4096 == 0, roots
             assert b"Kernel heap self-test: PASS" in output, output[-2000:]
-            if count == 4:
+            if count > 1:
                 assert b"AETHER timer: LAPIC periodic count=" in output, output[-2000:]
-                assert b"AETHER PARENT WAIT OK" in output and b"AETHER AFS user session ended" in output, output[-2000:]
-                assert output.index(b"AETHER CHILD DONE") < output.index(b"AETHER PARENT DONE"), output[-2000:]
-            print(f"{firmware}: {count} virtual CPUs, {len(entries)} secondary CPUs verified")
+                assert b"AETHER AFS user session ended" in output, output[-2000:]
+                if fixture == "fault":
+                    assert b"AETHER FAULT ISOLATED" in output, output[-2500:]
+                elif fixture == "terminate":
+                    assert b"AETHER REMOTE TERMINATION OK" in output, output[-2500:]
+                    assert re.search(rb"remote_terminations=[1-9]\d*", output), output[-2500:]
+                else:
+                    assert b"AETHER PARENT WAIT OK" in output, output[-2000:]
+                    assert output.index(b"AETHER CHILD DONE") < output.index(b"AETHER PARENT DONE"), output[-2000:]
+                    scheduler = re.search(rb"AETHER SMP scheduler peak_running=(\d+) user_cpu_mask=([0-9a-f]+)", output)
+                    assert scheduler, output[-2500:]
+                    peak, mask = int(scheduler[1]), int(scheduler[2], 16)
+                    assert peak >= 2 and mask.bit_count() >= 2 and mask < (1 << count), (peak, mask, output[-2500:])
+            print(f"{firmware}: {count} virtual CPUs, {len(entries)} secondary CPUs verified"
+                  + (f" ({fixture})" if fixture != "preempt" else ""), flush=True)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -114,3 +126,9 @@ if __name__ == "__main__":
         for firmware in ("BIOS", "UEFI"):
             for count in (1, 2, 4, 8):
                 run(Path(directory), firmware, count)
+        for fixture in ("fault", "terminate"):
+            fixture_work = Path(directory) / fixture
+            fixture_work.mkdir()
+            make_test_disk(fixture_work, fixture)
+            for firmware in ("BIOS", "UEFI"):
+                run(fixture_work, firmware, 4, fixture=fixture)

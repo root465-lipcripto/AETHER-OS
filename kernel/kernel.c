@@ -4,6 +4,7 @@
 #include "acpi.h"
 #include "lapic.h"
 #include "smp.h"
+#include "kernel_lock.h"
 #include "ioapic.h"
 #include "interrupts.h"
 #include "memory.h"
@@ -352,7 +353,32 @@ void aether_install_exceptions(void) {
     __asm__ volatile("lidt %0" : : "m"(idtr) : "memory");
 }
 
+/* All CPUs share the immutable kernel IDT after entering the scheduler. */
+void aether_kernel_load_scheduler_idt(void) {
+    struct aether_idtr idtr = {sizeof(idt) - 1u, (uintptr_t)idt};
+    __asm__ volatile("lidt %0" : : "m"(idtr) : "memory");
+}
+static void set_current_kernel_stack(uintptr_t stack) {
+    uint32_t cpu = aether_smp_cpu_index();
+    if (cpu == 0) tss.rsp0 = stack;
+    else aether_smp_set_rsp0(cpu, stack);
+}
+
 uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
+    if ((frame->cs & 3u) == 3u) {
+        aether_kernel_lock();
+        if (aether_task_active()) {
+            struct aether_exception_frame *next = aether_task_fault(frame);
+            if (next && (next->cs & 3u) == 3u)
+                set_current_kernel_stack(aether_task_kernel_stack_top());
+            if (next) return (uint64_t)(uintptr_t)next; /* Lock released after stack switch. */
+            aether_kernel_unlock();
+            if (aether_smp_cpu_index() != 0) for (;;) __asm__ volatile("cli; hlt");
+            aether_ring3_abort();
+            __builtin_unreachable();
+        }
+        aether_kernel_unlock();
+    }
     uint64_t cr2 = 0;
     if (frame->vector == 14u) {
         __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
@@ -447,8 +473,7 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
-            ring3_active_space = aether_task_address_space();
-            tss.rsp0 = aether_task_kernel_stack_top();
+            set_current_kernel_stack(aether_task_kernel_stack_top());
         }
         return (uint64_t)(uintptr_t)next;
     }
@@ -460,8 +485,7 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
-            ring3_active_space = aether_task_address_space();
-            tss.rsp0 = aether_task_kernel_stack_top();
+            set_current_kernel_stack(aether_task_kernel_stack_top());
         }
         return (uint64_t)(uintptr_t)next;
     }
@@ -476,8 +500,7 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
-            ring3_active_space = aether_task_address_space();
-            tss.rsp0 = aether_task_kernel_stack_top();
+            set_current_kernel_stack(aether_task_kernel_stack_top());
         }
         return (uint64_t)(uintptr_t)next;
     }
@@ -487,8 +510,7 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     struct aether_exception_frame *next = aether_task_timer_tick(frame);
     if (!next) return 0;
     if (next != frame && (next->cs & 3u) == 3u) {
-        ring3_active_space = aether_task_address_space();
-        tss.rsp0 = aether_task_kernel_stack_top();
+        set_current_kernel_stack(aether_task_kernel_stack_top());
     }
     return (uint64_t)(uintptr_t)next;
 }
@@ -507,11 +529,9 @@ uint64_t aether_syscall_dispatch(struct aether_exception_frame *frame) {
                 serial_puts("AETHER TEST INPUT TASK BLOCKED\n");
 #endif
             if ((next->cs & 3u) == 3u) {
-                ring3_active_space = aether_task_address_space();
-                tss.rsp0 = aether_task_kernel_stack_top();
+                set_current_kernel_stack(aether_task_kernel_stack_top());
             } else {
-                ring3_active_space = 0;
-                tss.rsp0 = (uintptr_t)kernel_stack_top;
+                set_current_kernel_stack((uintptr_t)kernel_stack_top);
             }
             return (uint64_t)(uintptr_t)next;
         }
@@ -596,9 +616,32 @@ static bool run_loaded_aex_tasks(bool verify_selftest) {
         tss.rsp0 = (uintptr_t)kernel_stack_top;
         return false;
     }
+    bool parallel = !verify_selftest && !AETHER_TEST_INPUT_BLOCK && aether_smp_cpu_count() > 1u;
+    if (parallel && !aether_smp_scheduler_enable(true)) {
+        if (!aether_smp_scheduler_enable(false)) kernel_halt();
+        parallel = false;
+        serial_puts("AETHER SMP scheduler unavailable; using bootstrap CPU\n");
+    }
+    if (parallel) {
+        aether_kernel_lock();
+        serial_puts("AETHER SMP scheduler enabled cpus=");
+        serial_put_u64(aether_smp_cpu_count());
+        serial_puts("\n");
+        aether_kernel_unlock();
+    }
     (void)aether_enter_ring3(entry,
                              aether_task_first_user_stack(), 0,
                              verify_selftest ? 0x2u : 0x202u);
+    if (parallel && !aether_smp_scheduler_enable(false)) kernel_halt();
+    if (parallel) {
+        serial_puts("AETHER SMP scheduler peak_running=");
+        serial_put_u64(aether_task_peak_running());
+        serial_puts(" user_cpu_mask=");
+        serial_put_hex_u64(aether_task_user_cpu_mask());
+        serial_puts(" remote_terminations=");
+        serial_put_u64(aether_task_remote_terminations());
+        serial_puts("\n");
+    }
     aether_vm_activate_kernel();
     ring3_test_active = 0;
     ring3_active_space = 0;

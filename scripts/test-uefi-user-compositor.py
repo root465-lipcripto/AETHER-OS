@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
 QEMU_CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
+QEMU_SMP = int(os.environ.get("AETHER_QEMU_SMP", "1"))
 OVMF_CODE = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
 OVMF_VARS = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
 
@@ -94,6 +95,9 @@ def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path
             if not data:
                 raise RuntimeError("restart serial closed")
             output.extend(data)
+        if QEMU_SMP > 1:
+            require(f"AETHER SMP scheduler enabled cpus={QEMU_SMP}".encode() in output,
+                    "SMP scheduler was not enabled after restart")
         def action(name: str, arguments: dict) -> None:
             stream.write(json.dumps({"execute": name, "arguments": arguments}).encode() + b"\r\n")
             require("return" in reply(), f"restart QMP rejected {name}")
@@ -185,6 +189,7 @@ def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path
 
 
 def main() -> int:
+    require(1 <= QEMU_SMP <= 64, "AETHER_QEMU_SMP must be between 1 and 64")
     require(OVMF_CODE.is_file() and OVMF_VARS.is_file(), "OVMF firmware files not found")
     qemu = shutil.which(QEMU) if "/" not in QEMU else QEMU
     require(qemu is not None and Path(qemu).is_file(), "QEMU executable not found")
@@ -246,7 +251,7 @@ def main() -> int:
     shutil.copyfile(OVMF_VARS, vars_copy)
 
     qemu_command = [
-        str(qemu), "-machine", "q35", "-cpu", QEMU_CPU, "-m", "256M",
+        str(qemu), "-machine", "q35", "-cpu", QEMU_CPU, "-smp", str(QEMU_SMP), "-m", "256M",
         "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={OVMF_CODE}",
         "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}",
         "-drive", f"format=raw,file={bios_image},if=ide",
@@ -361,6 +366,9 @@ def main() -> int:
                         "I/O APIC was not selected for input")
             wait_serial(b"service started", 10)
             wait_serial(b"AETHER USER COMPOSITOR SERVICE READY", 10)
+            if QEMU_SMP > 1:
+                require(f"AETHER SMP scheduler enabled cpus={QEMU_SMP}".encode() in output,
+                        "SMP scheduler was not enabled")
             cursor_frame = capture(screenshot)
             cursor_header, cursor_offset = ppm_header(cursor_frame)
             cursor_width, cursor_height, cursor_maximum = map(int, cursor_header[1:])

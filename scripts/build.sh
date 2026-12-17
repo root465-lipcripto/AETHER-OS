@@ -134,7 +134,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
-for source in acpi acpi_platform lapic ioapic ioapic_platform smp; do
+for source in acpi acpi_platform lapic ioapic ioapic_platform smp kernel_lock; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/$source.c" \
@@ -151,7 +151,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
-    "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
+    "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-kernel_lock.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

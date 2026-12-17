@@ -27,13 +27,26 @@ computes a checksum on each, and compares the results on the bootstrap CPU.
 Release/acquire operations publish the work and its result. A local timer
 wakes an idle AP to check its mailbox.
 
-The secondary CPUs otherwise remain in a kernel idle loop with interrupts
-enabled. User tasks and device interrupts still run on the bootstrap CPU.
-The scheduler, memory allocator, device drivers and system calls are not
-concurrent yet. Per-CPU scheduling, locking, TLB shootdowns, per-CPU fault
-diagnostics, and independently calibrated timers remain necessary before
-running user tasks on APs. x2APIC IDs above 254, CPU hotplug and physical
-hardware are unsupported or unverified.
+During a normal user session, secondary CPUs enter the scheduler and can run
+ready user tasks. Each CPU tracks its current task and idle frame separately.
+Local timer interrupts preempt user tasks. The bootstrap CPU continues to own
+device interrupts and the session lifecycle. At the end of the session, APs
+return to their startup workers. The boot self-tests and the deterministic
+blocking-input test retain bootstrap-only scheduling.
+
+Kernel dispatch is serialized by a global spin lock. Interrupt gates keep
+interrupts disabled while the lock is held. The return path switches to the
+selected kernel stack before releasing the lock, preventing another CPU from
+reusing a stack that is still in use. Each CPU has its own TSS kernel-stack
+pointer. A user-mode fault retires the affected scheduled task.
+
+On entry to the locked kernel path, the CPU reloads CR3 to discard stale
+non-global translations. User address spaces are private to individual tasks
+and are not modified while the task is running on another CPU. This design
+does not yet support shared writable address spaces or general remote TLB
+shootdowns. Kernel execution remains serialized, and AP timers use the BSP's
+calibration. x2APIC IDs above 254 and CPU hotplug are unsupported. Physical
+hardware remains unverified.
 
 If startup fails or times out, the kernel retains the AP stack and startup
 configuration and does not start additional CPUs. This allows a late AP to
@@ -46,9 +59,14 @@ number of verified processors and failures.
 and 8 virtual CPUs under BIOS and UEFI. It checks the observed APIC IDs,
 distinct stacks, shared page-table root, IST stack bounds, and at least two
 local timer interrupts per AP and matching checksums from the parallel work.
-The four-CPU runs also boot an AFS session and
-verify that the bootstrap CPU preempts CPU-bound user tasks while AP timers
-are active. QEMU's CPU model can be selected with `AETHER_QEMU_CPU`.
+The four-CPU runs also boot an AFS session and verify that CPU-bound user tasks
+are assigned concurrently and enter the kernel from at least two distinct CPUs.
+The serial summary reports the peak number of running tasks and a bit mask of
+CPUs observed executing user code. Additional fixtures verify user fault
+isolation and termination of a child running on another CPU. A termination
+request is applied when that task next enters the kernel. `make smp-desktop-test` exercises the desktop
+with four virtual CPUs under UEFI, including hover, launches and saved settings.
+QEMU's CPU model can be selected with `AETHER_QEMU_CPU`.
 
 Architecture reference for the processor modes and multiprocessor mechanisms
 is the [AMD64 Architecture Programmer's Manual, Volume 2](https://docs.amd.com/v/u/en-US/24593_3.44_APM_Vol2).

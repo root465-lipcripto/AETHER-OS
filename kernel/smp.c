@@ -41,6 +41,7 @@ struct ap_mailbox {
     size_t job_size;
     uint64_t job_result;
     bool accepted; /* BSP confirmed this AP before any work was queued. */
+    uint32_t scheduler_active;
 };
 _Static_assert(offsetof(struct ap_mailbox, ist_pointer) == 56, "IST test assembly ABI");
 struct ap_config {
@@ -58,6 +59,32 @@ _Static_assert(sizeof(struct ap_gate) == 16, "AP IDT gate");
 static struct ap_gate ap_idt[256] __attribute__((aligned(16)));
 static struct ap_mailbox mailboxes[AETHER_ACPI_CPU_MAX];
 static bool started;
+static uint32_t cpu_count = 1;
+static uint8_t cpu_indices[256];
+static struct ap_mailbox *cpu_mailboxes[AETHER_SMP_CPU_MAX];
+static uint32_t scheduler_enabled;
+extern void aether_kernel_load_scheduler_idt(void);
+
+static void load_ap_idt(void) {
+    struct ap_idtr idtr = {sizeof(ap_idt) - 1u, (uintptr_t)ap_idt};
+    __asm__ volatile("lidt %0" : : "m"(idtr) : "memory");
+}
+static void restore_ap_gs(struct ap_mailbox *mailbox) {
+    uintptr_t base = (uintptr_t)mailbox;
+    __asm__ volatile("wrmsr" : : "c"(0xc0000101u), "a"((uint32_t)base),
+                     "d"((uint32_t)(base >> 32)) : "memory");
+}
+static void scheduler_idle(struct ap_mailbox *mailbox) {
+    __asm__ volatile("cli" ::: "memory");
+    aether_kernel_load_scheduler_idt();
+    __atomic_store_n(&mailbox->scheduler_active, 1u, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&scheduler_enabled, __ATOMIC_ACQUIRE))
+        __asm__ volatile("sti; hlt; cli" ::: "memory");
+    load_ap_idt();
+    restore_ap_gs(mailbox);
+    __atomic_store_n(&mailbox->scheduler_active, 0u, __ATOMIC_RELEASE);
+}
+
 
 static uint32_t local_id(void) {
     uint32_t a = 1, b, c, d;
@@ -89,6 +116,10 @@ static void ap_entry(struct ap_mailbox *mailbox) {
     /* The first two local timer interrupts complete startup verification.
        Work runs on this CPU's kernel stack, outside interrupt context. */
     for (;;) {
+        if (__atomic_load_n(&scheduler_enabled, __ATOMIC_ACQUIRE)) {
+            scheduler_idle(mailbox);
+            continue;
+        }
         uint32_t queued = AP_JOB_QUEUED;
         if (__atomic_compare_exchange_n(&mailbox->job_state, &queued, AP_JOB_RUNNING,
                                          false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
@@ -280,7 +311,10 @@ struct aether_smp_result aether_smp_start(const struct aether_boot_info *boot,
             break;
         }
         mailbox->accepted = true;
+        cpu_indices[cpu->apic_id] = (uint8_t)result.online;
+        cpu_mailboxes[result.online] = mailbox;
         ++result.online;
+        __atomic_store_n(&cpu_count, result.online, __ATOMIC_RELEASE);
     }
     verify_parallel_work(&result);
     return result;
@@ -295,4 +329,29 @@ bool aether_smp_cpu_observed(uint32_t index, uint32_t *id, uint64_t *stack, uint
     if (ticks) *ticks = __atomic_load_n(&mailboxes[index].timer_ticks, __ATOMIC_RELAXED);
     if (ist) *ist = mailboxes[index].ist_pointer;
     return true;
+}
+
+uint32_t aether_smp_cpu_count(void) {
+    return __atomic_load_n(&cpu_count, __ATOMIC_ACQUIRE);
+}
+uint32_t aether_smp_cpu_index(void) {
+    if (aether_smp_cpu_count() == 1u) return 0;
+    return cpu_indices[local_id()];
+}
+void aether_smp_set_rsp0(uint32_t cpu, uintptr_t stack) {
+    if (cpu && cpu < aether_smp_cpu_count() && cpu_mailboxes[cpu])
+        cpu_mailboxes[cpu]->tss.rsp[0] = stack;
+}
+bool aether_smp_scheduler_enable(bool enabled) {
+    __atomic_store_n(&scheduler_enabled, enabled ? 1u : 0u, __ATOMIC_RELEASE);
+    uint32_t count = aether_smp_cpu_count();
+    for (unsigned ms = 0; ms < 500u; ++ms) {
+        bool matched = true;
+        for (uint32_t i = 1; i < count; ++i)
+            if (__atomic_load_n(&cpu_mailboxes[i]->scheduler_active, __ATOMIC_ACQUIRE) !=
+                (enabled ? 1u : 0u)) matched = false;
+        if (matched) return true;
+        if (!aether_lapic_delay_us(1000u)) break;
+    }
+    return false;
 }

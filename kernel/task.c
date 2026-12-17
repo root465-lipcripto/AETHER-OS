@@ -10,6 +10,7 @@
 #include "memory.h"
 #include "syscall.h"
 #include "lapic.h"
+#include "smp.h"
 #include "ipc_queue.h"
 #include "net_packet.h"
 #include "virtio_net.h"
@@ -83,6 +84,7 @@ struct task_control {
     uint32_t afs_file_cap_count;
     struct aether_task_file_cap afs_file_caps[TASK_FILE_CAPS_MAX];
     bool executable;
+    bool terminate_requested;
     uint8_t block_reason;
     bool console_read_active;
     bool console_read_interruptible;
@@ -95,8 +97,22 @@ struct task_control {
 
 static struct task_control tasks[TASK_COUNT];
 static uint8_t idle_kernel_stack[4096] __attribute__((aligned(16)));
-static struct aether_exception_frame *idle_saved_frame;
-static int32_t current_task = -1;
+struct task_cpu_state {
+    int32_t current;
+    struct aether_exception_frame *idle_frame;
+};
+static struct task_cpu_state task_cpus[AETHER_SMP_CPU_MAX] = {{.current = -1}};
+static struct task_cpu_state *task_cpu(void) {
+    return &task_cpus[aether_smp_cpu_index()];
+}
+#define current_task (task_cpu()->current)
+#define idle_saved_frame (task_cpu()->idle_frame)
+static void reset_task_cpus(void) {
+    for (uint32_t i = 0; i < AETHER_SMP_CPU_MAX; ++i) {
+        task_cpus[i].current = -1;
+        task_cpus[i].idle_frame = 0;
+    }
+}
 static uint32_t task_switches;
 static bool prepared;
 static bool preemption_enabled;
@@ -113,10 +129,28 @@ static uint64_t next_graphics_handle = UINT64_C(0xa37e00030000);
 static uint64_t next_graphics_order;
 static uint64_t ipc_block_count;
 static uint64_t ipc_wake_count;
+static uint64_t user_cpu_mask;
+static uint32_t peak_running;
+static uint32_t remote_terminations;
+
+/* Called while the kernel lock is held, or before AP scheduling starts. */
+static void record_running_tasks(void) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < TASK_COUNT; ++i)
+        if (tasks[i].state == TASK_RUNNING) ++count;
+    if (count > peak_running) peak_running = count;
+}
+static void record_user_cpu(void) {
+    user_cpu_mask |= UINT64_C(1) << aether_smp_cpu_index();
+}
+uint64_t aether_task_user_cpu_mask(void) { return user_cpu_mask; }
+uint32_t aether_task_peak_running(void) { return peak_running; }
+uint32_t aether_task_remote_terminations(void) { return remote_terminations; }
 
 static int32_t select_next(void);
 static struct aether_exception_frame *switch_to(int32_t next);
 static void prepare_idle_frame(void);
+static void task_record_exit(struct task_control *task, uint64_t exit_value);
 
 extern uint8_t aether_task_sender[];
 extern uint8_t aether_task_receiver[];
@@ -210,7 +244,8 @@ static void prepare_idle_frame(void) {
 
 static bool task_blocks_remain(void) {
     for (uint32_t i = 0; i < TASK_COUNT; ++i)
-        if (tasks[i].state == TASK_BLOCKED) return true;
+        if (tasks[i].state == TASK_BLOCKED || tasks[i].state == TASK_RUNNING ||
+            tasks[i].state == TASK_READY) return true;
     return false;
 }
 
@@ -449,6 +484,7 @@ static bool create_task(struct task_control *task, uint64_t handle,
 bool aether_task_prepare(void) {
     if (prepared) return false;
     clear_bytes(tasks, sizeof(tasks));
+    reset_task_cpus();
     prepare_idle_frame();
     current_task = -1;
     task_switches = 0;
@@ -629,6 +665,7 @@ bool aether_task_load_aex(const char *name) {
 
 bool aether_task_start_loaded(void) {
     if (prepared) return false;
+    reset_task_cpus();
     prepare_idle_frame();
     int32_t first = -1;
     for (uint32_t i = 2; i < TASK_COUNT; ++i) {
@@ -640,6 +677,9 @@ bool aether_task_start_loaded(void) {
     if (first < 0) return false;
     current_task = first;
     tasks[first].state = TASK_RUNNING;
+    user_cpu_mask = 0;
+    peak_running = 1;
+    remote_terminations = 0;
     task_switches = 0;
     cleanup_succeeded = true;
     passed = false;
@@ -663,8 +703,15 @@ static uint64_t clock_ticks;
 
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame) {
-    ++clock_ticks;
+    if (aether_smp_cpu_index() == 0) ++clock_ticks;
     bool timer = frame && (frame->vector == 32u || frame->vector == AETHER_LAPIC_TIMER_VECTOR);
+    if (prepared && frame && (frame->cs & 3u) == 3u) record_user_cpu();
+    if (prepared && timer && current_task >= 0 && (frame->cs & 3u) == 3u &&
+        tasks[current_task].terminate_requested) {
+        tasks[current_task].saved_frame = frame;
+        task_record_exit(&tasks[current_task], AETHER_TASK_EXIT_TERMINATED);
+        return switch_to(select_next());
+    }
     if (prepared && timer) {
         for (uint32_t i = 0; i < TASK_COUNT; ++i) {
             if (tasks[i].state == TASK_BLOCKED && tasks[i].block_reason == TASK_BLOCK_EVENT &&
@@ -700,8 +747,12 @@ struct aether_exception_frame *aether_task_idle_wake(
     struct aether_exception_frame *frame) {
     if (!prepared || current_task >= 0 || !frame ||
         (frame->cs & 3u) != 0u) return frame;
+    if (aether_smp_cpu_index() != 0) idle_saved_frame = frame;
     int32_t next = select_next();
-    return next < 0 ? frame : switch_to(next);
+    if (next >= 0) return switch_to(next);
+    if (aether_smp_cpu_index() == 0 && !task_blocks_remain())
+        return switch_to(-1);
+    return frame;
 }
 
 static int32_t find_handle(uint64_t handle) {
@@ -761,20 +812,19 @@ static struct aether_exception_frame *switch_to(int32_t next) {
     if (current_task >= 0 && tasks[current_task].state == TASK_RUNNING)
         tasks[current_task].state = TASK_READY;
     if (next < 0) {
-        if (task_blocks_remain()) {
-            /* The idle CPU reuses its stack for IRQ frames. Rebuild this
-               synthetic IRET frame before each transition back to idle. */
-            prepare_idle_frame();
+        if (task_blocks_remain() || aether_smp_cpu_index() != 0) {
+            /* AP idle frames live on their private startup stacks. The BSP
+               uses its synthetic idle frame on a dedicated stack. */
+            if (aether_smp_cpu_index() == 0) prepare_idle_frame();
 #if AETHER_TEST_INPUT_BLOCK == 1
             static const char marker[] = "AETHER TEST KERNEL IDLE\n";
             for (size_t i = 0; i < sizeof(marker) - 1u; ++i)
                 task_console_putc(marker[i]);
 #endif
-            if (current_task >= 0 && tasks[current_task].state == TASK_DEAD)
-                cleanup_succeeded = cleanup_task(&tasks[current_task]) &&
-                                     cleanup_succeeded;
-            current_task = -1;
             aether_vm_activate_kernel();
+            if (current_task >= 0 && tasks[current_task].state == TASK_DEAD)
+                cleanup_succeeded = cleanup_task(&tasks[current_task]) && cleanup_succeeded;
+            current_task = -1;
             return idle_saved_frame;
         }
         aether_vm_activate_kernel();
@@ -795,6 +845,7 @@ static struct aether_exception_frame *switch_to(int32_t next) {
     }
     current_task = next;
     tasks[next].state = TASK_RUNNING;
+    record_running_tasks();
     ++task_switches;
     return tasks[next].saved_frame;
 }
@@ -871,12 +922,26 @@ static void task_record_exit(struct task_control *task, uint64_t exit_value) {
     }
 }
 
+struct aether_exception_frame *aether_task_fault(struct aether_exception_frame *frame) {
+    if (!prepared || current_task < 0 || !frame || (frame->cs & 3u) != 3u) return 0;
+    tasks[current_task].saved_frame = frame;
+    uint64_t result = tasks[current_task].terminate_requested ? AETHER_TASK_EXIT_TERMINATED :
+        (UINT64_C(0xffff000000000000) | frame->vector);
+    task_record_exit(&tasks[current_task], result);
+    return switch_to(select_next());
+}
+
 struct aether_exception_frame *aether_task_dispatch(
     struct aether_exception_frame *frame) {
     if (!prepared || current_task < 0 || !frame || frame->vector != 128u ||
         (frame->cs & 3u) != 3u) return 0;
     struct task_control *current = &tasks[current_task];
+    record_user_cpu();
     current->saved_frame = frame;
+    if (current->terminate_requested) {
+        task_record_exit(current, AETHER_TASK_EXIT_TERMINATED);
+        return switch_to(select_next());
+    }
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
     case AETHER_SYSCALL_WAIT_EVENT: {
@@ -1559,6 +1624,14 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         if (tasks[child].state == TASK_ZOMBIE) {
             frame->rax = 1; /* It had already exited; its exit value is unchanged. */
+            return frame;
+        }
+        if (tasks[child].state == TASK_RUNNING) {
+            /* Its stack and address space belong to another CPU until it
+               enters the kernel. Retire it at the next interrupt or syscall. */
+            tasks[child].terminate_requested = true;
+            ++remote_terminations;
+            frame->rax = 0;
             return frame;
         }
         if (tasks[child].state != TASK_READY &&
