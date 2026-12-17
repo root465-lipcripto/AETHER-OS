@@ -585,34 +585,19 @@ _start:
     int $0x80
     jmp .Lstart_created
 .Lstart_editor:
-    /* Delegate only the requested file's read/write rights to the editor. */
+    /* Delegate read/write for exactly the requested path. */
     cmpq $5, %r14
     jbe .Lstart_failed
-    cmpq $61, %r14
-    ja .Lstart_failed
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
     cmpq $0, (%rdi)
     je .Lstart_failed
-    movabsq $0x0000000100050000 + (editor_cap - data_start), %rdi
-    xorq %rax, %rax
-    movq $8, %rcx
-    rep stosq
-    movabsq $0x0000000100050000 + (editor_cap - data_start), %rdi
-    movabsq $0x0000000100050105, %rsi
-    movq %r14, %rcx
-    subq $5, %rcx
-    rep movsb
-    movabsq $0x0000000100050000 + (editor_cap - data_start), %rdi
-    movq %r14, %rax
-    subq $5, %rax
-    movl %eax, 56(%rdi)
-    movl $3, 60(%rdi)
-    movq $14, %rax
+    movq $54, %rax
     movabsq $0x0000000100050000 + (editor_name - data_start), %rdi
     movq $6, %rsi
-    xorq %rdx, %rdx
-    movabsq $0x0000000100050000 + (editor_cap - data_start), %r10
-    movq $1, %r8
+    movabsq $0x0000000100050105, %rdx
+    movq %r14, %r10
+    subq $5, %r10
+    movq $3, %r8
     int $0x80
     jmp .Lstart_created
 .Lstart_without_rights:
@@ -679,25 +664,37 @@ _start:
     jne .Lstart_compositor_failed
     cmpl $3, %r12d
     jne .Lstart_record_child
-    /* The compositor handle occupies the child's one-message mailbox until
-       the editor consumes it. Retry the filename send while it is full. */
-.Leditor_send_name:
-    movq $3, %rax
+    /* Send the byte length, followed by bounded path chunks. */
+    movabsq $0x0000000100050000 + (editor_path_length - data_start), %rsi
+    movq %r14, %rax
+    subq $5, %rax
+    movq %rax, (%rsi)
+    movq $36, %rax
     movq %r15, %rdi
-    movabsq $0x0000000100050105, %rsi
+    movq $8, %rdx
+    int $0x80
+    cmpq $8, %rax
+    jne .Lstart_compositor_failed
+    xorq %r13, %r13
+.Leditor_send_name:
     movq %r14, %rdx
     subq $5, %rdx
+    subq %r13, %rdx
+    jz .Lstart_record_child
+    cmpq $64, %rdx
+    jbe .Leditor_chunk
+    movq $64, %rdx
+.Leditor_chunk:
+    movabsq $0x0000000100050105, %rsi
+    addq %r13, %rsi
+    movq %r15, %rdi
+    movq $36, %rax
+    movq %rdx, %r12
     int $0x80
-    cmpq $-11, %rax
-    jne .Leditor_name_sent
-    movq $2, %rax
-    int $0x80
-    jmp .Leditor_send_name
-.Leditor_name_sent:
-    movq %r14, %rcx
-    subq $5, %rcx
-    cmpq %rcx, %rax
+    cmpq %r12, %rax
     jne .Lstart_compositor_failed
+    addq %r12, %r13
+    jmp .Leditor_send_name
 .Lstart_record_child:
     movabsq $0x0000000100050000 + (child_count - data_start), %rdi
     movl (%rdi), %ecx
@@ -1460,8 +1457,9 @@ service_buffer:
 .balign 8
 editor_name:
 .ascii "editor"
-editor_cap:
-.space 64
+.balign 8
+editor_path_length:
+.quad 0
 .balign 8
 settings_name:
 .ascii "settings"

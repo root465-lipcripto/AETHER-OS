@@ -30,8 +30,8 @@ first read use a hexadecimal view. The header shows the starting byte offset
 in hexadecimal. The last 128 page offsets are retained for backward
 navigation.
 
-Files cannot write file contents. The editor currently accepts root-level
-filenames. Create directories with `mkdir PATH` in the shell. Files can
+Files cannot write file contents. Use `edit PATH` in the shell to edit a file.
+Create directories with `mkdir PATH` in the shell. Files can
 rename entries within their current directory and delete files or empty
 directories.
 Launching Files through `start-read` grants read-only access, so renaming

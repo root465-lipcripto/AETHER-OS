@@ -13,7 +13,7 @@ static struct aether_editor_buffer buffer;
 static struct aether_window_client client;
 static struct aether_window_reply reply;
 static uint8_t input[AETHER_EDITOR_CAPACITY * 2 + 1], output[AETHER_EDITOR_CAPACITY * 2];
-static char filename[57];
+static char filename[AETHER_AFS_PATH_MAX + 1u];
 static size_t name_length, top, left, old_row = SIZE_MAX;
 static uint32_t window;
 static bool navigation, confirm_quit, drawn;
@@ -115,7 +115,7 @@ static bool draw(void) {
 static bool save(void) {
     size_t n = aether_editor_encode(&buffer, output, sizeof(output));
     if (n == SIZE_MAX) return false;
-    int64_t written = aether_syscall6(AETHER_SYS_AFS_WRITE, (uintptr_t)filename, name_length,
+    int64_t written = aether_syscall6(AETHER_SYS_AFS_PATH_WRITE, (uintptr_t)filename, name_length,
                                       (uintptr_t)output, n, 0, 0);
     if (written != (int64_t)n) return false;
     buffer.dirty = false; confirm_quit = false;
@@ -126,11 +126,22 @@ int aether_main(void) {
     uint64_t parent = 0, sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&client.compositor, 8,
                      (uintptr_t)&parent) != 8 || !client.compositor) return 1;
-    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)filename, 56,
-                            (uintptr_t)&sender);
-    if (n < 1 || n > 56 || sender != parent) return 1;
-    name_length = (size_t)n; filename[name_length] = 0;
-    n = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)filename, name_length, 0,
+    uint64_t path_length = 0;
+    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&path_length,
+                             sizeof(path_length), (uintptr_t)&sender);
+    if (n != sizeof(path_length) || sender != parent || !path_length ||
+        path_length > AETHER_AFS_PATH_MAX) return 1;
+    name_length = (size_t)path_length;
+    for (size_t offset = 0; offset < name_length;) {
+        size_t chunk = name_length - offset;
+        if (chunk > 64u) chunk = 64u;
+        n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)(filename + offset),
+                         chunk, (uintptr_t)&sender);
+        if (n != (int64_t)chunk || sender != parent) return 1;
+        offset += chunk;
+    }
+    filename[name_length] = 0;
+    n = aether_syscall6(AETHER_SYS_AFS_PATH_READ, (uintptr_t)filename, name_length, 0,
                          (uintptr_t)input, sizeof(input), 0);
     if (n == -AETHER_ENOENT) n = 0;
     if (n < 0 || !aether_editor_load(&buffer, input, (size_t)n)) {

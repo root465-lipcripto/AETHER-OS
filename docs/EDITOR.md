@@ -2,10 +2,10 @@
 
 The editor is a ring-3 AEX client of the compositor and AFS. Install the
 `editor` AEX image in the AFS root and start the compositor through
-`services.cfg`. At the shell, use `edit FILE` to open or create a root-level
-file. The shell delegates read and write access to that exact name to the
-editor task. The editor receives the compositor handle through the existing
-IPC grant mechanism.
+`services.cfg`. At the shell, use `edit PATH` to open or create a file in an
+existing directory. The shell accepts paths without spaces up to 123 bytes.
+It delegates read and write access to that exact path to the editor task.
+The editor receives the compositor handle and path through IPC.
 
 Build the executable with
 
@@ -44,4 +44,5 @@ the complete file through AFS.
 `make editor-test` covers encoding, bounds, navigation, insertion and deletion.
 `make uefi-compositor-service-test` boots under OVMF/QEMU, launches the editor
 through the shell, sends keyboard input, saves, closes the window, and reads
-the modified file through AFS. Physical hardware has not been tested.
+the modified file through AFS. It also checks a nested path longer than
+64 bytes. Physical hardware has not been tested.

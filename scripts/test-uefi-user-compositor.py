@@ -245,6 +245,13 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
                         str(image), image_name, str(output_dir / image_name)], check=True,
                        stdout=subprocess.DEVNULL)
+    long_directory = "documents-with-a-long-name-for-testing"
+    long_path = long_directory + "/notes-with-another-long-name.txt"
+    subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "mkdir",
+                    str(image), long_directory], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "put",
+                    str(image), long_path, str(output_dir / "sample.txt")],
+                   check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, str(ROOT / "tools/afs.py"), "check", str(image)],
                    check=True)
     shutil.copyfile(OVMF_VARS, vars_copy)
@@ -636,6 +643,19 @@ def main() -> int:
             wait_serial(b"cat new.txt\r\naaether> ", 10)
             contents = output.split(b"cat new.txt\r\n")[-1].split(b"aether> ")[0]
             require(contents == b"a", "new file or discarded edit differs from expected contents")
+
+            serial.sendall(("edit " + long_path + "\n").encode())
+            wait_serial(b"AETHER EDITOR READY", 20, 3)
+            key("x")
+            key("tab")
+            key("s")
+            wait_serial(b"AETHER EDITOR SAVED", 20, 3)
+            key("q")
+            wait_serial(b"AETHER EDITOR CLOSED", 20, 3)
+            serial.sendall(b"wait 2\n")
+            wait_serial(b"selected child exited successfully", 8, 4)
+            serial.sendall(("cat " + long_path + "\n").encode())
+            wait_serial(b"xabc", 10, 2)
 
             serial.sendall(b"start settings\n")
             wait_serial(b"AETHER SETTINGS ACCESS FAILED", 10)
