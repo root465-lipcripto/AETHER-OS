@@ -1,0 +1,37 @@
+#ifndef AETHER_ACPI_H
+#define AETHER_ACPI_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define AETHER_ACPI_CPU_MAX 64u
+#define AETHER_ACPI_IOAPIC_MAX 8u
+#define AETHER_ACPI_OVERRIDE_MAX 24u
+struct aether_acpi_cpu {
+    uint32_t firmware_id, apic_id, flags;
+    bool x2apic;
+};
+struct aether_acpi_ioapic {
+    uint32_t address, gsi_base;
+    uint8_t id;
+};
+struct aether_acpi_override {
+    uint32_t gsi;
+    uint16_t flags;
+    uint8_t bus, source;
+};
+struct aether_acpi_topology {
+    uint64_t lapic_address;
+    uint32_t flags, cpu_count, ioapic_count, override_count;
+    struct aether_acpi_cpu cpus[AETHER_ACPI_CPU_MAX];
+    struct aether_acpi_ioapic ioapics[AETHER_ACPI_IOAPIC_MAX];
+    struct aether_acpi_override overrides[AETHER_ACPI_OVERRIDE_MAX];
+};
+/* The reader must reject ranges outside accessible firmware memory. */
+typedef bool (*aether_acpi_read_fn)(void *context, uint64_t address, void *out, size_t length);
+bool aether_acpi_discover(aether_acpi_read_fn read, void *context, uint64_t rsdp,
+                          struct aether_acpi_topology *result);
+struct aether_boot_info;
+bool aether_acpi_init(const struct aether_boot_info *info);
+const struct aether_acpi_topology *aether_acpi_topology(void);
+#endif

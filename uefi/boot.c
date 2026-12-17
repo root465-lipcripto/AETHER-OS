@@ -23,6 +23,27 @@ static struct efi_guid file_info_guid = {
 static struct efi_guid graphics_output_guid = {
     0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}
 };
+static const struct efi_guid acpi20_guid = {
+    0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}
+};
+static const struct efi_guid acpi10_guid = {
+    0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}
+};
+static int guid_equal(const struct efi_guid *a, const struct efi_guid *b) {
+    if (a->data1 != b->data1 || a->data2 != b->data2 || a->data3 != b->data3) return 0;
+    for (unsigned i = 0; i < 8; ++i) if (a->data4[i] != b->data4[i]) return 0;
+    return 1;
+}
+static uint64_t find_acpi_rsdp(const struct efi_system_table *st) {
+    uint64_t fallback = 0;
+    if (!st->configuration_table || st->configuration_table_count > 4096) return 0;
+    for (efi_uintn i = 0; i < st->configuration_table_count; ++i) {
+        const struct efi_configuration_table *entry = &st->configuration_table[i];
+        if (guid_equal(&entry->guid, &acpi20_guid)) return (uint64_t)(uintptr_t)entry->table;
+        if (guid_equal(&entry->guid, &acpi10_guid)) fallback = (uint64_t)(uintptr_t)entry->table;
+    }
+    return fallback;
+}
 static efi_char16 kernel_path[] = {
     '\\', 'A', 'E', 'T', 'H', 'E', 'R', '\\', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', 0
 };
@@ -253,6 +274,7 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     info->kernel_address = kernel_address;
     info->kernel_file_size = kernel_file_size;
     info->kernel_memory_size = kernel_memory_size;
+    info->acpi_rsdp_address = find_acpi_rsdp(st);
     capture_framebuffer(bs, info);
 
     (void)output(st, handoff_message);

@@ -52,6 +52,13 @@ struct efi_system_table {
     struct efi_simple_text_output_protocol *standard_error;
     void *runtime_services;
     void *boot_services;
+    efi_uintn configuration_table_count;
+    struct efi_configuration_table *configuration_table;
+};
+
+struct efi_configuration_table {
+    struct efi_guid guid;
+    void *table;
 };
 
 /* Boot Services slots are kept as pointers so unused revisions cannot shift
@@ -162,6 +169,8 @@ struct efi_graphics_output_protocol {
 _Static_assert(sizeof(struct efi_table_header) == 24, "UEFI table header layout");
 _Static_assert(offsetof(struct efi_system_table, console_out) == 64, "UEFI system table layout");
 _Static_assert(offsetof(struct efi_system_table, boot_services) == 96, "UEFI system table layout");
+_Static_assert(offsetof(struct efi_system_table, configuration_table) == 112, "UEFI configuration table layout");
+_Static_assert(sizeof(struct efi_configuration_table) == 24, "UEFI configuration entry layout");
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_ALLOCATE_PAGES]) == 40, "UEFI boot service index");
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_GET_MEMORY_MAP]) == 56, "UEFI boot service index");
 _Static_assert(offsetof(struct efi_boot_services, slots[EFI_BS_ALLOCATE_POOL]) == 64, "UEFI boot service index");

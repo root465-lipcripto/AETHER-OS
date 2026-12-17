@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "boot_info.h"
+#include "acpi.h"
 #include "interrupts.h"
 #include "memory.h"
 #include "vm.h"
@@ -875,6 +876,16 @@ void kernel_main(struct aether_boot_info *boot_info) {
                        boot_info->framebuffer_address != 0) {
                 serial_puts("UEFI GOP framebuffer metadata rejected; continuing on serial\n");
             }
+            if (aether_acpi_init(boot_info)) {
+                const struct aether_acpi_topology *acpi = aether_acpi_topology();
+                serial_puts("AETHER ACPI MADT CPUs="); serial_put_u64(acpi->cpu_count);
+                serial_puts(" IOAPICs="); serial_put_u64(acpi->ioapic_count);
+                serial_puts(" overrides="); serial_put_u64(acpi->override_count);
+                serial_puts(" LAPIC=");
+                serial_put_hex_width((uint32_t)(acpi->lapic_address >> 32), 8);
+                serial_put_hex_width((uint32_t)acpi->lapic_address, 8);
+                serial_puts("\n");
+            } else serial_puts("AETHER ACPI topology unavailable or invalid\n");
             aether_memory_enable_zeroing();
             if (!aether_memory_zeroing_selftest()) {
                 serial_puts("AETHER PAGE ZEROING SELFTEST FAILED\n");

@@ -128,6 +128,12 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
+for source in acpi acpi_platform; do
+    gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+        -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+        -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/$source.c" \
+        -o "$BUILD/kernel-$source.o"
+done
 ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-interrupts.o" \
     "$BUILD/kernel-user-test.o" \
@@ -138,7 +144,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
-    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "${padding_object[@]}"
+    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

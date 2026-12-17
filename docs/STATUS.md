@@ -392,3 +392,17 @@ The combined regression run passed host tests, BIOS IPC queue and service tests,
 BIOS/UEFI UDP, DNS and TCP tests, and the OVMF compositor input and pixel tests.
 Desktop tests also compare every icon pixel across frames to verify that
 unhovered icons remain unchanged.
+
+## 2026-12-17 — ACPI hardware discovery
+
+Boot-info v3 carries the UEFI ACPI root pointer. BIOS searches the EBDA and
+legacy ROM area. The kernel validates RSDP, the root table and MADT checksums,
+then retains bounded local APIC/x2APIC processor, I/O APIC and interrupt
+override records. Firmware reads are limited to the direct map and declared
+firmware ranges. BIOS reserved E820 ranges are accepted for firmware-provided
+table pointers because SeaBIOS places ACPI tables there.
+
+`make acpi-test` covers synthetic RSDT/XSDT and malformed tables.
+`make acpi-qemu-test` checks BIOS and UEFI with four virtual processors.
+The scheduler still uses one CPU and the legacy PIC/PIT. APIC configuration,
+ACPI AML, and physical hardware validation remain open.
