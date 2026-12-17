@@ -1,6 +1,7 @@
 #include "dns.h"
 #include "include/aether.h"
 #include "include/udp_protocol.h"
+#include "include/router_protocol.h"
 
 struct dns_transport {
     uint64_t service;
@@ -86,4 +87,31 @@ close:
     t.message[0] = AETHER_UDP_CLOSE;
     if (!ok(&t, 1, AETHER_UDP_CLOSE_RESULT)) status = AETHER_DNS_TRANSPORT;
     return status;
+}
+
+enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t local_port,
+    uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats) {
+    if (stats) stats->ignored = 0;
+    if (!service || !local_port || !name || !timeout_ticks || !answers) return AETHER_DNS_INVALID;
+    answers->count = 0; answers->ttl = 0;
+    struct dns_transport t = {.service = service};
+    enum aether_dns_status last = AETHER_DNS_NO_SERVER;
+    for (unsigned index = 0; index < AETHER_ROUTER_DNS_COUNT; ++index) {
+        t.message[0] = AETHER_ROUTER_QUERY;
+        t.message[1] = AETHER_ROUTER_KIND_DNS;
+        t.message[2] = (uint8_t)index;
+        int n = exchange(&t, 3, AETHER_ROUTER_RESULT);
+        if (n != sizeof(struct aether_router_result)) return AETHER_DNS_TRANSPORT;
+        if (t.reply[1] == AETHER_ROUTER_EMPTY) break;
+        if (t.reply[1] != AETHER_ROUTER_OK) return AETHER_DNS_TRANSPORT;
+        uint8_t server[16];
+        for (unsigned i = 0; i < 16; ++i) server[i] = t.reply[4 + i];
+        struct aether_dns_stats attempt;
+        last = aether_dns_resolve_aaaa(service, server, local_port, id, name, timeout_ticks, answers, &attempt);
+        if (stats) stats->ignored = UINT32_MAX - stats->ignored < attempt.ignored
+            ? UINT32_MAX : stats->ignored + attempt.ignored;
+        if (last != AETHER_DNS_TIMEOUT && last != AETHER_DNS_TRANSPORT) return last;
+    }
+    return last;
 }

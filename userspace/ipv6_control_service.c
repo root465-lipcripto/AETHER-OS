@@ -47,6 +47,13 @@ static void router_query(const struct aether_router_state *state, const struct a
             put32(reply->valid_seconds, aether_slaac_remaining(a->valid_seconds, a->valid_since, now));
             put32(reply->preferred_seconds, aether_slaac_remaining(a->preferred_seconds, a->preferred_since, now));
         }
+    } else if (query[1] == AETHER_ROUTER_KIND_DNS && index < AETHER_RDNSS_COUNT) {
+        reply->status = index < state->dns_count ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
+        if (reply->status == AETHER_ROUTER_OK) {
+            const struct aether_rdnss_entry *d = &state->dns[index];
+            for (unsigned i = 0; i < 16; ++i) reply->address[i] = d->address[i];
+            put32(reply->valid_seconds, aether_router_remaining(d->lifetime, d->since, now));
+        }
     } else if (query[1] == AETHER_ROUTER_KIND_PREFIX && index < AETHER_PREFIX_COUNT) {
         const struct aether_prefix_entry *p = &state->prefixes[index];
         reply->status = p->on_link || p->autonomous ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;

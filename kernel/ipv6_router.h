@@ -6,6 +6,7 @@
 
 #define AETHER_ROUTER_COUNT 4u
 #define AETHER_PREFIX_COUNT 8u
+#define AETHER_RDNSS_COUNT 8u
 #define AETHER_ROUTER_TICKS_PER_SECOND 100u
 struct aether_router_entry {
     uint8_t address[16];
@@ -20,9 +21,16 @@ struct aether_prefix_entry {
     uint32_t on_link_lifetime, autonomous_lifetime, preferred_lifetime;
     bool on_link, autonomous;
 };
+struct aether_rdnss_entry {
+    uint8_t address[16];
+    uint64_t since;
+    uint32_t lifetime;
+};
 struct aether_router_state {
     struct aether_router_entry routers[AETHER_ROUTER_COUNT];
     struct aether_prefix_entry prefixes[AETHER_PREFIX_COUNT];
+    struct aether_rdnss_entry dns[AETHER_RDNSS_COUNT];
+    unsigned dns_count;
     uint32_t mtu, reachable_ms, retrans_ms;
     uint8_t hop_limit;
 };

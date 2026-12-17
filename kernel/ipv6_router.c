@@ -36,8 +36,18 @@ uint32_t aether_router_remaining(uint32_t lifetime, uint64_t since, uint64_t now
     return elapsed >= lifetime ? 0 : lifetime - (uint32_t)elapsed;
 }
 
+static void remove_dns(struct aether_router_state *state, unsigned index) {
+    for (unsigned i = index + 1; i < state->dns_count; ++i) state->dns[i - 1] = state->dns[i];
+    --state->dns_count;
+}
+
 void aether_router_expire(struct aether_router_state *state, uint64_t now) {
     if (!state) return;
+    for (unsigned i = 0; i < state->dns_count;) {
+        struct aether_rdnss_entry *d = &state->dns[i];
+        if (!aether_router_remaining(d->lifetime, d->since, now)) remove_dns(state, i);
+        else ++i;
+    }
     for (unsigned i = 0; i < AETHER_ROUTER_COUNT; ++i)
         if (state->routers[i].valid &&
             !aether_router_remaining(state->routers[i].lifetime, state->routers[i].since, now))
@@ -80,6 +90,40 @@ static void update_prefix(struct aether_router_state *state, const uint8_t *opt,
     if ((opt[3] & 0x40u) && length == 64 && preferred <= valid) {
         p->autonomous = valid != 0; p->autonomous_lifetime = valid;
         p->preferred_lifetime = preferred; p->autonomous_since = now;
+    }
+}
+
+static void update_dns(struct aether_router_state *state, const uint8_t *opt, uint64_t now) {
+    unsigned units = opt[1];
+    if (units < 3 || !(units & 1u)) return;
+    unsigned count = (units - 1) / 2;
+    for (unsigned i = 0; i < count; ++i)
+        if (!aether_ipv6_unicast(opt + 8 + i * 16)) return;
+    uint32_t lifetime = read32(opt + 4);
+    /* Insert in reverse so new addresses retain their advertised order. */
+    for (unsigned n = count; n; --n) {
+        const uint8_t *address = opt + 8 + (n - 1) * 16;
+        unsigned index = 0;
+        while (index < state->dns_count && !equal(state->dns[index].address, address, 16)) ++index;
+        if (index < state->dns_count) {
+            if (!lifetime) remove_dns(state, index);
+            else { state->dns[index].since = now; state->dns[index].lifetime = lifetime; }
+            continue;
+        }
+        if (!lifetime) continue;
+        if (state->dns_count == AETHER_RDNSS_COUNT) {
+            unsigned shortest = 0;
+            for (unsigned i = 1; i < state->dns_count; ++i)
+                if (aether_router_remaining(state->dns[i].lifetime, state->dns[i].since, now) <=
+                    aether_router_remaining(state->dns[shortest].lifetime, state->dns[shortest].since, now))
+                    shortest = i;
+            remove_dns(state, shortest);
+        }
+        for (unsigned i = state->dns_count; i; --i) state->dns[i] = state->dns[i - 1];
+        copy(state->dns[0].address, address, 16);
+        state->dns[0].since = now;
+        state->dns[0].lifetime = lifetime;
+        ++state->dns_count;
     }
 }
 
@@ -129,6 +173,7 @@ bool aether_router_advertisement(struct aether_router_state *state, const uint8_
     for (size_t off = 16; off < ip.payload_length;) {
         const uint8_t *opt = msg + off;
         if (opt[0] == 3) update_prefix(state, opt, now);
+        if (opt[0] == 25) update_dns(state, opt, now);
         if (opt[0] == 5) {
             uint32_t mtu = read32(opt + 4);
             if (mtu >= 1280 && mtu <= 1500) state->mtu = mtu;

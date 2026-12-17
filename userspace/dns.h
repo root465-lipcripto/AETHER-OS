@@ -11,7 +11,7 @@
 enum aether_dns_status {
     AETHER_DNS_OK, AETHER_DNS_INVALID, AETHER_DNS_MISMATCH, AETHER_DNS_TRUNCATED,
     AETHER_DNS_NXDOMAIN, AETHER_DNS_SERVER_ERROR, AETHER_DNS_NO_DATA, AETHER_DNS_ALIAS_LIMIT,
-    AETHER_DNS_TIMEOUT, AETHER_DNS_TRANSPORT
+    AETHER_DNS_TIMEOUT, AETHER_DNS_TRANSPORT, AETHER_DNS_NO_SERVER
 };
 struct aether_dns_answers {
     uint8_t addresses[AETHER_DNS_MAX_ADDRESSES][16];
@@ -28,5 +28,10 @@ struct aether_dns_stats { unsigned ignored; };
    local port and transaction ID. Timeout is in clock ticks. */
 enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t server[16],
     uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+/* Tries the currently advertised RDNSS servers in order. The timeout applies
+   to each server. The caller still supplies an unused port and transaction ID. */
+enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t local_port,
+    uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
 #endif

@@ -156,7 +156,7 @@ def check_dad_probe(connection: socket.socket, address: str = "fe80::5054:ff:fe1
         raise RuntimeError("invalid DAD solicitation checksum")
 
 
-def test_router_discovery(connection: socket.socket, global_echo: bool = True) -> None:
+def test_router_discovery(connection: socket.socket, global_echo: bool = True, dns: bool = False) -> None:
     local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
     routers = ipaddress.IPv6Address("ff02::2").packed
     frame = frame_read(connection, 5)
@@ -173,7 +173,10 @@ def test_router_discovery(connection: socket.socket, global_echo: bool = True) -
     ra[0], ra[4], ra[5] = 134, 64, 8
     struct.pack_into("!HII", ra, 6, 60, 30000, 1000)
     pio = bytes((3, 4, 64, 0xc0)) + struct.pack("!III", 3600, 1800, 0) + prefix
-    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", 1500) + pio
+    rdnss = (bytes((25, 5, 0, 0)) + struct.pack("!I", 120) +
+             ipaddress.IPv6Address("2001:db8:1::2").packed +
+             ipaddress.IPv6Address("2001:db8:1::1").packed) if dns else b""
+    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", 1500) + rdnss + pio
     bad = bytearray(ra); bad[17] = 0
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), bad, 255))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 254))
@@ -281,19 +284,23 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
     peer_mac = bytes.fromhex("020000000001")
-    solicitation = frame_read(connection, 5)
-    if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
-        raise RuntimeError("DNS query did not resolve the server")
-    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
-    frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
-    frame = frame_read(connection, 5)
     query = bytes.fromhex("123401000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
-    if len(frame) != 62 + len(query) or frame[:6] != peer_mac or frame[20] != 17 or \
-            frame[22:38] != local or frame[38:54] != peer or \
-            struct.unpack_from("!HHH", frame, 54) != (40000, 53, 8 + len(query)) or frame[62:] != query or \
-            checksum(local + peer + struct.pack("!I3xB", 8 + len(query), 17) + frame[54:]):
-        raise RuntimeError("invalid DNS query datagram")
+    def receive_query(destination: bytes) -> None:
+        solicitation = frame_read(connection, 5)
+        if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != destination:
+            raise RuntimeError("DNS query did not resolve the server")
+        advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + destination + bytes((2, 1)) + peer_mac
+        frame_write(connection, icmpv6_frame(destination, link_local, peer_mac, MAC, advertisement, 255))
+        frame = frame_read(connection, 5)
+        if len(frame) != 62 + len(query) or frame[:6] != peer_mac or frame[20] != 17 or \
+                frame[22:38] != local or frame[38:54] != destination or \
+                struct.unpack_from("!HHH", frame, 54) != (40000, 53, 8 + len(query)) or frame[62:] != query or \
+                checksum(local + destination + struct.pack("!I3xB", 8 + len(query), 17) + frame[54:]):
+            raise RuntimeError("invalid DNS query datagram")
     wait_serial(process, selector, serial, b"AETHER DNS QUERY START", 5)
+    # The first advertised DNS server deliberately does not answer.
+    receive_query(ipaddress.IPv6Address("2001:db8:1::2").packed)
+    receive_query(peer)
     response = bytearray(query)
     struct.pack_into("!H", response, 2, 0x8180)
     struct.pack_into("!H", response, 6, 2)
@@ -461,11 +468,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         if udp:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
-            test_router_discovery(connection, global_echo=False)
+            test_router_discovery(connection, global_echo=False, dns=dns)
             if dns:
                 test_dns_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER DNS CLIENT PASS", 10)
-                print(f"IPv6 DNS query, mismatch rejection and compressed AAAA resolution passed under QEMU {firmware.upper()}")
+                print(f"IPv6 RDNSS discovery, DNS failover, mismatch rejection and AAAA resolution passed under QEMU {firmware.upper()}")
                 return
             test_udp_transport(connection, process, selector, serial, large)
             wait_serial(process, selector, serial, b"AETHER UDP LARGE CLIENT PASS" if large else b"AETHER UDP CLIENT PASS", 10)

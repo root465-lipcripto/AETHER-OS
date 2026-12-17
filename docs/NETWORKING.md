@@ -239,10 +239,35 @@ in clock ticks. The binding is closed on completion and failure. The
 [client test](../tests/dns_client.c) shows the call.
 
 The test uses a fixed port and ID for reproducibility. Applications should
-supply unpredictable values when an entropy source is available. Automatic
-server discovery, a shared DNS cache, DNSSEC validation, EDNS, TCP fallback
+supply unpredictable values when an entropy source is available. A shared DNS cache, DNSSEC validation, EDNS, TCP fallback
 and IPv4 transport remain open. A truncated reply is reported to the caller.
 
 Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
 exchanges with an independent IPv6 peer. The QEMU test checks a mismatched
 transaction, compressed CNAME and AAAA answers, port reuse, and timeout.
+
+## DNS configuration from router advertisements
+
+The IPv6 control service accepts Recursive DNS Server options from validated
+router advertisements, following [RFC 8106](https://datatracker.ietf.org/doc/html/rfc8106#section-5.1).
+It keeps up to eight addresses in preference order. A new advertisement
+refreshes an existing address, a zero lifetime removes it, and an infinite
+lifetime remains valid until withdrawn. DNS lifetimes are independent of the
+advertising router's default-route lifetime. Invalid RDNSS options are ignored.
+When the list is full, the entry with the shortest remaining lifetime is evicted.
+
+Query `AETHER_ROUTER_KIND_DNS` using the router IPC interface to retrieve
+an address and its remaining lifetime. The
+`aether_dns_resolve_aaaa_auto` helper queries this list and tries the next
+server after a transport failure or timeout. The timeout is per server and
+starts after the UDP send completes. A caller still supplies the local port
+and transaction ID. The explicit-server API remains available.
+
+`make ipv6-router-test` covers invalid options, ordering, refresh, withdrawal,
+expiry, infinite lifetimes and capacity. `make dns-qemu-test` advertises two
+servers in BIOS and UEFI QEMU, leaves the first silent and checks successful
+resolution through the second. It also checks a mismatched reply and timeout.
+
+DNSSL search suffixes, DHCPv6 configuration, SEND authentication and
+multi-interface scope tracking remain open. Router advertisements are currently
+unauthenticated. A host on the local link can advertise a false DNS server.

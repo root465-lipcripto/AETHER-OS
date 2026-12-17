@@ -137,6 +137,19 @@ or timeout. Host tests cover malformed names, compression, truncation,
 negative answers and alias loops. BIOS and UEFI QEMU tests use an independent
 peer to exercise mismatched replies, compressed answers and timeout.
 
-The caller configures the server, port and transaction ID. Automatic
+The caller can configure the server explicitly or use the RDNSS list. The caller supplies the port and transaction ID. Automatic
 discovery, cache, DNSSEC, EDNS, TCP fallback and entropy-backed selection
 remain open.
+
+## 2026-12-16 — Router-advertised DNS
+
+The IPv6 control service maintains an ordered list of up to eight RDNSS
+addresses with independent lifetimes. The automatic DNS helper retrieves
+the list through IPC and tries the next server after timeout or transport
+failure. Host tests cover option validation, refresh, withdrawal, expiry
+and capacity. BIOS and UEFI QEMU tests advertise two servers and verify
+failover from a silent first server to a responding second server.
+
+DNSSL, DHCPv6, authenticated advertisements and multi-interface scope
+tracking remain unimplemented. DNS query IDs and local ports still come
+from the caller.
