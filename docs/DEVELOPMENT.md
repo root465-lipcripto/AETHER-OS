@@ -23,6 +23,8 @@ make exception-test # requires QEMU, SeaBIOS, and OVMF; tests both boot paths
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO sector read/write using a disposable QEMU image
 make virtio-net-test # legacy VirtIO NIC TX/RX through QEMU socket backend
+make virtio-pci-qemu-test # block PCI interfaces and AFS reboot persistence
+make virtio-pci-net-qemu-test # network PCI interfaces and IPv6 HTTP
 make net-packet-test # host Ethernet II and IPv4 packet-validation cases
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation
@@ -46,7 +48,7 @@ make clean
 
 `make exception-test` builds per-case BIOS and UEFI test artifacts under `build/exception-test/`, separate from normal build outputs. It requires vector 6 (`#UD`) and vector 0 (`#DE`) on both paths, general vector 14 (`#PF`) with CR2 `0x0000008000000000` on both paths, read-only 4 KiB write faults with CR2 `0x000000003f000000` on both paths, and vector 8 (`#DF`) with `DOUBLE FAULT IST=ok` on both paths. The dispatcher prints saved GPRs, RIP, CS, RFLAGS, and CR2 when relevant, then halts. No external IRQ is unmasked.
 
-`make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, flushes, reads it back, and checks the resulting host image bytes. The driver supports PCI ID `1af4:1001`, legacy I/O BAR registers, one queue, and synchronous 512-byte requests. It does not access host partitions, use modern VirtIO PCI capabilities, or handle interrupts. This is emulator evidence only.
+`make virtio-blk-test` creates a disposable 1 MiB raw image under `build/`, boots a BIOS test kernel with QEMU's transitional/legacy VirtIO block function, verifies a known sector, writes another sector, flushes, reads it back, and checks the resulting host image bytes. The test uses the legacy PCI interface, one queue, and synchronous 512-byte requests. The driver also supports modern VirtIO PCI capabilities. See [VirtIO PCI transport](VIRTIO_PCI.md) for the additional tests. No host partition is accessed. This is emulator evidence only.
 
 `make net-packet-test` compiles the Ethernet, IPv4, and IPv6 parsers with strict host warnings. It checks header bounds, IPv4 options and checksums, IPv6 extension lengths and fragment metadata, and malformed packets. Parser self-tests run during BIOS and UEFI kernel startup. `make virtio-net-test` boots BIOS and UEFI QEMU with a transitional VirtIO-net PCI device. It checks kernel and Ring 3 transmissions at the host socket, injects IPv4 and IPv6 frames, and verifies the guest receives them. It also checks network capability denial, invalid user buffers, frame size limits, overlapping outputs, and client exit. The driver polls bounded RX/TX queues and accepts Ethernet frames up to 1514 bytes. VLAN tags, physical NICs, interrupts, and transport protocols remain unsupported. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for the raw frame interface and [NETWORKING.md](NETWORKING.md) for protocol limits.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the legacy VirtIO-net driver over QEMU's framed socket backend."""
+"""Exercise the VirtIO-net driver over QEMU's framed socket backend."""
 
 from __future__ import annotations
 
@@ -892,7 +892,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         "-drive", f"if=none,id=afs0,format=raw,file={afs_image}",
         "-device", "virtio-blk-pci,drive=afs0,disable-modern=on",
         "-netdev", f"socket,id=net0,connect=127.0.0.1:{port}",
-        "-device", f"virtio-net-pci,netdev=net0,disable-modern=on,mac={MAC.hex(':')}",
+        "-device", f"virtio-net-pci,netdev=net0,{os.environ.get('AETHER_VIRTIO_NET_OPTION', 'disable-modern=on')},mac={MAC.hex(':')}",
         "-display", "none", "-serial", "stdio", "-monitor", "none",
         "-no-reboot", "-no-shutdown",
     ]
@@ -1032,6 +1032,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--firmware", choices=("bios", "uefi", "both"), default="bios")
+    parser.add_argument("--interface", choices=("legacy", "transitional", "modern"), default="legacy")
     parser.add_argument("--neighbors", action="store_true")
     parser.add_argument("--udp", action="store_true")
     parser.add_argument("--udp-large", action="store_true")
@@ -1040,6 +1041,10 @@ def main() -> int:
     parser.add_argument("--http", action="store_true")
     parser.add_argument("--random", action="store_true")
     args = parser.parse_args()
+    os.environ["AETHER_VIRTIO_NET_OPTION"] = {
+        "legacy": "disable-modern=on", "transitional": "disable-legacy=off",
+        "modern": "disable-legacy=on",
+    }[args.interface]
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
         run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.http, args.udp_large, args.dns, args.tcp, args.random, args.http)

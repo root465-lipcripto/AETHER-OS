@@ -100,7 +100,8 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Read PCI configuration mechanism #1 and report a bounded inventory without modifying device configuration. BIOS and UEFI smoke tests require at least one enumerated function.
 - [x] Implement a minimal documented legacy VirtIO PCI block path for synchronous 512-byte sector reads/writes and negotiated flush; validate with a disposable QEMU disk and host-side persistence check.
 - [x] Add a bounded Ethernet II and IPv4 packet parser and verify it in host tests and BIOS/UEFI QEMU boot self-tests.
-- Implement modern VirtIO PCI transport, broader queue/feature support, and a network device path.
+- [x] Add modern VirtIO PCI capabilities for block and network, including high MMIO BAR mapping. Verify legacy, transitional and modern paths in BIOS and UEFI. See [VirtIO PCI transport](VIRTIO_PCI.md).
+- Extend queue and feature support and add interrupt-driven operation.
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
@@ -114,7 +115,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add root-directory file lookup and bounded byte-range reads; validate cross-block reads and EOF from a QEMU VirtIO image.
 - [x] Add journaled kernel file writes, allocation updates, copy-on-write replacement, and prepared-record recovery checks.
 - [x] Expose bounded root-file reads and journaled create/replace writes to ring-3 programs, with mapped-buffer validation and QEMU persistence checks.
-- [x] Attempt AFS mount and `init.aex` launch during normal startup when a legacy VirtIO disk is attached; continue to the kernel console if the device, volume, or init program is unavailable.
+- [x] Attempt AFS mount and `init.aex` launch during normal startup when a supported VirtIO disk is attached; continue to the kernel console if the device, volume, or init program is unavailable.
 - [x] Add optional root-level `services.cfg` startup entries, start each AEX with no AFS rights except the compositor’s scoped configuration read, and test bounded parsing and invalid-entry continuation in BIOS QEMU.
 - [x] Add an optional service supervisor with bounded restart policies, AEX arguments, per-service status, and a persistent lifecycle log. Verify restart limits and reboot persistence in QEMU.
 - [x] Add named service discovery with an explicit connection ACL, bidirectional IPC grants, revocation on disconnect or restart, and QEMU reconnection checks.

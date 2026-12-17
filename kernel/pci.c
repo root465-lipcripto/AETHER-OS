@@ -50,6 +50,54 @@ bool aether_pci_write_config16(const struct aether_pci_device *device,
     return true;
 }
 
+bool aether_pci_write_config32(const struct aether_pci_device *device,
+                               uint8_t offset, uint32_t value) {
+    if (!device || (offset & 3u)) return false;
+    uint32_t address = PCI_CONFIG_ENABLE | ((uint32_t)device->bus << 16) |
+        ((uint32_t)device->device << 11) | ((uint32_t)device->function << 8) | offset;
+    outl(PCI_ADDRESS_PORT, address);
+    outl(PCI_DATA_PORT, value);
+    return true;
+}
+
+bool aether_pci_memory_bar(const struct aether_pci_device *device, unsigned index,
+                            uint64_t *base, uint64_t *size) {
+    if (!device || !base || !size || device->header_type != 0 || index >= 6) return false;
+    for (unsigned i = 0; i < index; ++i) {
+        uint32_t bar;
+        if (!aether_pci_read_config32(device, (uint8_t)(0x10u + 4u * i), &bar)) return false;
+        if (!(bar & 1u) && ((bar >> 1) & 3u) == 2u) {
+            if (++i == index) return false;
+        }
+    }
+    uint8_t offset = (uint8_t)(0x10u + 4u * index);
+    uint32_t low, high = 0, command, mask_low, mask_high = 0;
+    if (!aether_pci_read_config32(device, offset, &low) || (low & 1u) ||
+        !aether_pci_read_config32(device, 4, &command)) return false;
+    unsigned type = (low >> 1) & 3u;
+    bool wide = type == 2;
+    if ((type != 0 && !wide) || (wide && index == 5)) return false;
+    if (wide && !aether_pci_read_config32(device, offset + 4u, &high)) return false;
+    if (!aether_pci_write_config16(device, 4, (uint16_t)command & ~3u)) return false;
+    bool ok = aether_pci_write_config32(device, offset, UINT32_MAX);
+    if (wide) ok = aether_pci_write_config32(device, offset + 4u, UINT32_MAX) && ok;
+    ok = aether_pci_read_config32(device, offset, &mask_low) && ok;
+    if (wide) ok = aether_pci_read_config32(device, offset + 4u, &mask_high) && ok;
+    (void)aether_pci_write_config32(device, offset, low);
+    if (wide) (void)aether_pci_write_config32(device, offset + 4u, high);
+    (void)aether_pci_write_config16(device, 4, (uint16_t)command);
+    if (!ok) return false;
+    uint64_t address = ((uint64_t)high << 32) | (low & ~UINT32_C(15));
+    uint64_t mask = ((uint64_t)mask_high << 32) | (mask_low & ~UINT32_C(15));
+    if (!wide) mask |= UINT64_C(0xffffffff00000000);
+    uint64_t length = ~mask + 1u;
+    if (!address || !length || (length & (length - 1u)) || (address & (length - 1u)))
+        return false;
+    *base = address;
+    *size = length;
+    return true;
+}
+
 static void record_function(uint8_t bus, uint8_t device, uint8_t function) {
     uint32_t identity = config_read(bus, device, function, 0);
     uint16_t vendor = (uint16_t)identity;

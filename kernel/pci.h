@@ -28,5 +28,11 @@ bool aether_pci_read_config32(const struct aether_pci_device *device,
                               uint8_t offset, uint32_t *value_out);
 bool aether_pci_write_config16(const struct aether_pci_device *device,
                                uint8_t offset, uint16_t value);
+bool aether_pci_write_config32(const struct aether_pci_device *device,
+                               uint8_t offset, uint32_t value);
+/* Probe a memory BAR while decoding is disabled. Restore the original BAR
+   and command register before returning. Call before starting the device. */
+bool aether_pci_memory_bar(const struct aether_pci_device *device, unsigned index,
+                            uint64_t *base, uint64_t *size);
 
 #endif

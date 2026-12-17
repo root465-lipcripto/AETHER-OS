@@ -1,0 +1,48 @@
+# VirtIO PCI transport
+
+AETHER supports the legacy I/O-port interface and the modern PCI capability
+interface for VirtIO block and network devices. Transitional devices use the
+modern interface when the capabilities are present. The legacy path remains
+available for devices without modern capabilities.
+
+The implementation follows the [OASIS VirtIO 1.2 specification](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html),
+particularly sections 4.1, 5.1 and 5.2.
+
+## Initialization
+
+The PCI capability list is bounded and checked for cycles. Memory BARs are
+sized with decoding disabled and their original values are restored. The
+transport validates capability offsets, lengths and alignment against the
+BAR aperture. It negotiates VERSION_1 and the device features used by each
+driver, checks FEATURES_OK, configures split virtqueues and sets DRIVER_OK.
+Configuration reads use the generation field to avoid torn values.
+
+Device registers below 4 GiB use the kernel identity map with cache
+disabling and NX. Higher physical BARs use a bounded shared supervisor-only
+virtual arena, with the same memory attributes. The kernel checks the CPU
+physical-address width before mapping. These mappings remain for the boot.
+The physical page allocator still manages RAM below 4 GiB.
+
+## Devices and limits
+
+Block uses one queue for synchronous 512-byte requests. Read-only and FLUSH
+features are negotiated. AFS writes require FLUSH. Network uses one RX/TX
+queue pair and negotiates the MAC address. The modern 12-byte network header
+and legacy 10-byte header are handled separately. Mergeable buffers, offloads,
+multiple queue pairs, MSI-X and interrupt-driven operation are not enabled.
+The drivers poll completions. Device reset recovery after a runtime failure
+and physical-device validation remain open.
+
+## Verification
+
+`make virtio-pci-qemu-test` boots BIOS and UEFI guests with legacy,
+transitional and modern-only block devices. Each run writes an AFS file,
+validates the image on the host and checks the file after reboot.
+Set `AETHER_REQUIRE_HIGH_MMIO=1` to require that at least one tested device
+uses a BAR above 4 GiB.
+
+`scripts/test-virtio-net.py --interface modern --http --firmware both`
+checks network TX/RX and an IPv6 HTTP exchange against the independent
+socket peer in BIOS and UEFI. The `legacy` and `transitional` interface
+options exercise the other paths. The default is `legacy`. The test uses
+disposable images and a local socket backend.

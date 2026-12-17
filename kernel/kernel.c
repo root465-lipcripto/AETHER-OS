@@ -1223,7 +1223,13 @@ void kernel_main(struct aether_boot_info *boot_info) {
             serial_puts("VirtIO block sector read/write self-test: PASS\n");
 #endif
 #if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
-            if (!aether_virtio_blk_init()) {
+            bool block_ready = aether_virtio_blk_init();
+            if (block_ready)
+                serial_puts(aether_virtio_blk_modern() ? "VirtIO block transport: PCI modern\n" :
+                                                       "VirtIO block transport: PCI legacy\n");
+            if (block_ready && aether_virtio_blk_high_mmio())
+                serial_puts("VirtIO block MMIO: above 4 GiB\n");
+            if (!block_ready) {
                 serial_puts("AETHER AFS user session skipped: no VirtIO block device\n");
             } else if (!aether_afs_mount()) {
                 serial_puts("AETHER AFS user session skipped: volume did not mount\n");

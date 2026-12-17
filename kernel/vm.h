@@ -15,6 +15,8 @@
 #define AETHER_VM_USER_LIMIT UINT64_C(0x0000008000000000)
 #define AETHER_VM_KERNEL_REGION_BASE UINT64_C(0xffff800000000000)
 #define AETHER_VM_KERNEL_REGION_LIMIT UINT64_C(0xffff800040000000)
+#define AETHER_VM_MMIO_BASE UINT64_C(0xffff800040000000)
+#define AETHER_VM_MMIO_LIMIT UINT64_C(0xffff800041000000)
 #define AETHER_VM_REGION_MAX 32u
 
 #define AETHER_VM_REGION_WRITE (UINT64_C(1) << 1)
@@ -58,6 +60,9 @@ bool aether_vm_unmap_page(uint64_t virtual_address);
 bool aether_vm_seal_ap_trampoline(uint64_t physical_address);
 /* Mark one existing identity-mapped device page uncacheable. */
 bool aether_vm_mark_mmio(uint64_t physical_address);
+/* Map a device register range uncacheable and NX. High physical BARs use
+   a bounded shared kernel virtual arena. Mappings last for the boot. */
+bool aether_vm_map_mmio(uint64_t physical_address, uint64_t length, uintptr_t *base_out);
 bool aether_vm_translate(uint64_t virtual_address, uint64_t *physical_address,
                          uint64_t *flags);
 /* Dynamic kernel regions are guarded, supervisor-only, and always NX. */

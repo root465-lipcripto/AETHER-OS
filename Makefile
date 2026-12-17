@@ -16,6 +16,16 @@ desktop-image: uefi-build
 	python3 scripts/build-desktop-image.py --replace
 
 .PHONY: desktop-image-qemu-test
+.PHONY: virtio-pci-qemu-test
+virtio-pci-qemu-test: uefi-build
+	python3 scripts/test-virtio-pci-qemu.py
+
+.PHONY: virtio-pci-net-qemu-test
+virtio-pci-net-qemu-test:
+	python3 scripts/test-virtio-net.py --interface legacy --http --firmware both
+	python3 scripts/test-virtio-net.py --interface transitional --http --firmware both
+	python3 scripts/test-virtio-net.py --interface modern --http --firmware both
+
 desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 

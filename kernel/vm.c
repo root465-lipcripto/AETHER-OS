@@ -46,6 +46,9 @@ static uint64_t page_directories[VM_PAGE_DIRECTORIES][VM_DIRECTORY_COUNT]
     __attribute__((aligned(4096)));
 static uint64_t kernel_region_pdpt[VM_DIRECTORY_COUNT] __attribute__((aligned(4096)));
 static struct kernel_region_record kernel_regions[VM_KERNEL_REGION_MAX];
+static struct { uint64_t physical, length; uintptr_t virtual_base; } mmio_maps[32];
+static uint32_t mmio_map_count;
+static uintptr_t mmio_next;
 static struct aether_vm_kernel_layout kernel_layout;
 static bool initialized;
 
@@ -55,6 +58,7 @@ static bool split_large_page(uint64_t *directory_entry);
 static bool get_page_table(uint64_t virtual_address, bool create,
                            uint64_t **table_out, uint32_t *entry_index);
 static bool reclaim_empty_page_table(uint64_t *directory_entry);
+static bool kernel_region_unmap(uint64_t virtual_address, uint64_t *physical_address);
 
 static bool cpu_has_nx(void) {
     uint32_t maximum = 0;
@@ -280,6 +284,8 @@ bool aether_vm_init(const struct aether_boot_info *boot_info,
     zero_page(pml4);
     zero_page(pdpt);
     zero_page(kernel_region_pdpt);
+    mmio_map_count = 0;
+    mmio_next = AETHER_VM_MMIO_BASE;
     for (uint32_t i = 0; i < VM_KERNEL_REGION_MAX; ++i)
         kernel_regions[i] = (struct kernel_region_record){0};
     for (uint64_t i = 0; i < VM_PAGE_DIRECTORIES; ++i)
@@ -373,7 +379,7 @@ bool aether_vm_space_create(struct aether_vm_space *space) {
 static bool kernel_region_lookup(uint64_t virtual_address, bool create,
                                  uint64_t **table_out, uint32_t *index_out) {
     if (virtual_address < AETHER_VM_KERNEL_REGION_BASE ||
-        virtual_address >= AETHER_VM_KERNEL_REGION_LIMIT) return false;
+        virtual_address >= AETHER_VM_MMIO_LIMIT) return false;
     uint32_t pdpt_index = (uint32_t)((virtual_address >> 30) & 0x1ffu);
     uint32_t pd_index = (uint32_t)((virtual_address >> 21) & 0x1ffu);
     uint32_t pt_index = (uint32_t)((virtual_address >> 12) & 0x1ffu);
@@ -409,7 +415,8 @@ bool aether_vm_kernel_region_translate(uintptr_t virtual_address,
                                        uint64_t *flags) {
     uint64_t *table;
     uint32_t index;
-    if (!initialized || !kernel_region_lookup(virtual_address, false,
+    if (virtual_address >= AETHER_VM_KERNEL_REGION_LIMIT || !initialized ||
+        !kernel_region_lookup(virtual_address, false,
                                                &table, &index)) return false;
     uint64_t entry = table[index];
     if ((entry & VM_PRESENT) == 0) return false;
@@ -1036,6 +1043,66 @@ bool aether_vm_mark_mmio(uint64_t address) {
     __asm__ volatile("mfence" : : : "memory");
     invalidate_page(address);
     aether_tlb_flush();
+    return true;
+}
+
+bool aether_vm_map_mmio(uint64_t address, uint64_t length, uintptr_t *base_out) {
+    if (!initialized || !base_out || !address || !length || length > UINT64_MAX - address)
+        return false;
+    uint64_t end = address + length;
+    if (address < AETHER_VM_DIRECT_MAP_LIMIT) {
+        if (end > AETHER_VM_DIRECT_MAP_LIMIT) return false;
+        for (uint64_t p = address & ~(VM_PAGE_SIZE - 1u); p < end; p += VM_PAGE_SIZE)
+            if (!aether_vm_mark_mmio(p)) return false;
+        *base_out = (uintptr_t)address;
+        return true;
+    }
+    uint32_t eax = UINT32_C(0x80000000), ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    unsigned bits = 36;
+    if (eax >= UINT32_C(0x80000008)) {
+        eax = UINT32_C(0x80000008);
+        __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+        bits = eax & 0xffu;
+    }
+    if (bits < 32 || bits > 52 || end > (UINT64_C(1) << bits)) return false;
+    uint64_t first = address & ~(VM_PAGE_SIZE - 1u);
+    uint64_t span = ((end + VM_PAGE_SIZE - 1u) & ~(VM_PAGE_SIZE - 1u)) - first;
+    for (uint32_t i = 0; i < mmio_map_count; ++i) {
+        uint64_t start = mmio_maps[i].physical;
+        if (first >= start && first - start <= mmio_maps[i].length &&
+            span <= mmio_maps[i].length - (first - start)) {
+            *base_out = mmio_maps[i].virtual_base + (uintptr_t)(address - start);
+            return true;
+        }
+    }
+    if (mmio_map_count == sizeof(mmio_maps) / sizeof(mmio_maps[0]) ||
+        span > AETHER_VM_MMIO_LIMIT - mmio_next) return false;
+    uintptr_t base = mmio_next;
+    uint64_t mapped = 0;
+    for (; mapped < span; mapped += VM_PAGE_SIZE) {
+        uint64_t *table;
+        uint32_t index;
+        if (!kernel_region_lookup(base + mapped, true, &table, &index) ||
+            (table[index] & VM_PRESENT)) break;
+        table[index] = (first + mapped) | VM_PRESENT | VM_WRITABLE |
+                       VM_WRITE_THROUGH | VM_CACHE_DISABLE | VM_NX;
+        invalidate_page(base + mapped);
+    }
+    if (mapped != span) {
+        while (mapped) {
+            mapped -= VM_PAGE_SIZE;
+            (void)kernel_region_unmap(base + mapped, 0);
+        }
+        return false;
+    }
+    __asm__ volatile("mfence" ::: "memory");
+    aether_tlb_flush();
+    mmio_maps[mmio_map_count].physical = first;
+    mmio_maps[mmio_map_count].length = span;
+    mmio_maps[mmio_map_count++].virtual_base = base;
+    mmio_next += (uintptr_t)span;
+    *base_out = base + (uintptr_t)(address - first);
     return true;
 }
 

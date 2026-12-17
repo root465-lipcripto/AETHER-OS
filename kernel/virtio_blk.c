@@ -2,9 +2,11 @@
 
 #include "memory.h"
 #include "pci.h"
+#include "virtio_pci.h"
 
 #define VIRTIO_VENDOR 0x1af4u
 #define VIRTIO_BLK_LEGACY 0x1001u
+#define VIRTIO_BLK_MODERN 0x1042u
 #define VIRTQ_ALIGN 4096u
 #define VIRTIO_TIMEOUT 100000000u
 #define DESC_NEXT 1u
@@ -29,6 +31,8 @@ static uint16_t last_used;
 static bool ready;
 static bool read_only;
 static bool flush_supported;
+static bool modern;
+static struct aether_virtio_pci transport;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
 
@@ -75,16 +79,8 @@ static volatile struct virtq_used_elem *used_ring(void) {
     return (volatile struct virtq_used_elem *)((uintptr_t)used_index() + 2u);
 }
 
-bool aether_virtio_blk_init(void) {
-    ready = false;
-    struct aether_pci_device dev;
-    bool found = false;
-    for (uint32_t i = 0; i < aether_pci_count(); ++i) {
-        if (aether_pci_get(i, &dev) && dev.vendor_id == VIRTIO_VENDOR &&
-            dev.device_id == VIRTIO_BLK_LEGACY) { found = true; break; }
-    }
-    if (!found) return false;
-
+static bool legacy_init(const struct aether_pci_device *device) {
+    struct aether_pci_device dev = *device;
     uint32_t bar, command_status;
     if (!aether_pci_read_config32(&dev, 0x10, &bar) || (bar & 1u) == 0 ||
         !aether_pci_read_config32(&dev, 0x04, &command_status)) return false;
@@ -113,6 +109,7 @@ bool aether_virtio_blk_init(void) {
     queue_pages = (uint32_t)((total + AETHER_PAGE_SIZE - 1u) / AETHER_PAGE_SIZE);
     queue_physical = aether_page_alloc_contiguous(queue_pages);
     if (!queue_physical || queue_physical / VIRTQ_ALIGN > UINT32_MAX) return false;
+    *(volatile uint16_t *)(uintptr_t)(queue_physical + desc_bytes) = 1u;
     outl(io_base + 0x08u, (uint32_t)(queue_physical / VIRTQ_ALIGN));
     uint32_t cap_low = inl(io_base + 0x14u);
     uint32_t cap_high = inl(io_base + 0x18u);
@@ -126,7 +123,66 @@ bool aether_virtio_blk_init(void) {
     return true;
 }
 
+static bool modern_init(void) {
+    uint32_t features;
+    if (!aether_virtio_pci_begin(&transport, VIRTIO_BLK_F_RO | VIRTIO_BLK_F_FLUSH, &features))
+        return false;
+    read_only = (features & VIRTIO_BLK_F_RO) != 0;
+    flush_supported = (features & VIRTIO_BLK_F_FLUSH) != 0;
+    queue_size = aether_virtio_pci_queue_size(&transport, 0);
+    if (queue_size > 256u) queue_size = 256u;
+    if (queue_size < 4u || (queue_size & (queue_size - 1u)) ||
+        !aether_virtio_pci_config64(&transport, &capacity_sectors) || !capacity_sectors)
+        goto failed;
+    uint64_t descriptors = (uint64_t)queue_size * 16u;
+    uint64_t used = (descriptors + 6u + (uint64_t)queue_size * 2u + VIRTQ_ALIGN - 1u) &
+                    ~(uint64_t)(VIRTQ_ALIGN - 1u);
+    uint64_t bytes = used + 6u + (uint64_t)queue_size * 8u;
+    queue_pages = (uint32_t)((bytes + AETHER_PAGE_SIZE - 1u) / AETHER_PAGE_SIZE);
+    queue_physical = aether_page_alloc_contiguous(queue_pages);
+    if (!queue_physical) goto failed;
+    *(volatile uint16_t *)(uintptr_t)(queue_physical + descriptors) = 1u;
+    if (!aether_virtio_pci_queue_enable(&transport, 0, queue_size, queue_physical,
+            queue_physical + descriptors, queue_physical + used) ||
+        !aether_virtio_pci_ready(&transport)) {
+        if (!aether_virtio_pci_reset(&transport)) return false;
+        for (uint32_t i = 0; i < queue_pages; ++i)
+            (void)aether_page_free(queue_physical + (uint64_t)i * AETHER_PAGE_SIZE);
+        queue_physical = 0;
+        return false;
+    }
+    last_used = 0;
+    ready = modern = true;
+    return true;
+failed:
+    aether_virtio_pci_reset(&transport);
+    return false;
+}
+
+bool aether_virtio_blk_init(void) {
+    if (ready) return true;
+    modern = false;
+    struct aether_pci_device dev;
+    for (uint32_t i = 0; i < aether_pci_count(); ++i) {
+        if (!aether_pci_get(i, &dev) || dev.vendor_id != VIRTIO_VENDOR ||
+            (dev.device_id != VIRTIO_BLK_LEGACY && dev.device_id != VIRTIO_BLK_MODERN)) continue;
+        enum aether_virtio_pci_result result = aether_virtio_pci_discover(&dev, &transport);
+        if (result == AETHER_VIRTIO_PCI_FOUND) return modern_init();
+        if (result == AETHER_VIRTIO_PCI_ABSENT && dev.device_id == VIRTIO_BLK_LEGACY)
+            return legacy_init(&dev);
+        return false;
+    }
+    return false;
+}
+
+static void notify_queue(void) {
+    if (modern) aether_virtio_pci_notify(&transport, 0);
+    else outw(io_base + 0x10u, 0);
+}
+
 uint64_t aether_virtio_blk_sector_count(void) { return ready ? capacity_sectors : 0; }
+bool aether_virtio_blk_modern(void) { return ready && modern; }
+bool aether_virtio_blk_high_mmio(void) { return ready && modern && transport.high_mmio; }
 
 static bool transfer(uint64_t sector, void *data, bool write) {
     if (!ready || !data || sector >= capacity_sectors || (write && read_only))
@@ -145,7 +201,7 @@ static bool transfer(uint64_t sector, void *data, bool write) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    outw(io_base + 0x10u, 0);
+    notify_queue();
     for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
         if (*used_index() != last_used) break;
         if (spin + 1u == VIRTIO_TIMEOUT) return false;
@@ -183,7 +239,7 @@ bool aether_virtio_blk_flush(void) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    outw(io_base + 0x10u, 0);
+    notify_queue();
     for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
         if (*used_index() != last_used) break;
         if (spin + 1u == VIRTIO_TIMEOUT) return false;

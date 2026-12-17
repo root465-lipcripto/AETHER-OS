@@ -10,6 +10,11 @@ elif ! command -v "$QEMU" >/dev/null 2>&1; then
 fi
 image="$ROOT/build/virtio-blk-test.raw"
 log="$ROOT/build/virtio-blk-test.log"
+interface="disable-modern=on"
+if [[ "${AETHER_VIRTIO_BLK_MODERN:-0}" == 1 ]]; then
+    interface="disable-legacy=on"
+    log="$ROOT/build/virtio-blk-modern-test.log"
+fi
 python3 - "$image" <<'PY'
 from pathlib import Path
 import sys
@@ -22,7 +27,7 @@ set +e
 timeout 12s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=blk0,format=raw,file=$image" \
-    -device virtio-blk-pci,drive=blk0,disable-modern=on \
+    -device "virtio-blk-pci,drive=blk0,$interface" \
     -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$log" 2>&1
 status=$?
 set -e

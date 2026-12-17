@@ -15,8 +15,8 @@ The project is being built as a long-running system, with small milestones that 
 | Kernel | Freestanding x86-64 C/Assembly, own GDT, exception IDT, TSS, double-fault IST stack, central BSS clear, VGA and COM1 output | `#UD`/`#DE`, `#PF`, and `#DF`/IST pass in BIOS and UEFI QEMU |
 | UEFI boot | Original PE32+ loader reads `AETHER/KERNEL.BIN`, captures the memory map, exits boot services, and hands off versioned metadata | QEMU/OVMF smoke test passed |
 | PCI inventory | Read-only configuration mechanism #1 scan, bounded inventory with BDF, IDs, and class | BIOS and UEFI QEMU inventory checks passed |
-| VirtIO block | Transitional/legacy PCI block device, one queue, synchronous sector reads/writes, negotiated `FLUSH` support | QEMU I/O plus host-side persistence passed; modern transport and physical disks untested |
-| Networking | Legacy VirtIO-net, IPv6 neighbor and router discovery, SLAAC, UDP, bounded TCP, and DNS AAAA resolution with TCP fallback | BIOS and UEFI QEMU tests exercise independent peers, retransmission, DNS framing and TIME-WAIT; physical NICs and full TCP conformance remain open |
+| VirtIO block | Legacy and modern PCI block devices, one queue, synchronous sector reads/writes, negotiated `FLUSH` support | BIOS/UEFI QEMU AFS persistence passed on legacy, transitional and modern devices; physical disks untested |
+| Networking | Legacy and modern VirtIO-net, IPv6 neighbor and router discovery, SLAAC, UDP, bounded TCP, and DNS AAAA resolution with TCP fallback | BIOS and UEFI QEMU tests exercise independent peers, retransmission, DNS framing and TIME-WAIT; physical NICs and full TCP conformance remain open |
 | AFS v1 | Host tools; root-file lookup/read and journaled create/replace from ring 3 | BIOS QEMU user-session boot, multi-block read/write, persistence, and recovery checks pass; one root directory |
 | AEX v1 | Bounded flat x86-64 executable format, CRC validation, separate RX/RW-NX mappings, guarded stack, fixed kernel task pool | Host format tests and BIOS QEMU load/exit plus damaged-image rejection pass |
 | Kernel image validation | Versioned header, exact file/memory bounds, and FNV-1a corruption check on both boot paths | Positive boots and corrupt-image rejection passed in QEMU |
@@ -44,7 +44,7 @@ The console also handles basic ANSI foreground colors:
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [the AEX window UI guide](docs/USERSPACE_UI.md) for reusable client helpers and the file manager, [AEX v1](docs/AEX_V1.md) for the executable format, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
-The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. Ring-3 programs can read root files by offset and create or replace files through the redo journal when VirtIO `FLUSH` is available. Each call is capped at 64 KiB. AFS rights belong to each task; the root `init.aex` can delegate global rights or capabilities for exact root filenames when creating a child. AFS v1 has no nested directories, and physical storage remains untested. BIOS and UEFI startup attempt to mount an attached legacy VirtIO AFS volume and run its root-level `init.aex`; missing devices or init files fall back to the kernel console path.
+The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. Ring-3 programs can read root files by offset and create or replace files through the redo journal when VirtIO `FLUSH` is available. Each call is capped at 64 KiB. AFS rights belong to each task; the root `init.aex` can delegate global rights or capabilities for exact root filenames when creating a child. AFS v1 has no nested directories, and physical storage remains untested. BIOS and UEFI startup attempt to mount an attached VirtIO AFS volume and run its root-level `init.aex`; missing devices or init files fall back to the kernel console path.
 
 ## Build
 
@@ -58,7 +58,9 @@ make e820-test # optional BIOS incomplete-map rejection case
 make exception-test # CPU exceptions and read-only page faults on BIOS and UEFI
 make high-memory-test # BIOS and UEFI with 2 GiB guest RAM
 make virtio-blk-test # legacy VirtIO read/write against a disposable QEMU image
+make virtio-pci-qemu-test # legacy, transitional and modern AFS persistence
 make virtio-net-test # legacy VirtIO NIC TX/RX against QEMU socket backend
+make virtio-pci-net-qemu-test # HTTP over all three VirtIO-net PCI interfaces
 make tcp-qemu-test dns-qemu-test # IPv6 TCP and DNS exchanges under BIOS and UEFI
 make random-qemu-test # RDRAND enabled and disabled
 make net-packet-test # Ethernet II and IPv4 host packet-validation cases

@@ -1,6 +1,6 @@
 # Networking
 
-AETHER currently supports a polling driver for the transitional VirtIO-net PCI device and a raw Ethernet interface for trusted AEX tasks. The interface uses one shared receive queue. `start-net FILE` grants the network right to a child from the initial shell. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for limits and errors.
+AETHER currently supports a polling driver for legacy and modern VirtIO-net PCI devices and a raw Ethernet interface for trusted AEX tasks. The interface uses one shared receive queue. `start-net FILE` grants the network right to a child from the initial shell. See [SYSCALL_ABI.md](SYSCALL_ABI.md) for limits and errors.
 
 ## Packet parsing
 
@@ -26,7 +26,7 @@ scripts/build-aex-c.sh userspace/ipv6_control_service.c build/ipv6-control.aex \
 python3 tools/afs.py put build/your-volume.afs ipv6-control.aex build/ipv6-control.aex
 ```
 
-Run `start-net ipv6-control.aex` in the shell with a legacy VirtIO-net device attached. The service consumes the shared receive queue, so only one consumer should run at a time. Stop it with the shell's `stop N` command. The test harness creates its own disposable volume and starts the service automatically.
+Run `start-net ipv6-control.aex` in the shell with a supported VirtIO-net device attached. The service consumes the shared receive queue, so only one consumer should run at a time. Stop it with the shell's `stop N` command. The test harness creates its own disposable volume and starts the service automatically.
 
 `make ipv6-control-test` exercises valid and malformed control packets on the host. `make virtio-net-test` checks the DAD probe, conflict rejection, Neighbor Advertisement, Echo Reply, and the all-nodes response using independently constructed packets and checksum verification on BIOS and UEFI. The control messages follow [RFC 4443](https://www.rfc-editor.org/rfc/rfc4443/) and [RFC 4861](https://www.rfc-editor.org/rfc/rfc4861/). Ethernet address mapping follows [RFC 2464](https://www.rfc-editor.org/rfc/rfc2464/).
 
@@ -473,3 +473,7 @@ Run `make random-test siphash-test` for host checks and
 `make random-qemu-test` for BIOS and UEFI checks with RDRAND enabled and
 disabled. The SipHash tests use reference vectors. Physical AMD hardware
 and the quality of the hardware random source remain unverified.
+
+## VirtIO PCI interfaces
+
+See [VirtIO PCI transport](VIRTIO_PCI.md) for feature negotiation, MMIO mapping and tests of the legacy, transitional and modern network paths.
