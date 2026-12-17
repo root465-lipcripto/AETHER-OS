@@ -166,6 +166,42 @@ static void test_sack(void) {
     assert(aether_tcp_write(&s, large, sizeof(large)) == sizeof(large));
     assert(aether_tcp_poll(&s, 2, &out) && out.length == AETHER_TCP_IPV6_MSS - 36);
 }
+static void test_window_scaling(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    aether_tcp_open(&s, 100);
+    assert(aether_tcp_poll(&s, 0, &out) && out.window_scale_present && !out.window_scale);
+    p = input(999, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    p.window = 3; p.window_scale_present = true; p.window_scale = 4;
+    aether_tcp_input(&s, &p, 1);
+    assert(s.window_scaling && s.peer_window == 3);
+    assert(aether_tcp_poll(&s, 1, &out) && !out.window_scale_present);
+    p = input(1000, 101, AETHER_TCP_ACK, 0); p.window = 3;
+    aether_tcp_input(&s, &p, 2);
+    assert(s.peer_window == 48);
+    assert(aether_tcp_write(&s, (const uint8_t *)"abcdefgh", 8) == 8);
+    assert(aether_tcp_poll(&s, 3, &out) && out.length == 4);
+    p.window = 0; aether_tcp_input(&s, &p, 4);
+    assert(!s.peer_window);
+    p.window = 65535; aether_tcp_input(&s, &p, 5);
+    assert(s.peer_window == 65535u * 16u && s.probe_interval == 100);
+    aether_tcp_listen(&s, 500);
+    p = input(700, 0, AETHER_TCP_SYN, 0);
+    aether_tcp_input(&s, &p, 0);
+    assert(aether_tcp_poll(&s, 0, &out) && !out.window_scale_present);
+    aether_tcp_listen(&s, 500);
+    p.window_scale_present = true; p.window_scale = 20;
+    aether_tcp_input(&s, &p, 0);
+    assert(aether_tcp_poll(&s, 0, &out) && out.window_scale_present && !out.window_scale);
+    p = input(701, 501, AETHER_TCP_ACK, 0); p.window = 65535;
+    aether_tcp_input(&s, &p, 1);
+    assert(s.state == AETHER_TCP_ESTABLISHED && s.peer_window == (65535u << 14));
+    established(&s, 1000);
+    p = input(1000, 101, AETHER_TCP_ACK, 0); p.window = 3;
+    p.window_scale_present = true; p.window_scale = 10;
+    aether_tcp_input(&s, &p, 2);
+    assert(!s.window_scaling && s.peer_window == 3);
+}
 int main(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment out, p;
@@ -249,6 +285,7 @@ int main(void) {
     test_congestion();
     test_persist();
     test_sack();
+    test_window_scaling();
 
     aether_tcp_open(&s, 9);
     assert(aether_tcp_poll(&s, 0, &out));

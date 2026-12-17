@@ -414,8 +414,15 @@ uses a bounded byte scoreboard and a conservative threshold of more than
 two MSS of selectively acknowledged data above a hole. The implementation
 does not implement the complete RFC 6675 pipe algorithm or DSACK.
 
+The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
+Window Scale option. The local shift is zero because the receive buffer is
+2048 bytes. When both peers offer scaling, subsequent incoming window fields
+are shifted by the peer's negotiated value, limited to 14. SYN and SYN-ACK
+window fields remain unscaled. A passive connection offers the option only
+when the initial SYN contained it.
+
 The transport does not yet implement
-window scaling, timestamps, ECN, simultaneous open,
+timestamps, ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and
 returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The

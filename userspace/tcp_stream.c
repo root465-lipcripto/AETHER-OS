@@ -23,6 +23,7 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
     s->fast_recovery = s->retransmit = s->have_sent_data = false;
     s->peer_sack = s->have_recent = false; s->recent_received = 0;
+    s->window_scaling = false; s->peer_window_scale = 0;
     for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
     for (size_t i = 0; i < sizeof(s->sacked); ++i) s->sacked[i] = 0;
     s->flight_flags = s->retries = 0;
@@ -212,6 +213,8 @@ static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_se
     s->peer_mss = p->mss ? (uint16_t)minimum(p->mss, AETHER_TCP_IPV6_MSS) : AETHER_TCP_IPV6_MSS;
     s->cwnd = 2u * s->peer_mss;
     s->peer_sack = p->sack_permitted;
+    s->window_scaling = p->window_scale_present;
+    s->peer_window_scale = p->window_scale > 14 ? 14 : p->window_scale;
 }
 static bool present(const struct aether_tcp_stream *s, unsigned index) {
     return (s->present[index / 8] & (1u << (index % 8))) != 0;
@@ -226,6 +229,11 @@ static bool received_at(const struct aether_tcp_stream *s, unsigned offset) {
 }
 static void report_sack(const struct aether_tcp_stream *s, struct aether_tcp_segment *out) {
     out->sack_count = 0; out->sack_permitted = (out->flags & AETHER_TCP_SYN) != 0;
+    /* The receive buffer is 2048 bytes, so our advertised shift is zero.
+       A SYN-ACK offers scaling only when the initial SYN offered it. */
+    out->window_scale_present = (out->flags & AETHER_TCP_SYN) &&
+        (s->state == AETHER_TCP_SYN_SENT || s->window_scaling);
+    out->window_scale = 0;
     if (!s->peer_sack || !s->reorder_count || !(out->flags & AETHER_TCP_ACK) || (out->flags & AETHER_TCP_SYN)) return;
     unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
     unsigned first = window, end = window;
@@ -359,14 +367,15 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
         (after(p->sequence, s->snd_wl1) ||
          (p->sequence == s->snd_wl1 && !after(s->snd_wl2, p->acknowledgement)));
     if (window_update) {
+        uint32_t window = (uint32_t)p->window << (s->window_scaling ? s->peer_window_scale : 0);
         if (p->window && p->acknowledgement == s->snd_una && !p->length && !(p->flags & AETHER_TCP_FIN) &&
-            p->window == s->peer_window) duplicate_ack(s);
-        if (s->peer_window && !p->window) {
+            window == s->peer_window) duplicate_ack(s);
+        if (s->peer_window && !window) {
             s->last_probe = now; s->probe_interval = s->rto;
-        } else if (!s->peer_window && p->window) {
+        } else if (!s->peer_window && window) {
             s->data_timer = now; s->data_retries = 0; s->probe_interval = INITIAL_RTO;
         }
-        s->peer_window = p->window; s->snd_wl1 = p->sequence; s->snd_wl2 = p->acknowledgement;
+        s->peer_window = window; s->snd_wl1 = p->sequence; s->snd_wl2 = p->acknowledgement;
     }
     acknowledge(s, p->acknowledgement, now);
     if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_TIME_WAIT) return;

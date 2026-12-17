@@ -25,10 +25,12 @@ size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer[6],
     if (!mac || !peer || !s || !frame || !hop || !s->source_port || !s->destination_port ||
         (!s->payload && s->length) || s->length > AETHER_TCP_MAX_PAYLOAD ||
         (s->flags & 0xc0u) || s->sack_count > AETHER_TCP_MAX_SACK ||
+        (s->window_scale_present && (!(s->flags & AETHER_TCP_SYN) || s->window_scale > 14)) ||
         (s->sack_permitted && !(s->flags & AETHER_TCP_SYN)) ||
         (s->sack_count && (!(s->flags & AETHER_TCP_ACK) || (s->flags & AETHER_TCP_SYN)))) return 0;
     size_t options = ((s->flags & AETHER_TCP_SYN) && s->mss ? 4u : 0u) +
-                     (s->sack_permitted ? 2u : 0u) + (s->sack_count ? 2u + 8u * s->sack_count : 0u);
+                     (s->window_scale_present ? 3u : 0u) + (s->sack_permitted ? 2u : 0u) +
+                     (s->sack_count ? 2u + 8u * s->sack_count : 0u);
     size_t header = 20u + ((options + 3u) & ~(size_t)3u);
     size_t size = header + s->length;
     if (size > 1460 || capacity < 54 + size) return 0;
@@ -45,6 +47,7 @@ size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer[6],
     if ((s->flags & AETHER_TCP_SYN) && s->mss) {
         tcp[at++] = 2; tcp[at++] = 4; put16(tcp + at, s->mss); at += 2;
     }
+    if (s->window_scale_present) { tcp[at++] = 3; tcp[at++] = 3; tcp[at++] = s->window_scale; }
     if (s->sack_permitted) { tcp[at++] = 4; tcp[at++] = 2; }
     if (s->sack_count) {
         tcp[at++] = 5; tcp[at++] = (uint8_t)(2u + 8u * s->sack_count);
@@ -71,8 +74,8 @@ bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],
     if ((tcp[12] & 15u) || header < 20 || header > ip.payload_length ||
         !get16(tcp) || !get16(tcp + 2)) return false;
     uint16_t mss = 0;
-    bool sack_permitted = false;
-    uint8_t sack_count = 0;
+    bool sack_permitted = false, window_scale_present = false;
+    uint8_t sack_count = 0, window_scale = 0;
     for (size_t i = 20; i < header;) {
         uint8_t kind = tcp[i++];
         if (!kind) break;
@@ -82,6 +85,12 @@ bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],
         if (size < 2 || size - 2 > header - i) return false;
         if (kind == 2) {
             if (size != 4 || !(tcp[13] & AETHER_TCP_SYN) || mss || !(mss = get16(tcp + i))) return false;
+        } else if (kind == 3) {
+            if (size != 3 || window_scale_present) return false;
+            if (tcp[13] & AETHER_TCP_SYN) {
+                window_scale_present = true;
+                window_scale = tcp[i] > 14 ? 14 : tcp[i];
+            }
         } else if (kind == 4) {
             if (size != 2 || !(tcp[13] & AETHER_TCP_SYN) || sack_permitted) return false;
             sack_permitted = true;
@@ -101,6 +110,7 @@ bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],
     s->sequence = get32(tcp + 4); s->acknowledgement = get32(tcp + 8);
     s->flags = tcp[13] & 0x3fu; s->window = get16(tcp + 14); s->mss = mss;
     s->sack_permitted = sack_permitted; s->sack_count = sack_count;
+    s->window_scale_present = window_scale_present; s->window_scale = window_scale;
     s->payload = tcp + header; s->length = ip.payload_length - header;
     return true;
 }

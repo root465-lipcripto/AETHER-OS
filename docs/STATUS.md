@@ -267,3 +267,12 @@ multiple holes and timeout recovery. The QEMU TCP peer checks the gap report
 and supplies SACK blocks during a deliberately interrupted bulk transfer.
 The implementation uses conservative loss detection and does not implement
 the full RFC 6675 pipe algorithm or DSACK.
+
+## 2026-12-16 — TCP window scaling
+
+TCP now negotiates Window Scale in SYN and SYN-ACK. The local shift is zero
+for the 2048-byte receive buffer. Established connections apply the peer's
+shift to incoming window fields, with a maximum shift of 14. Handshake
+windows remain unscaled. Host tests cover negotiation, fallback, zero
+windows and the maximum shift. The QEMU bulk peer advertises a small
+unscaled window and a nonzero shift during loss recovery.

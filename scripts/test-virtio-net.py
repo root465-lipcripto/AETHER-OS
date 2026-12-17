@@ -504,8 +504,11 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         return src, dst, seq, ack, tcp[13], tcp[header:]
 
     def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0,
-             sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None) -> None:
+             sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None,
+             scale: int | None = None, window: int = 4096) -> None:
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
+        if scale is not None:
+            options += bytes((3, 3, scale))
         if sack_permitted:
             options += b"\x04\x02"
         if sacks:
@@ -513,7 +516,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             options += b"".join(struct.pack("!II", left & 0xffffffff, right & 0xffffffff) for left, right in sacks)
         options += bytes((-len(options)) % 4)
         tcp = bytearray(struct.pack("!HHIIHHHH", src, dst, seq & 0xffffffff, ack & 0xffffffff,
-                                    ((20 + len(options)) // 4 << 12) | flags, 4096, 0, 0) + options + data)
+                                    ((20 + len(options)) // 4 << 12) | flags, window, 0, 0) + options + data)
         struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
         header = bytearray(40)
         header[0], header[6], header[7] = 0x60, 6, 64
@@ -529,10 +532,11 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("expected TCP segment not received")
 
     syn = until(2)
-    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5] or 4 not in last_options:
+    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5] or 4 not in last_options or \
+            last_options.get(3) != b"\x00":
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
-    send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024, sack_permitted=True)
+    send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024, sack_permitted=True, scale=3)
     first = until(data=True)
     if first[:4] != (40000, 8080, (syn[2] + 1) & 0xffffffff, peer_seq + 1) or first[5] != b"hello":
         raise RuntimeError("invalid TCP data")
@@ -602,7 +606,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing bulk TCP connection")
     base = (syn[2] + 1) & 0xffffffff
     remote = 50000
-    send(8080, 40200, remote, base, 0x12, mss=100, sack_permitted=True)
+    send(8080, 40200, remote, base, 0x12, mss=100, sack_permitted=True, scale=4, window=100)
     received = bytearray(1500)
     contiguous = 0
     dropped = None
@@ -649,7 +653,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             blocks.append((base + left, base + i))
         if blocks:
             saw_selective_ack = True
-        send(8080, 40200, remote + 1, base + contiguous, 0x10, sacks=blocks)
+        send(8080, 40200, remote + 1, base + contiguous, 0x10, sacks=blocks, window=100)
     else:
         raise RuntimeError("bulk TCP did not finish")
     if not saw_selective_ack:

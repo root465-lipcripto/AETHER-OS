@@ -21,13 +21,13 @@ struct aether_tcp_segment {
     uint16_t source_port, destination_port, window, mss;
     uint32_t sequence, acknowledgement;
     uint8_t flags;
-    bool sack_permitted;
-    uint8_t sack_count;
+    bool sack_permitted, window_scale_present;
+    uint8_t sack_count, window_scale;
     struct aether_tcp_sack sacks[AETHER_TCP_MAX_SACK];
     const uint8_t *payload;
     size_t length;
 };
-/* MSS and SACK-permitted are emitted on SYN. SACK blocks are emitted on ACK.
+/* MSS, window scale and SACK-permitted are emitted on SYN. SACK blocks are emitted on ACK.
    The returned frame excludes Ethernet FCS. */
 size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer_mac[6],
     const struct aether_tcp_segment *segment, uint8_t hop_limit, uint8_t *frame, size_t capacity);

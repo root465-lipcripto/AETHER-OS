@@ -38,12 +38,15 @@ int main(void) {
     assert(!aether_tcp_frame(peer, mac, &s, 0, frame, sizeof(frame)));
     s.length = 1441;
     assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
-    s.length = 0; s.sack_permitted = true;
+    s.length = 0; s.sack_permitted = true; s.window_scale_present = true; s.window_scale = 7;
     n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
-    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.sack_permitted && !out.sack_count);
-    frame[78] = 5; seal(frame, n);
+    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.sack_permitted && !out.sack_count &&
+           out.window_scale_present && out.window_scale == 7);
+    frame[80] = 255; seal(frame, n);
+    assert(aether_tcp_parse(frame, n, mac, &out) && out.window_scale == 14);
+    frame[79] = 2; seal(frame, n);
     assert(!aether_tcp_parse(frame, n, mac, &out));
-    s.flags = AETHER_TCP_ACK; s.sack_permitted = false; s.sack_count = 4;
+    s.flags = AETHER_TCP_ACK; s.sack_permitted = false; s.window_scale_present = false; s.sack_count = 4;
     for (unsigned i = 0; i < 4; ++i)
         s.sacks[i] = (struct aether_tcp_sack){UINT32_MAX - 10 + i * 4, UINT32_MAX - 6 + i * 4};
     n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
