@@ -29,6 +29,7 @@ The project is being built as a long-running system, with small milestones that 
 | PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
 | User-space window service | Optional `compositor` service, reusable window and basic text headers, a read-only AFS file manager, and a [per-file text editor](docs/EDITOR.md) | `make uefi-compositor-service-test` verifies compositor behavior, file access restrictions, keyboard selection, and editor save/discard under OVMF/QEMU |
 | Desktop | [Persistent themes and reduced motion](docs/DESKTOP.md), three clickable icons with hover animation, and a settings window | OVMF/QEMU checks launches, live changes, hover pixels, access restrictions, and settings after reboot |
+| Service supervision | [Optional supervisor](docs/SERVICES.md) with AEX arguments, restart policies, manual controls, and a persistent lifecycle log | `make services-qemu-test` checks policies, permissions, argument bounds, and reboot persistence |
 
 ![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)
 

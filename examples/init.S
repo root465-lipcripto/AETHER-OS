@@ -37,6 +37,24 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lversion
+    movq $10, %rdx
+    movabsq $0x0000000100050000 + (cmd_svc_status - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lsvc_status
+    movq $12, %rdx
+    movabsq $0x0000000100050000 + (cmd_svc_shutdown - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lsvc_shutdown
+    movq $8, %rdx
+    movabsq $0x0000000100050000 + (cmd_svc_boot - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lsvc_boot
+    call .Lsvc_parse
+    testq %rax, %rax
+    jnz .Lsvc_send
     movq $8, %rdx
     movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
     call .Lmatches
@@ -174,6 +192,104 @@ _start:
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     rep movsb
     jmp .Lstart
+.Lsvc_status:
+    movl $1, %eax
+    jmp .Lsvc_send
+.Lsvc_shutdown:
+    movl $5, %eax
+    jmp .Lsvc_send
+.Lsvc_boot:
+    movl $5, %r12d
+    jmp .Lstart
+/* Return an operation in EAX and the name offset in R13, or zero. */
+.Lsvc_parse:
+    cmpq $5, %r14
+    jb .Lsvc_no_match
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    cmpl $0x20637673, (%rdi) /* svc */
+    jne .Lsvc_no_match
+    movabsq $0x0000000100050000 + (cmd_svc_stop - data_start), %rsi
+    movq $9, %rcx
+    cmpq %rcx, %r14
+    jbe .Lsvc_no_match
+    repe cmpsb
+    je .Lsvc_is_stop
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movabsq $0x0000000100050000 + (cmd_svc_start - data_start), %rsi
+    movq $10, %rcx
+    cmpq %rcx, %r14
+    jbe .Lsvc_no_match
+    repe cmpsb
+    je .Lsvc_is_start
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    movabsq $0x0000000100050000 + (cmd_svc_restart - data_start), %rsi
+    movq $12, %rcx
+    cmpq %rcx, %r14
+    jbe .Lsvc_no_match
+    repe cmpsb
+    jne .Lsvc_no_match
+    movl $4, %eax
+    movl $12, %r13d
+    ret
+.Lsvc_is_stop:
+    movl $2, %eax
+    movl $9, %r13d
+    ret
+.Lsvc_is_start:
+    movl $3, %eax
+    movl $10, %r13d
+    ret
+.Lsvc_no_match:
+    xorl %eax, %eax
+    ret
+.Lsvc_send:
+    movl %eax, %r12d
+    movabsq $0x0000000100050000 + (svc_message - data_start), %rdi
+    movl $0x41535631, (%rdi)
+    movl %r12d, 4(%rdi)
+    addq $8, %rdi
+    xorq %rax, %rax
+    movq $7, %rcx
+    rep stosq
+    cmpl $1, %r12d
+    je .Lsvc_transmit
+    cmpl $5, %r12d
+    je .Lsvc_transmit
+    movq %r14, %rcx
+    subq %r13, %rcx
+    cmpq $56, %rcx
+    ja .Lsvc_failed
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rsi
+    addq %r13, %rsi
+    movabsq $0x0000000100050000 + (svc_message - data_start), %rdi
+    addq $8, %rdi
+    rep movsb
+.Lsvc_transmit:
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
+    movq (%rdi), %rdi
+    testq %rdi, %rdi
+    jz .Lsvc_failed
+    movq $3, %rax
+    movabsq $0x0000000100050000 + (svc_message - data_start), %rsi
+    movq $64, %rdx
+    int $0x80
+    cmpq $-11, %rax
+    jne .Lsvc_sent
+    movq $2, %rax
+    int $0x80
+    jmp .Lsvc_transmit
+.Lsvc_sent:
+    cmpq $64, %rax
+    jne .Lsvc_failed
+    movabsq $0x0000000100050000 + (svc_ok - data_start), %rdi
+    movq $(svc_ok_end - svc_ok), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lsvc_failed:
+    movabsq $0x0000000100050000 + (svc_error - data_start), %rdi
+    movq $(svc_error_end - svc_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Lhelp:
     movabsq $0x0000000100050000 + (help_msg - data_start), %rdi
     movq $(help_end - help_msg), %rsi
@@ -278,6 +394,8 @@ _start:
     je .Lstart_editor
     cmpl $4, %r12d
     je .Lstart_settings
+    cmpl $5, %r12d
+    je .Lstart_supervisor
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -305,6 +423,18 @@ _start:
     movq $8, %rsi
     xorq %rdx, %rdx
     movabsq $0x0000000100050000 + (settings_cap - data_start), %r10
+    movq $1, %r8
+    int $0x80
+    jmp .Lstart_created
+.Lstart_supervisor:
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
+    cmpq $0, (%rdi)
+    jne .Lstart_failed
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (supervisor_name - data_start), %rdi
+    movq $10, %rsi
+    movq $13, %rdx
+    movabsq $0x0000000100050000 + (supervisor_cap - data_start), %r10
     movq $1, %r8
     int $0x80
     jmp .Lstart_created
@@ -349,6 +479,12 @@ _start:
     testq %rax, %rax
     jle .Lstart_failed
     movq %rax, %r15
+    cmpl $5, %r12d
+    jne .Lstart_connect_compositor
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
+    movq %r15, (%rdi)
+    jmp .Lstart_record_child
+.Lstart_connect_compositor:
     /* When the optional compositor is running, bootstrap each interactive
        AEX with its handle and grant only the two IPC send directions. */
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
@@ -458,6 +594,7 @@ _start:
     jz .Lwait_next
     movl $1, %r15d
 .Lwait_next:
+    call .Lforget_supervisor
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
     cmpq (%rsi), %rdi
     jne .Lwait_next_advance
@@ -513,6 +650,8 @@ _start:
 .Lwait_selected_error_result:
     movl $1, %r14d
 .Lwait_selected_remove:
+    movq %r13, %rdi
+    call .Lforget_supervisor
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
     cmpq (%rdi), %r13
     jne .Lwait_selected_remove_handles
@@ -576,6 +715,8 @@ _start:
     incl %edx
     jmp .Lstop_selected_shift
 .Lstop_selected_shrink:
+    movq %r13, %rdi
+    call .Lforget_supervisor
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
     cmpq (%rdi), %r13
     jne .Lstop_selected_shrink_handles
@@ -676,6 +817,7 @@ _start:
     movq (%rdi,%r12,8), %rdi
     movq $11, %rax
     int $0x80
+    call .Lforget_supervisor
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rsi
     cmpq (%rsi), %rdi
     jne .Lreap_wait_done
@@ -736,6 +878,13 @@ _start:
     movq $(reap_error_end - reap_error), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lforget_supervisor:
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rsi
+    cmpq (%rsi), %rdi
+    jne .Lforget_done
+    movq $0, (%rsi)
+.Lforget_done:
+    ret
 .Lexit:
     movabsq $0x4145582d52554e31, %rdi
     movq $5, %rax
@@ -909,6 +1058,24 @@ _start:
 .Lservices_reload_name:
     movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
     addq %r14, %rdi
+    movabsq $0x0000000100050000 + (supervisor_name - data_start), %rsi
+    movq $10, %rcx
+    repe cmpsb
+    jne .Lservices_default_ten
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
+    cmpq $0, (%rdi)
+    jne .Lservices_item_error
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (supervisor_name - data_start), %rdi
+    movq $10, %rsi
+    movq $13, %rdx /* global READ, EXECUTE, NET */
+    movabsq $0x0000000100050000 + (supervisor_cap - data_start), %r10
+    movq $1, %r8
+    int $0x80
+    jmp .Lservices_created
+.Lservices_default_ten:
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    addq %r14, %rdi
     movq $10, %rsi
 .Lservices_create_default:
     movq $6, %rax
@@ -928,6 +1095,16 @@ _start:
     subq %r14, %rcx
     cmpq $10, %rcx
     jne .Lservices_report_started
+    movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
+    addq %r14, %rdi
+    movabsq $0x0000000100050000 + (supervisor_name - data_start), %rsi
+    movq $10, %rcx
+    repe cmpsb
+    jne .Lservices_check_compositor
+    movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
+    movq %r15, (%rdi)
+    jmp .Lservices_report_started
+.Lservices_check_compositor:
     movabsq $0x0000000100050000 + (service_buffer - data_start), %rdi
     addq %r14, %rdi
     movabsq $0x0000000100050000 + (compositor_name - data_start), %rsi
@@ -1140,6 +1317,36 @@ control_init:
 control_settings:
 .long 0x41535431, 2
 .quad 0
+.balign 8
+supervisor_handle:
+.quad 0
+supervisor_name:
+.ascii "supervisor"
+supervisor_cap:
+.ascii "supervisor.log"
+.space 42
+.long 14, 3
+cmd_svc_status:
+.ascii "svc status"
+cmd_svc_shutdown:
+.ascii "svc shutdown"
+cmd_svc_boot:
+.ascii "svc boot"
+cmd_svc_stop:
+.ascii "svc stop "
+cmd_svc_start:
+.ascii "svc start "
+cmd_svc_restart:
+.ascii "svc restart "
+svc_ok:
+.ascii "service request sent\n"
+svc_ok_end:
+svc_error:
+.ascii "service request failed\n"
+svc_error_end:
+.balign 8
+svc_message:
+.space 64
 .balign 8
 desktop_message:
 .space 64

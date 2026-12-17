@@ -37,12 +37,28 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 30 | `CLOCK_TICKS` | none | unsigned 64-bit count of delivered PIT interrupts, nominally 100 per second |
 | 31 | `RANDOM` | writable destination and length | bytes written, or a negative error |
 | 32 | `CONSOLE_READ_INTERRUPTIBLE` | same as 9 | line length, or `-EAGAIN` when IPC is pending before a line begins |
+| 33 | `TASK_CREATE_WITH_ARGS` | same as 14, plus `R9`: readable argument descriptor | child handle, or a negative error |
+| 34 | `WAIT_EVENT` | `RDI`: maximum wait in PIT ticks, 0–1000 | `0` timeout, `1` pending IPC, `2` exited child, or a negative error |
 
 `CONSOLE_READ_INTERRUPTIBLE` uses the same line editing and input routing as
 `CONSOLE_READ`. A pending IPC message interrupts the read only while the
 line is empty. The caller can receive the message and start another read.
 Once a character has been entered, the kernel preserves the line until it is
 submitted or erased. Sending IPC wakes a waiting interruptible console reader.
+
+`TASK_CREATE_WITH_ARGS` has the same authority checks as `TASK_CREATE_WITH_CAPS`.
+Its 520-byte descriptor contains a 32-bit count, a zero 32-bit reserved field,
+and eight 64-byte NUL-terminated argument slots. The kernel supplies `argv[0]`
+from the executable name. For this syscall, C entry points may declare
+`int aether_main(int argc, char **argv, uint64_t parent)`. `argv[argc]` is null.
+Older creation calls supply zero for `argc` and `argv`. The C startup code
+passes the parent handle as the third argument. The argument storage lives above
+the initial stack pointer and remains valid for the task's lifetime.
+
+`WAIT_EVENT` blocks until a message arrives, a direct child exits, or the tick
+deadline expires. Existing pending messages and unreaped exited children return
+immediately. The caller must receive messages and reap children separately.
+Zero performs a nonblocking check. Tick waits require the PIT to be running.
 
 The tick counter is monotonic modulo 2^64. It measures delivered timer interrupts and can lag wall time under emulation or when interrupts are masked. It is available to all tasks.
 

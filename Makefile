@@ -6,7 +6,7 @@ build:
 network-service:
 	./scripts/build-network-service.sh
 
-test: build afs-test aex-test editor-test desktop-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
+test: build afs-test aex-test editor-test desktop-test service-config-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -46,6 +46,18 @@ afs-test:
 
 .PHONY: editor-test
 .PHONY: desktop-test
+.PHONY: service-config-test services-qemu-test service-supervisor
+service-supervisor:
+	./scripts/build-aex-c.sh userspace/service_supervisor.c build/supervisor.aex supervisor userspace/service_config.c
+
+service-config-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/service_config.c tests/test_service_config.c -o build/test-service-config
+	./build/test-service-config
+
+services-qemu-test: build service-config-test
+	python3 scripts/test-services-qemu.py
+
 desktop-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace/include tests/test_desktop.c -o build/test-desktop

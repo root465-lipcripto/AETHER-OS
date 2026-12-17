@@ -34,6 +34,7 @@
 
 _Static_assert(sizeof(struct aether_task_file_cap) == 64u,
                "AEX file-capability descriptor ABI size changed");
+_Static_assert(sizeof(struct aether_task_args) == 520u, "AEX argument ABI size changed");
 
 #ifndef AETHER_TEST_INPUT_BLOCK
 #define AETHER_TEST_INPUT_BLOCK 0
@@ -43,7 +44,8 @@ enum task_state {
     TASK_UNUSED, TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_ZOMBIE, TASK_DEAD
 };
 enum task_block_reason {
-    TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC
+    TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC,
+    TASK_BLOCK_EVENT
 };
 
 struct task_mailbox {
@@ -68,6 +70,7 @@ struct task_control {
     uint64_t ipc_send_handles[TASK_IPC_SEND_CAPS_MAX];
     uint32_t ipc_send_cap_count;
     uint64_t waiting_child_handle;
+    uint64_t event_deadline;
     uint64_t entry;
     uint64_t user_stack;
     uint64_t exit_value;
@@ -357,6 +360,23 @@ static int64_t copy_user_file_caps(struct task_control *task, uint64_t address,
     return 0;
 }
 
+static int64_t copy_user_task_args(struct task_control *task, uint64_t address,
+                                   struct aether_task_args *out) {
+    if (!user_range(task, address, sizeof(*out), false))
+        return -(int64_t)AETHER_SYSERR_EFAULT;
+    const volatile uint8_t *src = (const volatile uint8_t *)(uintptr_t)address;
+    for (size_t i = 0; i < sizeof(*out); ++i) ((uint8_t *)out)[i] = src[i];
+    if (out->reserved != 0 || out->count > AETHER_TASK_ARGS_MAX)
+        return -(int64_t)AETHER_SYSERR_EINVAL;
+    for (uint32_t i = 0; i < out->count; ++i) {
+        bool terminated = false;
+        for (uint32_t j = 0; j < AETHER_TASK_ARG_SIZE; ++j)
+            if (out->values[i][j] == '\0') { terminated = true; break; }
+        if (!terminated) return -(int64_t)AETHER_SYSERR_EINVAL;
+    }
+    return 0;
+}
+
 static int32_t find_handle(uint64_t handle);
 
 static bool cleanup_task(struct task_control *task) {
@@ -467,6 +487,7 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
                              bool network_right,
                              const struct aether_task_file_cap *file_caps,
                              uint32_t file_cap_count,
+                             const struct aether_task_args *args,
                              uint64_t *handle_out) {
     if (!name || !handle_out || file_cap_count > TASK_FILE_CAPS_MAX ||
         (file_cap_count != 0 && !file_caps))
@@ -553,6 +574,8 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
         clear_bytes((void *)(uintptr_t)task->code_pages[i], AETHER_VM_PAGE_SIZE);
     for (uint32_t i = 0; i < data_pages; ++i)
         clear_bytes((void *)(uintptr_t)task->data_pages[i], AETHER_VM_PAGE_SIZE);
+    for (uint32_t i = 0; i < image.stack_pages; ++i)
+        clear_bytes((void *)(uintptr_t)task->stack_pages[i], AETHER_VM_PAGE_SIZE);
     for (uint32_t i = 0; i < image.code_size; ++i)
         ((uint8_t *)(uintptr_t)task->code_pages[i / AETHER_VM_PAGE_SIZE])
             [i % AETHER_VM_PAGE_SIZE] = bytes[image.code_offset + i];
@@ -568,6 +591,22 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     clear_bytes(task->saved_frame, sizeof(*task->saved_frame));
     task->saved_frame->rip = task->entry;
     task->saved_frame->r12 = parent_handle;
+    if (args) {
+        /* Reserve the top 1 KiB above the initial RSP for argv. */
+        task->user_stack -= 1024u;
+        uint8_t *page = (uint8_t *)(uintptr_t)task->stack_pages[image.stack_pages - 1u];
+        uint64_t base = TASK_AEX_STACK_VA + stack_bytes - 1024u;
+        uint64_t *argv = (uint64_t *)(void *)(page + AETHER_VM_PAGE_SIZE - 1024u);
+        size_t offset = AETHER_VM_PAGE_SIZE - 1024u + 96u;
+        for (uint32_t i = 0; i <= args->count; ++i) {
+            const char *value = i == 0 ? name : args->values[i - 1u];
+            argv[i] = base + (offset - (AETHER_VM_PAGE_SIZE - 1024u));
+            do { page[offset++] = (uint8_t)*value; } while (*value++ != '\0');
+        }
+        argv[args->count + 1u] = 0;
+        task->saved_frame->rdi = args->count + 1u;
+        task->saved_frame->rsi = base;
+    }
     task->saved_frame->cs = 0x2bu;
     task->saved_frame->rflags = user_interrupts_enabled ? 0x202u : 0x2u;
     task->saved_frame->user_rsp = task->user_stack;
@@ -589,7 +628,7 @@ fail:
 bool aether_task_load_aex(const char *name) {
     uint64_t ignored_handle = 0;
     return load_aex_task(name, 0, AETHER_TASK_RIGHT_AFS_ALL,
-                         true, 0, 0, &ignored_handle) == 0;
+                         true, 0, 0, 0, &ignored_handle) == 0;
 }
 
 bool aether_task_start_loaded(void) {
@@ -629,9 +668,19 @@ static uint64_t clock_ticks;
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame) {
     ++clock_ticks;
+    if (prepared && frame && frame->vector == 32u) {
+        for (uint32_t i = 0; i < TASK_COUNT; ++i) {
+            if (tasks[i].state == TASK_BLOCKED && tasks[i].block_reason == TASK_BLOCK_EVENT &&
+                (int64_t)(clock_ticks - tasks[i].event_deadline) >= 0) {
+                tasks[i].block_reason = TASK_BLOCK_NONE;
+                tasks[i].state = TASK_READY;
+            }
+        }
+    }
+    if (prepared && current_task < 0 && frame && frame->vector == 32u)
+        return aether_task_idle_wake(frame);
     if (!preemption_enabled || !prepared || !frame || frame->vector != 32u)
         return frame;
-    if (current_task < 0) return aether_task_idle_wake(frame);
     if ((frame->cs & 3u) != 3u) return frame;
     tasks[current_task].saved_frame = frame;
     int32_t next = select_next();
@@ -776,6 +825,12 @@ static void task_record_exit(struct task_control *task, uint64_t exit_value) {
             find_child_slot(&tasks[parent], task->handle) : -1;
         if (parent >= 0 && child_slot >= 0) {
             if (tasks[parent].state == TASK_BLOCKED &&
+                tasks[parent].block_reason == TASK_BLOCK_EVENT && tasks[parent].saved_frame) {
+                tasks[parent].saved_frame->rax = 2;
+                tasks[parent].state = TASK_READY;
+                tasks[parent].block_reason = TASK_BLOCK_NONE;
+            }
+            if (tasks[parent].state == TASK_BLOCKED &&
                 tasks[parent].block_reason == TASK_BLOCK_CHILD &&
                 tasks[parent].waiting_child_handle == task->handle &&
                 tasks[parent].saved_frame) {
@@ -815,6 +870,26 @@ struct aether_exception_frame *aether_task_dispatch(
     current->saved_frame = frame;
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_WAIT_EVENT: {
+        uint64_t delay = frame->rdi;
+        if (delay > 1000u) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (current->mailbox.full) { frame->rax = 1; return frame; }
+        for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i) {
+            int32_t child = find_handle(current->child_handles[i]);
+            if (child >= 0 && tasks[child].state == TASK_ZOMBIE) {
+                frame->rax = 2; return frame;
+            }
+        }
+        frame->rax = 0;
+        if (!delay) return frame;
+        current->event_deadline = clock_ticks + delay;
+        current->block_reason = TASK_BLOCK_EVENT;
+        current->state = TASK_BLOCKED;
+        return switch_to(select_next());
+    }
     case AETHER_SYSCALL_CLOCK_TICKS:
         frame->rax = clock_ticks;
         return frame;
@@ -954,9 +1029,12 @@ struct aether_exception_frame *aether_task_dispatch(
             box->full = true;
             if (tasks[receiver].state == TASK_BLOCKED &&
                 (tasks[receiver].block_reason == TASK_BLOCK_IPC ||
+                 tasks[receiver].block_reason == TASK_BLOCK_EVENT ||
                  (tasks[receiver].block_reason == TASK_BLOCK_CONSOLE &&
                   tasks[receiver].console_read_interruptible &&
                   tasks[receiver].console_read_length == 0))) {
+                if (tasks[receiver].block_reason == TASK_BLOCK_EVENT && tasks[receiver].saved_frame)
+                    tasks[receiver].saved_frame->rax = 1;
                 tasks[receiver].block_reason = TASK_BLOCK_NONE;
                 tasks[receiver].state = TASK_READY;
                 ++ipc_wake_count;
@@ -1263,8 +1341,11 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     case AETHER_SYSCALL_TASK_CREATE:
     case AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS:
-    case AETHER_SYSCALL_TASK_CREATE_WITH_CAPS: {
-        if (syscall_number != AETHER_SYSCALL_TASK_CREATE_WITH_CAPS &&
+    case AETHER_SYSCALL_TASK_CREATE_WITH_CAPS:
+    case AETHER_SYSCALL_TASK_CREATE_WITH_ARGS: {
+        bool scoped = syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+                      syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
+        if (!scoped &&
             (current->afs_rights & AETHER_TASK_RIGHT_AFS_EXECUTE) == 0) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
@@ -1293,7 +1374,7 @@ struct aether_exception_frame *aether_task_dispatch(
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
-        } else if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS) {
+        } else if (scoped) {
             if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_ALL)) != 0) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
                 return frame;
@@ -1313,10 +1394,18 @@ struct aether_exception_frame *aether_task_dispatch(
             }
             child_file_cap_count = (uint32_t)frame->r8;
         }
-        if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS) {
+        if (scoped) {
             if (!task_has_afs_right(current, name,
                                     AETHER_TASK_RIGHT_AFS_EXECUTE)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+                return frame;
+            }
+        }
+        struct aether_task_args args;
+        if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS) {
+            int64_t args_result = copy_user_task_args(current, frame->r9, &args);
+            if (args_result != 0) {
+                frame->rax = (uint64_t)args_result;
                 return frame;
             }
         }
@@ -1329,7 +1418,9 @@ struct aether_exception_frame *aether_task_dispatch(
         int64_t result = load_aex_task(name, current->handle,
                                        child_afs_rights, child_network_right,
                                        child_file_caps,
-                                       child_file_cap_count, &handle);
+                                       child_file_cap_count,
+                                       syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ?
+                                           &args : 0, &handle);
         if (result == 0) {
             current->child_handles[child_slot] = handle;
             frame->rax = handle;

@@ -40,6 +40,8 @@
 #define AETHER_SYSCALL_CLOCK_TICKS 30u
 #define AETHER_SYSCALL_RANDOM 31u
 #define AETHER_SYSCALL_CONSOLE_READ_INTERRUPTIBLE 32u
+#define AETHER_SYSCALL_TASK_CREATE_WITH_ARGS 33u
+#define AETHER_SYSCALL_WAIT_EVENT 34u
 #define AETHER_CLOCK_HZ 100u
 #define AETHER_TASK_EXIT_TERMINATED ((uint64_t)-(int64_t)125)
 #define AETHER_TASK_STATUS_READY 1u
@@ -63,6 +65,14 @@ struct aether_task_file_cap {
     char name[AETHER_TASK_FILE_CAP_NAME_MAX];
     uint32_t name_length;
     uint32_t rights;
+};
+
+#define AETHER_TASK_ARGS_MAX 8u
+#define AETHER_TASK_ARG_SIZE 64u
+/* Arguments exclude argv[0], which the kernel supplies from the image name. */
+struct aether_task_args {
+    uint32_t count, reserved;
+    char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];
 };
 
 struct aether_mouse_event {

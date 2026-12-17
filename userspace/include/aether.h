@@ -34,6 +34,25 @@
 #define AETHER_SYS_CLOCK_TICKS 30u
 #define AETHER_SYS_RANDOM 31u
 #define AETHER_SYS_CONSOLE_READ_INTERRUPTIBLE 32u
+#define AETHER_SYS_TASK_CREATE_WITH_ARGS 33u
+#define AETHER_SYS_WAIT_EVENT 34u
+#define AETHER_TASK_ARGS_MAX 8u
+#define AETHER_TASK_ARG_SIZE 64u
+#define AETHER_TASK_FILE_CAP_NAME_MAX 56u
+#define AETHER_TASK_RIGHT_AFS_READ 1u
+#define AETHER_TASK_RIGHT_AFS_WRITE 2u
+#define AETHER_TASK_RIGHT_AFS_EXECUTE 4u
+#define AETHER_TASK_RIGHT_NET 8u
+struct aether_task_args {
+    uint32_t count, reserved;
+    char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];
+};
+struct aether_task_file_cap {
+    char name[AETHER_TASK_FILE_CAP_NAME_MAX];
+    uint32_t name_length, rights;
+};
+_Static_assert(sizeof(struct aether_task_args) == 520u, "AEX argument ABI size");
+_Static_assert(sizeof(struct aether_task_file_cap) == 64u, "AEX capability ABI size");
 #define AETHER_RANDOM_MAX 64u
 #define AETHER_CLOCK_HZ 100u
 #define AETHER_SYS_TASK_RIGHT_NET 0x08u

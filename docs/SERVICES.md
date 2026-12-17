@@ -1,5 +1,59 @@
 # AETHER services
 
+## Optional supervised services
+
+Build the supervisor with
+
+```sh
+make service-supervisor
+```
+
+Install the image in the AFS root as `supervisor`. Add `supervisor` to
+`services.cfg` and place its configuration in `supervisor.cfg`. Each line has
+the form `[name=]image|policy|rights|argument...`, for example
+
+```text
+worker=reporter|on-failure|none|daily report
+monitor|always|read
+```
+
+The executable names must exist in the AFS root. An optional service name lets
+multiple instances use the same executable. Controls and logs use the service
+name, which must be unique. Arguments may contain spaces.
+The separator `|` and newlines cannot appear inside an argument. The file is
+limited to 1024 bytes, four distinct service names, and eight arguments of at
+most 63 bytes each per service. Empty lines are ignored. Invalid configuration
+prevents startup. Policies are `never`, `on-failure`, and `always`. Rights are
+`none`, `read`, `net`, or `read+net`. Read grants access to all root files and
+net grants raw network access. Choose these rights only for trusted programs.
+
+Init grants the supervisor global read, execute, and network rights so it can
+delegate the configured rights. Its write access is limited to `supervisor.log`.
+The log records lifecycle events with PIT ticks and retains up to 4096 bytes,
+discarding the oldest complete lines. It persists across reboots. Application
+stdout is sent to the console and is not captured in the lifecycle log.
+
+After a rapid exit or failed start, retrying services wait 1, 2, 4, 8, and 16
+seconds. A sixth consecutive failure or rapid exit under `always` reaches the
+retry limit. Running for ten seconds resets the retry count on exit. The
+supervisor also retries resource exhaustion according to the selected policy.
+The system-wide task pool and the four-child limit can prevent a launch.
+
+The shell accepts `svc status`, `svc stop NAME`, `svc start NAME`,
+`svc restart NAME`, `svc shutdown`, and `svc boot`. Shutdown terminates and
+reaps managed children. Use `reap` in the shell after shutdown before booting
+the supervisor again. Status and errors appear on the console. The supervisor
+accepts control messages only from its parent. Services do not yet have a
+general name registry or automatic IPC connections. If the supervisor itself
+is forcibly stopped, the kernel detaches its children, so use `svc shutdown`
+for an orderly stop.
+
+`make service-config-test` checks the configuration parser. `make services-qemu-test`
+boots BIOS QEMU, checks argument delivery and permission denial, exercises
+manual control and retry exhaustion, and checks the current log after reboot.
+It also tests malformed argument descriptors, maximum-size arguments, and
+event wakeups through a separate ring-3 probe.
+
 ## Startup list
 
 When the kernel launches `init.aex`, init looks for the optional root-level AFS file `services.cfg`. Each non-empty line names one root-level AEX program to start. For example:
@@ -27,10 +81,13 @@ The mailbox limit is one message of at most 64 bytes. Sender identity is availab
 
 The first opened window receives initial keyboard focus. The compositor draws an 8x10 black-and-white pointer above the windows. Relative PS/2 mouse events update a bounded 640x400 pointer position and are sent to the topmost window under that position; a left-button press raises and focuses the hit window. Pressing the bottom-right 8x8 frame grip captures a resize until release, clamping client dimensions between 16 pixels and the window/surface limits. Clients may request `RESIZE` with a target content width and height; invalid dimensions or sizes beyond the available display area return `-EINVAL` and leave the window unchanged. Pixel storage uses a fixed maximum-width row stride so shrinking preserves the overlapping area and clears removed pixels; growing starts the newly exposed area transparent. Moving or resizing repaints the affected frame bounds. Translated key bytes go to the focused window's owner. Version-1 events report focus gain/loss, key bytes, or mouse position, relative movement, and button state for a window slot. Focus state is retained per window and coalesced to its latest value while that client's one-slot IPC mailbox is busy; the separate 16-event input queue may drop new input events when it fills. `make uefi-compositor-service-test` checks cursor/window pixels, title-bar drag, pointer and IPC resize, invalid-size rejection, shrink/regrow and exposed content, focus transitions, QMP mouse/key delivery, redraw pixels, abrupt-client cleanup, service stop, and session shutdown.
 
-This is an integrated service and protocol prototype, not yet a desktop compositor. The startup list does not provide a general service registry: `compositor` is the one named service recognized by the shell, and `start FILE` sends its handle to every AEX launched while it is active. Clients should send `CLOSE` before exiting; if they exit abruptly, the service detects the kernel's revoked IPC grant, closes their windows, and repaints the exposed area. Focus delivery, title-bar dragging, pointer resizing, client-requested resizing, cursor repaint, and client cleanup are covered in QEMU. The C client header is a compact synchronous API and does not provide rendering widgets or asynchronous dispatch. Damage regions keep old/new window and cursor bounds separate, merge pairs only when their combined bounding box is no more expensive than independent updates, and present once per batch; pixel-work benchmarks remain open. Each damaged row is composed into a 640-pixel buffer and submitted in one contiguous surface update (or fewer pixels for narrow damage); the service remains limited by AEX data/BSS and surface-update syscall limits. The kernel still composites each task-owned surface onto GOP, and its console may draw over those pixels. BIOS has no GOP surface path. The test is QEMU/OVMF evidence, including the emulated AMD EPYC-v4 profile when selected; no physical AMD display has been tested.
+This service provides the desktop compositor. The startup list does not provide a general service registry: `compositor` and `supervisor` are recognized by init, and `start FILE` sends its handle to every AEX launched while it is active. Clients should send `CLOSE` before exiting; if they exit abruptly, the service detects the kernel's revoked IPC grant, closes their windows, and repaints the exposed area. Focus delivery, title-bar dragging, pointer resizing, client-requested resizing, cursor repaint, and client cleanup are covered in QEMU. The C client header is a compact synchronous API and does not provide rendering widgets or asynchronous dispatch. Damage regions keep old/new window and cursor bounds separate, merge pairs only when their combined bounding box is no more expensive than independent updates, and present once per batch; pixel-work benchmarks remain open. Each damaged row is composed into a 640-pixel buffer and submitted in one contiguous surface update (or fewer pixels for narrow damage); the service remains limited by AEX data/BSS and surface-update syscall limits. The kernel still composites each task-owned surface onto GOP, and its console may draw over those pixels. BIOS has no GOP surface path. The test is QEMU/OVMF evidence, including the emulated AMD EPYC-v4 profile when selected; no physical AMD display has been tested.
 
 ## Current limits
 
-This is a startup list, not a complete service manager. It does not pass arguments or environment variables, restart failed services, track per-service state after reaping, or retain logs. Diagnostics go to the serial console. If init exits while a child is still running, the kernel detaches that child; there is no shutdown policy yet.
+The `services.cfg` startup list itself has no restart policy or argument support.
+Use the optional supervisor above for those features. Environment variables and
+a general shutdown policy for init's other children remain unimplemented.
+If init exits while a child is still running, the kernel detaches that child.
 
 `make user-session-test` checks the empty-list path, two configured entries, continuation after a missing executable, rejection of a 257-byte configuration, reaping of exited children, a nonblocking reap while a CPU-bound child remains active, selected-child waiting while another child remains active, process termination, and rejection of a child attempt to terminate its parent in BIOS QEMU. These are emulator checks; physical AMD hardware has not been tested.

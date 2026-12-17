@@ -342,3 +342,22 @@ The interruptible console read defers requests while a line is partly typed.
 The OVMF/QEMU restart test clicks and closes all three applications after
 submitting a partially typed command. This is emulated input and display evidence.
 See [DESKTOP.md](DESKTOP.md).
+
+## 2026-12-17 — Service supervision and AEX arguments
+
+The optional [service supervisor](SERVICES.md) starts up to four configured
+children, delegates selected read/network rights, tracks their state, and
+supports manual stop, start, restart and shutdown. Retry policies use bounded
+exponential delays and a persistent 4096-byte lifecycle log. The shell can
+query the supervisor and boot it again after shutdown and reaping.
+
+The kernel now copies bounded AEX arguments into the new task's stack and
+provides a timed wait for IPC or child exit. Existing creation calls retain
+their previous argument-free behavior. The supervisor's control channel is
+restricted to its parent. Service output remains on the console.
+
+`make services-qemu-test` checks the parser, argument bounds, authority
+checks, restart policies and exhaustion, manual controls, and log persistence
+across BIOS QEMU boots. It includes a ring-3 argument and wait-event probe.
+Physical hardware and a general service-name registry remain unverified or
+unimplemented respectively.
