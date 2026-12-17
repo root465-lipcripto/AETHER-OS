@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include "boot_info.h"
 #include "acpi.h"
+#include "lapic.h"
 #include "interrupts.h"
 #include "memory.h"
 #include "vm.h"
@@ -38,6 +39,9 @@
 #endif
 #ifndef AETHER_TEST_INPUT_BLOCK
 #define AETHER_TEST_INPUT_BLOCK 0
+#endif
+#ifndef AETHER_FORCE_PIC
+#define AETHER_FORCE_PIC 0
 #endif
 
 static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
@@ -94,6 +98,11 @@ static void timer_init(void) {
     uint16_t divisor = 11932u;
     outb(0x40u, (uint8_t)divisor);
     outb(0x40u, (uint8_t)(divisor >> 8));
+    if (!AETHER_FORCE_PIC) {
+        const struct aether_acpi_topology *acpi = aether_acpi_topology();
+        if (acpi && aether_lapic_timer_init(acpi->lapic_address))
+            outb(0x21u, (uint8_t)(master_mask | 1u));
+    }
     aether_uart_rx_enable();
 }
 #endif
@@ -211,6 +220,7 @@ extern uintptr_t aether_exception_link_addresses[];
 extern uintptr_t aether_uart_link_address[];
 extern uintptr_t aether_keyboard_link_address[];
 extern uintptr_t aether_mouse_link_address[];
+extern uintptr_t aether_lapic_link_addresses[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -300,6 +310,19 @@ void aether_install_exceptions(void) {
     idt[44].offset_middle = (uint16_t)(mouse_address >> 16);
     idt[44].offset_high = (uint32_t)(mouse_address >> 32);
     idt[44].reserved = 0;
+
+    const unsigned lapic_vectors[] = {AETHER_LAPIC_TIMER_VECTOR, AETHER_LAPIC_SPURIOUS_VECTOR};
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned vector = lapic_vectors[i];
+        uintptr_t address = image_base + (aether_lapic_link_addresses[i] - AETHER_KERNEL_LINK_BASE);
+        idt[vector].offset_low = (uint16_t)address;
+        idt[vector].selector = 0x08u;
+        idt[vector].ist = 0;
+        idt[vector].attributes = 0x8eu;
+        idt[vector].offset_middle = (uint16_t)(address >> 16);
+        idt[vector].offset_high = (uint32_t)(address >> 32);
+        idt[vector].reserved = 0;
+    }
 
     uintptr_t syscall_address = image_base +
         (aether_syscall_link_address[0] - AETHER_KERNEL_LINK_BASE);
@@ -402,6 +425,8 @@ uint64_t aether_exception_dispatch(struct aether_exception_frame *frame) {
 
 uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (!frame) return 0;
+    /* A spurious APIC interrupt has no in-service bit to acknowledge. */
+    if (frame->vector == AETHER_LAPIC_SPURIOUS_VECTOR) return (uint64_t)(uintptr_t)frame;
     if (frame->vector == 33u) {
         uint64_t input_owner = aether_task_graphics_input_owner();
         bool received = aether_keyboard_handle_irq(input_owner);
@@ -440,8 +465,9 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         }
         return (uint64_t)(uintptr_t)next;
     }
-    if (frame->vector != 32u) return 0;
-    outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ0. */
+    if (frame->vector == AETHER_LAPIC_TIMER_VECTOR) aether_lapic_eoi();
+    else if (frame->vector == 32u) outb(0x20u, 0x20u);
+    else return 0;
     struct aether_exception_frame *next = aether_task_timer_tick(frame);
     if (!next) return 0;
     if (next != frame && (next->cs & 3u) == 3u) {
@@ -1047,6 +1073,11 @@ void kernel_main(struct aether_boot_info *boot_info) {
             } else {
                 aether_framebuffer_console_start();
                 timer_init();
+                if (aether_lapic_timer_active()) {
+                    serial_puts("AETHER timer: LAPIC periodic count=");
+                    serial_put_u64(aether_lapic_timer_period());
+                    serial_puts("\n");
+                } else serial_puts("AETHER timer: PIT fallback\n");
                 aether_task_set_user_interrupts(true);
 #if AETHER_TEST_INPUT_BLOCK == 1
                 aether_task_set_preemption(false);

@@ -9,6 +9,7 @@
 #include "heap.h"
 #include "memory.h"
 #include "syscall.h"
+#include "lapic.h"
 #include "ipc_queue.h"
 #include "net_packet.h"
 #include "virtio_net.h"
@@ -663,7 +664,8 @@ static uint64_t clock_ticks;
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame) {
     ++clock_ticks;
-    if (prepared && frame && frame->vector == 32u) {
+    bool timer = frame && (frame->vector == 32u || frame->vector == AETHER_LAPIC_TIMER_VECTOR);
+    if (prepared && timer) {
         for (uint32_t i = 0; i < TASK_COUNT; ++i) {
             if (tasks[i].state == TASK_BLOCKED && tasks[i].block_reason == TASK_BLOCK_EVENT &&
                 (int64_t)(clock_ticks - tasks[i].event_deadline) >= 0) {
@@ -672,9 +674,9 @@ struct aether_exception_frame *aether_task_timer_tick(
             }
         }
     }
-    if (prepared && current_task < 0 && frame && frame->vector == 32u)
+    if (prepared && current_task < 0 && timer)
         return aether_task_idle_wake(frame);
-    if (!preemption_enabled || !prepared || !frame || frame->vector != 32u)
+    if (!preemption_enabled || !prepared || !timer)
         return frame;
     if ((frame->cs & 3u) != 3u) return frame;
     tasks[current_task].saved_frame = frame;

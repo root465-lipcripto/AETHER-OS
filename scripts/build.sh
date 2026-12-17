@@ -10,12 +10,16 @@ TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
+FORCE_PIC="${AETHER_FORCE_PIC:-0}"
 PAYLOAD_SECTORS=200
 PAYLOAD_BYTES=$((PAYLOAD_SECTORS * 512))
 STAGE2_CAPACITY=4096
 KERNEL_PAYLOAD_OFFSET=$STAGE2_CAPACITY
 KERNEL_CAPACITY=$((PAYLOAD_BYTES - KERNEL_PAYLOAD_OFFSET))
 mkdir -p "$BUILD"
+if [[ "$FORCE_PIC" != 0 && "$FORCE_PIC" != 1 ]]; then
+    echo "AETHER_FORCE_PIC must be 0 or 1" >&2; exit 1
+fi
 
 for tool in as ld objcopy; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 1; }
@@ -57,6 +61,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -DAETHER_TEST_VIRTIO_NET="$TEST_VIRTIO_NET" \
     -DAETHER_TEST_AFS_MOUNT="$TEST_AFS_MOUNT" \
     -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
+    -DAETHER_FORCE_PIC="$FORCE_PIC" \
     -nostdlib -c "$ROOT/kernel/kernel.c" \
     -o "$BUILD/kernel.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -128,7 +133,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/afs.c" \
     -o "$BUILD/kernel-afs.o"
-for source in acpi acpi_platform; do
+for source in acpi acpi_platform lapic; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/$source.c" \
@@ -144,7 +149,8 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
     "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
-    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" "${padding_object[@]}"
+    "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
+    "$BUILD/kernel-lapic.o" "${padding_object[@]}"
 objcopy -O binary "$BUILD/kernel.elf" "$BUILD/kernel.bin"
 python3 "$ROOT/scripts/finalize-kernel-image.py" "$BUILD/kernel.elf" "$BUILD/kernel.bin" \
     > "$BUILD/kernel-layout.txt"

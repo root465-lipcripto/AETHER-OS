@@ -970,6 +970,23 @@ cleanup:
     return valid;
 }
 
+bool aether_vm_mark_mmio(uint64_t address) {
+    if (!initialized || !address || (address & (VM_PAGE_SIZE - 1u)) ||
+        address >= AETHER_VM_DIRECT_MAP_LIMIT) return false;
+    uint64_t *table;
+    uint32_t index;
+    if (!get_page_table(address, true, &table, &index)) return false;
+    uint64_t entry = table[index];
+    if (!(entry & VM_PRESENT) || (entry & VM_ADDRESS_MASK) != address ||
+        (entry & VM_USER)) return false;
+    /* Single-CPU bootstrap: flush cached lines before changing memory type. */
+    __asm__ volatile("wbinvd" : : : "memory");
+    table[index] = entry | VM_WRITE_THROUGH | VM_CACHE_DISABLE | VM_NX;
+    __asm__ volatile("mfence" : : : "memory");
+    invalidate_page(address);
+    return true;
+}
+
 bool aether_vm_map_page(uint64_t virtual_address, uint64_t physical_address,
                         uint64_t flags) {
     if (!initialized || (virtual_address & (VM_PAGE_SIZE - 1u)) != 0 ||

@@ -90,6 +90,22 @@ aether_mouse_irq:
     jmp aether_irq_common
 .size aether_mouse_irq, .-aether_mouse_irq
 
+.global aether_lapic_timer_irq
+.type aether_lapic_timer_irq,@function
+aether_lapic_timer_irq:
+    pushq $0
+    pushq $48
+    jmp aether_irq_common
+.size aether_lapic_timer_irq, .-aether_lapic_timer_irq
+
+.global aether_lapic_spurious_irq
+.type aether_lapic_spurious_irq,@function
+aether_lapic_spurious_irq:
+    pushq $0
+    pushq $255
+    jmp aether_irq_common
+.size aether_lapic_spurious_irq, .-aether_lapic_spurious_irq
+
 .global aether_exception_common
 .type aether_exception_common,@function
 aether_exception_common:
@@ -367,3 +383,8 @@ aether_keyboard_link_address:
 .global aether_mouse_link_address
 aether_mouse_link_address:
     .quad aether_mouse_irq
+
+.global aether_lapic_link_addresses
+aether_lapic_link_addresses:
+    .quad aether_lapic_timer_irq
+    .quad aether_lapic_spurious_irq

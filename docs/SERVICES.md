@@ -29,7 +29,7 @@ net grants raw network access. Choose these rights only for trusted programs.
 
 Init grants the supervisor global read, execute, and network rights so it can
 delegate the configured rights. Its write access is limited to `supervisor.log`.
-The log records lifecycle events with PIT ticks and retains up to 4096 bytes,
+The log records lifecycle events with timer ticks and retains up to 4096 bytes,
 discarding the oldest complete lines. It persists across reboots. Application
 stdout is sent to the console and is not captured in the lifecycle log.
 

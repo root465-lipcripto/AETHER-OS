@@ -21,10 +21,9 @@ only the specified low-memory search areas and the EBDA pointer. Firmware
 tables are never modified by the parser.
 
 The discovered topology is available through `aether_acpi_topology()` after
-successful initialization. No interrupt controller is programmed by this
-step. The current scheduler uses the legacy PIC and PIT on the bootstrap CPU.
-AML interpretation, APIC mode selection, I/O APIC routing and SMP startup
-remain future work.
+successful initialization. Discovery itself does not program an interrupt controller. The bootstrap CPU
+can use the [local APIC timer](LAPIC.md) after discovery. AML interpretation,
+I/O APIC routing and SMP startup remain future work.
 
 ## Verification
 

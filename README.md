@@ -26,7 +26,7 @@ The project is being built as a long-running system, with small milestones that 
 | Physical and virtual memory | UEFI/E820 allocator, 4 GiB identity map, NX-backed kernel sections, guarded kernel heap, separate user roots, CPL3 syscall and fault recovery | BIOS and UEFI QEMU checks pass through 2 GiB RAM; memory above 4 GiB and physical AMD hardware remain untested |
 | Cooperative user tasks and IPC | Bounded AEX task creation, immediate-child wait/status/terminate, parent/child handles, up to four direct children, copied IPC, exit cleanup, and global or filename-scoped AFS rights | BIOS QEMU checks status, wait/reap/terminate, exact-name grants, sibling denial, and escalation rejection |
 | User shell and startup | COM1 and optional PS/2 input, synchronous `run <aex>`, concurrent `start <aex>`, read-only `start-read <aex>`, network access with `start-net <aex>`, child management, and optional [`services.cfg`](docs/SERVICES.md) startup list | BIOS QEMU checks service bounds, default-deny and read-only launches, child state/wait/reap/stop, COM1 IRQ4 and QMP keyboard IRQ1 input, and clean session exit |
-| PIT and COM1 interrupts | 100 Hz PIT on IRQ0 and UART receive on IRQ4 through the remapped 8259 PIC | BIOS QEMU verifies CPU-bound task preemption and counts shell input bytes delivered through IRQ4; other IRQs remain masked |
+| LAPIC, PIT and COM1 interrupts | Calibrated xAPIC periodic timer with 100 Hz target, legacy PIT/PIC fallback, and UART receive on IRQ4 | BIOS/UEFI QEMU verifies timer preemption in both modes; shell tests verify IRQ4 input |
 | User-space window service | Optional `compositor` service, reusable window and basic text headers, a read-only AFS file manager, and a [per-file text editor](docs/EDITOR.md) | `make uefi-compositor-service-test` verifies compositor behavior, file access restrictions, keyboard selection, and editor save/discard under OVMF/QEMU |
 | Desktop | [Persistent themes and reduced motion](docs/DESKTOP.md), three clickable icons with hover animation, and a settings window | OVMF/QEMU checks launches, live changes, hover pixels, access restrictions, and settings after reboot |
 | Service supervision | [Optional supervisor](docs/SERVICES.md) with AEX arguments, restart policies, persistent logs, and ACL-controlled service discovery and IPC | `make services-qemu-test` checks policies, permissions, arguments, reboot persistence, revocation, and reconnection |
@@ -67,6 +67,7 @@ make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX load/exit, malfo
 make user-session-test # serial/keyboard shell, concurrent AEX control, service startup, and fallback cases
 make runtime-console-test # UEFI GOP text, AEX surfaces, PS/2 keyboard/mouse events, cleanup, and QEMU pixels
 make uefi-compositor-service-test # UEFI QEMU compositor windows, input routing, and pixel checks
+make lapic-qemu-test # BIOS/UEFI LAPIC and PIC fallback preemption
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

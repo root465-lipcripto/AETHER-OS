@@ -404,5 +404,20 @@ table pointers because SeaBIOS places ACPI tables there.
 
 `make acpi-test` covers synthetic RSDT/XSDT and malformed tables.
 `make acpi-qemu-test` checks BIOS and UEFI with four virtual processors.
-The scheduler still uses one CPU and the legacy PIC/PIT. APIC configuration,
-ACPI AML, and physical hardware validation remain open.
+The scheduler uses one CPU. The following checkpoint adds a local APIC timer.
+ACPI AML and physical hardware validation remain open.
+
+## 2026-12-17 — Local APIC timer
+
+The bootstrap CPU now uses a periodic xAPIC timer when the CPUID features,
+APIC base, ACPI address and memory attributes agree. Three PIT channel 2
+samples calibrate the 100 Hz target. The driver checks that the timer counts
+before masking PIC IRQ0. Unsupported or failed initialization keeps the
+legacy PIT/PIC path. The kernel can also be built with `AETHER_FORCE_PIC=1`.
+
+`make lapic-qemu-test` verifies CPU-bound preemption with LAPIC and forced
+PIC fallback under BIOS and UEFI, plus the CPUID-disabled APIC path under BIOS.
+The full host suite, blocking input, IPC queue and UEFI compositor tests passed.
+x2APIC, I/O APIC routing, secondary CPU startup and physical AMD hardware
+remain unverified or unimplemented. The PIC fallback requires legacy
+interrupt routing to be available in firmware.

@@ -214,3 +214,7 @@ acpi-test:
 
 acpi-qemu-test: build uefi-build acpi-test
 	python3 scripts/test-acpi-qemu.py
+
+.PHONY: lapic-qemu-test
+lapic-qemu-test: uefi-build
+	python3 scripts/test-lapic-qemu.py
