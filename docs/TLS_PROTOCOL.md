@@ -21,6 +21,14 @@ The browser still supports plain HTTP only.
   sends the client Finished and exchanges application records. The client
   requires caller-provided certificate-chain and RSA-PSS signature verification
   callbacks. Authentication failure clears the client state.
+- Native RSA public signature verification for PKCS #1 v1.5 with SHA-256
+  and RSA-PSS with SHA-256 and a 32-byte salt. Supported keys have exponent
+  65537 and 2048, 3072 or 4096 bits.
+- A restricted X.509 path verifier and ATB1 trust bundle reader. It checks
+  ordered chains, signatures, validity, CA constraints, path lengths, key
+  usage, server authentication EKU and DNS subject alternative names.
+  It supports a complete leftmost wildcard matching one DNS label. It never
+  falls back to the common name. A pinned self-signed root is required.
 
 The key schedule accepts a shared secret and transcript hashes supplied by
 its caller. The caller must hash complete handshake messages, including
@@ -31,13 +39,25 @@ clear secrets when they are no longer needed.
 
 ## Remaining protocol work
 
-The system has no native certificate-chain or hostname validator, RSA-PSS
-verifier, trust store, or reliable certificate validity clock yet. The caller
-must provide all of these checks and 96 fresh random bytes per handshake.
+The caller must supply a provisioned trust bundle, a current UTC value and
+96 fresh random bytes per handshake. `CLOCK_UTC` uses the boot CMOS clock
+and elapsed timer ticks, as described in [Clock](CLOCK.md). Its accuracy is
+not authenticated. The clock and trust bundle must be managed by the system
+operator.
+
+The verifier accepts only RSA/SHA-256 certificate signatures and RSA public
+keys in the profile above. It rejects unsupported critical extensions and
+name or policy constraints. It has no revocation checks, cross-signing,
+alternative path construction, IP identity matching or general PKIX policy
+processing. It has not undergone independent security review. See the
+[X.509 profile](https://www.rfc-editor.org/rfc/rfc5280.html),
+[RSA specification](https://www.rfc-editor.org/rfc/rfc8017.html) and
+[TLS service identity rules](https://www.rfc-editor.org/rfc/rfc9525.html).
 The client supports a single cipher suite and key exchange. It does not
 support HelloRetryRequest, PSK, early data, resumption, client certificates,
-post-handshake messages or alerts. The browser has no TLS transport integration.
-Do not enable HTTPS until the authentication and transport work is complete.
+post-handshake messages or alerts.
+The browser has no HTTPS transport integration yet. Do not enable HTTPS until
+the trust provisioning, transport and security review work is complete.
 Independent security review and timing analysis remain necessary.
 
 ## Verification
@@ -53,14 +73,49 @@ under BIOS and UEFI with one and four virtual CPUs. These tests establish
 functional results for the covered cases. They do not establish resistance
 to timing attacks or replace an independent cryptographic audit.
 
+`make x509-test` compares RSA verification against the host cryptography
+library and exercises certificate paths, invalid signatures, time, DNS,
+constraints, malformed bundles and trust selection. It requires the optional
+`cryptography` package and a host C compiler.
+
 `make tls-client-test` uses the host OpenSSL-backed Python TLS server and
-the optional `cryptography` package. Test callbacks independently verify a
-generated CA and leaf certificate and the RSA-PSS handshake signature.
+the optional `cryptography` package. The test independently verifies a
+generated CA and leaf certificate and the RSA-PSS handshake signature, then
+checks them with the native verifier.
 Tests cover a successful exchange, fragmented messages, wrong hostname,
 rejected signature and altered records. `make tls-client-qemu-test` replays
 the authenticated exchange in a freestanding AEX under BIOS and UEFI with
-one and four virtual CPUs. The QEMU fixture uses pinned test hashes for its
-authentication callbacks. It does not validate certificates inside AETHER.
+one and four virtual CPUs. The AEX reads the test trust bundle from AFS,
+obtains UTC from the kernel and verifies the chain and handshake signature
+using the native code. Network traffic is replayed from the host exchange.
+
+## Provisioning a trust bundle
+
+Supply a PEM file of roots whose trust policy you have independently chosen.
+The builder validates supported self-signed roots and prints their SHA-256
+fingerprints. It requires a host C compiler.
+
+```sh
+python3 tools/build-trust-bundle.py approved-roots.pem tls-roots.atb
+```
+
+The optional `--skip-unsupported` flag omits unsupported roots and prints
+their fingerprints. `--replace` permits replacement of an existing regular
+output file. Review the accepted roots before installing the bundle as
+`tls-roots.atb` in AFS. The file is a trust input and must be protected from
+untrusted writers. No public root bundle is installed by default.
+
+`aether_tls_trust_open` loads this file from AFS, obtains the current UTC
+value from the kernel and initializes the store. Initialize the handle to
+zero before opening it. Call `aether_tls_trust_close` after the connection
+to release its mapping. The store callbacks can be passed to the TLS client.
+The browser does not call this loader yet.
+
+ATB1 starts with the four ASCII bytes `ATB1`, a big-endian 16-bit root count,
+two zero bytes and a sequence of 24-bit big-endian lengths followed by DER
+certificates. The reader limits bundles to 128 roots and 512 KiB. The selected
+root is verified again when validating a chain. Bundle contents must remain
+immutable for the lifetime of the store context.
 
 ## References
 

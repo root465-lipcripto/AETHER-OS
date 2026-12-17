@@ -11,8 +11,10 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 - [TLS protocol components](TLS_PROTOCOL.md) provide SHA-256, HKDF, X25519,
   ChaCha20-Poly1305, TLS 1.3 key derivation and encrypted records. Published
   vectors run in host and AEX tests. A TLS 1.3 client handshake interoperates
-  with the host TLS server using test authentication callbacks. Native certificate
-  validation and HTTPS browser integration remain open.
+  with the host TLS server. A restricted native RSA/X.509 verifier checks
+  ordered certificate chains and DNS identities using provisioned roots.
+  QEMU replays a host exchange with an AFS trust bundle and the kernel UTC
+  clock. Browser HTTPS integration and an independent security review remain open.
 
 - [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP pages
   through IPv6 DNS and TCP. Its bounded HTML and CSS renderer supports links,

@@ -25,6 +25,7 @@
 #include "compositor.h"
 #include "fpu.h"
 #include "tls.h"
+#include "rtc.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -952,6 +953,11 @@ static void cpu_vendor(char out[13]) {
 void kernel_main(struct aether_boot_info *boot_info) {
     char vendor[13];
     serial_init();
+    if (aether_rtc_init()) {
+        serial_puts("AETHER RTC UTC=");
+        serial_put_u64(aether_rtc_utc(0));
+        serial_puts("\n");
+    } else serial_puts("AETHER RTC unavailable\n");
     if (!aether_fpu_init_cpu()) {
         serial_puts("AETHER requires x87, FXSR, SSE and SSE2\n");
         kernel_halt();

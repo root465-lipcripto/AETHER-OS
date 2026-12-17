@@ -186,9 +186,11 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Implement and test SHA-256, HKDF, X25519, ChaCha20-Poly1305 and the
   TLS 1.3 SHA-256 key schedule and encrypted record format. See
   [TLS protocol components](TLS_PROTOCOL.md).
-- Add native certificate and hostname validation and signature verification,
-  trust management and independent endpoint interoperability tests before
-  enabling HTTPS in the browser.
+- [x] Add a restricted native RSA/X.509 verifier, DNS identity checks and
+  provisioned trust bundles. Test against an independent TLS server and in QEMU.
+- [x] Read the boot RTC and expose UTC to applications. See [Clock](CLOCK.md).
+- Extend certificate algorithm and path support, review the cryptography
+  independently and integrate authenticated TLS into the browser transport.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
 **Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP conformance, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.

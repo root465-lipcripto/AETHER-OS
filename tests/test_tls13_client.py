@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from x509_support import initialize
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +119,9 @@ def make_certificates(directory):
           .public_key(ca_key.public_key()).serial_number(1)
           .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=2))
           .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+          .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
+              key_encipherment=False, data_encipherment=False, key_agreement=False,
+              key_cert_sign=True, crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
           .sign(ca_key, hashes.SHA256()))
     leaf = (x509.CertificateBuilder().subject_name(leaf_name).issuer_name(ca_name)
             .public_key(leaf_key.public_key()).serial_number(2)
@@ -175,6 +179,9 @@ class ClientTest(unittest.TestCase):
         verified = []
         leaf = []
         signature_evidence = []
+        root_der = self.ca.public_bytes(serialization.Encoding.DER)
+        utc = int(datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
+        trust = initialize(lib, root_der, utc)
 
         def chain(_user, name, entries, length):
             try:
@@ -206,6 +213,8 @@ class ClientTest(unittest.TestCase):
                     return False
                 self.ca.public_key().verify(cert.signature, cert.tbs_certificate_bytes,
                                             padding.PKCS1v15(), cert.signature_hash_algorithm)
+                if not lib.aether_x509_chain(c.byref(trust), name, entries, length):
+                    return False
                 leaf.append(cert)
                 verified.append(hashlib.sha256(raw).digest())
                 return True
@@ -219,6 +228,8 @@ class ClientTest(unittest.TestCase):
                     return False
                 leaf[0].public_key().verify(signed, message,
                     padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
+                if not lib.aether_x509_signature(c.byref(trust), scheme, data, data_len, sig, sig_len):
+                    return False
                 signature_evidence.append(hashlib.sha256(message + signed).digest())
                 return True
             except Exception:
@@ -276,9 +287,11 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(len(signature_evidence), 1)
             return result, {"entropy": entropy, "hello": hello, "records": records,
                             "finished": finished, "application": application, "response": response,
-                            "chain_hash": verified[0], "signature_hash": signature_evidence[0]}
+                            "chain_hash": verified[0], "signature_hash": signature_evidence[0],
+                            "root": root_der, "utc": utc.to_bytes(8, "big")}
         finally:
             lib.aether_tls13_client_clear(client)
+            lib.aether_x509_auth_clear(c.byref(trust))
             client_sock.close()
             thread.join(12)
             self.assertFalse(thread.is_alive(), "TLS peer did not stop")

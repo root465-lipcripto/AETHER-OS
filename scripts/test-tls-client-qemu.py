@@ -27,9 +27,16 @@ def main():
         with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="tls-aex-") as directory:
             work = Path(directory)
             header = "#include <stdint.h>\n#include <stddef.h>\n"
-            for name in ("entropy", "hello", "finished", "application", "response",
-                         "chain_hash", "signature_hash"):
+            for name in ("entropy", "hello", "finished", "application", "response"):
                 header += array("fixture_" + name, fixture[name])
+            root = fixture["root"]
+            # Repeated test roots exercise reads across the 64 KiB AFS limit.
+            entry = len(root).to_bytes(3, "big") + root
+            bundle = b"ATB1\x00\x80\x00\x00" + entry * 128
+            if len(bundle) <= 65536:
+                raise RuntimeError("test bundle did not cross the AFS read boundary")
+            (work / "roots.atb").write_bytes(bundle)
+            header += f'#define FIXTURE_BUNDLE_SIZE {len(bundle)}u\n'
             header += array("fixture_plaintext", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
             for i, record in enumerate(fixture["records"]):
                 header += array(f"fixture_record_{i}", record)
@@ -38,11 +45,13 @@ def main():
                                for i in range(len(fixture["records"]))) + "};\n"
             (work / "tls_fixture.h").write_text(header)
             shutil.copyfile(ROOT / "tests/aex-tls-client.c", work / "client.c")
-            sources = ["sha256", "tls13_keys", "chacha20_poly1305", "tls13_record", "x25519", "tls13_client"]
+            sources = ["sha256", "tls13_keys", "chacha20_poly1305", "tls13_record", "x25519",
+                       "tls13_client", "rsa_verify", "x509_verify", "tls_trust_file"]
             subprocess.run([ROOT / "scripts/build-aex-c.sh", work / "client.c", work / "init.aex",
                             "init", *(ROOT / "userspace" / (s + ".c") for s in sources)], check=True)
             afs.format_image(work / "afs.raw", 1024 * 1024)
             afs.put_file(work / "afs.raw", "init.aex", work / "init.aex")
+            afs.put_file(work / "afs.raw", "tls-roots.atb", work / "roots.atb")
             for firmware in ("BIOS", "UEFI"):
                 for count in (1, 4):
                     run(work, firmware, count, (b"AETHER TLS HANDSHAKE OK",),

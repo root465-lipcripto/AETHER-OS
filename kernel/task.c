@@ -18,6 +18,7 @@
 #include "net_packet.h"
 #include "virtio_net.h"
 #include "random.h"
+#include "rtc.h"
 #include <stddef.h>
 
 #define TASK_COUNT 8u
@@ -1211,6 +1212,9 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     case AETHER_SYSCALL_CLOCK_TICKS:
         frame->rax = clock_ticks;
+        return frame;
+    case AETHER_SYSCALL_CLOCK_UTC:
+        frame->rax = aether_rtc_utc(clock_ticks);
         return frame;
     case AETHER_SYSCALL_RANDOM: {
         uint64_t length = frame->rsi;

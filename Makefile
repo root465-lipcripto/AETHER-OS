@@ -19,7 +19,7 @@ desktop-image: uefi-build
 desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 
-test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
+test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -94,9 +94,26 @@ editor-test:
 .PHONY: html-test browser-qemu-test
 .PHONY: crypto-test crypto-qemu-test
 .PHONY: tls-client-test tls-client-qemu-test
+.PHONY: x509-test
+.PHONY: rtc-test rtc-qemu-test
+rtc-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Ikernel kernel/rtc.c -o build/libaether-rtc-test.so
+	python3 tests/test_rtc.py
+
+rtc-qemu-test: build uefi-build rtc-test
+	python3 scripts/test-rtc-qemu.py
+
+x509-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace userspace/sha256.c userspace/rsa_verify.c -o build/libaether-rsa-test.so
+	python3 tests/test_rsa_verify.py
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace userspace/sha256.c userspace/rsa_verify.c userspace/x509_verify.c -o build/libaether-x509-test.so
+	python3 tests/test_x509_verify.py
+
 tls-client-test:
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace $(CRYPTO_SOURCES) userspace/tls13_client.c -o build/libaether-tls-client-test.so
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Iuserspace $(CRYPTO_SOURCES) userspace/tls13_client.c userspace/rsa_verify.c userspace/x509_verify.c -o build/libaether-tls-client-test.so
 	python3 tests/test_tls13_client.py
 
 tls-client-qemu-test: build uefi-build tls-client-test

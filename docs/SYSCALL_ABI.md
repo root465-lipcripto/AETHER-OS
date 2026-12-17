@@ -48,6 +48,7 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 41 | `FUTEX_WAKE` | RDI: aligned writable 32-bit word, RSI: maximum waiters | number woken, or a negative error |
 | 42 | `TLS_SET` | RDI: FS base, RSI: owned anonymous mapping base or zero | 0, or a negative error |
 | 43 | `TLS_GET` | none | current task's FS base |
+| 44 | `CLOCK_UTC` | none | UTC as `YYYYMMDDHHMMSS`, or zero when the boot RTC was unavailable |
 
 `TLS_SET` records the calling task's FS base. A nonzero base must be in
 writable user memory. A nonzero mapping must be an exact anonymous mapping
