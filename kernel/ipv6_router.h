@@ -7,6 +7,8 @@
 #define AETHER_ROUTER_COUNT 4u
 #define AETHER_PREFIX_COUNT 8u
 #define AETHER_RDNSS_COUNT 8u
+#define AETHER_DNSSL_COUNT 6u
+#define AETHER_DNSSL_NAME_MAX 253u
 #define AETHER_ROUTER_TICKS_PER_SECOND 100u
 struct aether_router_entry {
     uint8_t address[16];
@@ -26,11 +28,20 @@ struct aether_rdnss_entry {
     uint64_t since;
     uint32_t lifetime;
 };
+struct aether_dnssl_entry {
+    char name[AETHER_DNSSL_NAME_MAX + 1];
+    uint64_t since;
+    uint32_t lifetime;
+    uint8_t length;
+};
 struct aether_router_state {
     struct aether_router_entry routers[AETHER_ROUTER_COUNT];
     struct aether_prefix_entry prefixes[AETHER_PREFIX_COUNT];
     struct aether_rdnss_entry dns[AETHER_RDNSS_COUNT];
     unsigned dns_count;
+    struct aether_dnssl_entry search[AETHER_DNSSL_COUNT];
+    unsigned search_count;
+    uint32_t search_generation;
     uint32_t mtu, reachable_ms, retrans_ms;
     uint8_t hop_limit;
 };

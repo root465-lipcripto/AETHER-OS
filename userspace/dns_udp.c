@@ -115,3 +115,58 @@ enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t l
     }
     return last;
 }
+
+static void add_ignored(struct aether_dns_stats *stats, unsigned count) {
+    if (stats) stats->ignored = UINT32_MAX - stats->ignored < count ? UINT32_MAX : stats->ignored + count;
+}
+
+enum aether_dns_status aether_dns_resolve_aaaa_search(uint64_t service, uint16_t local_port,
+    uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats) {
+    char expanded[254];
+    if (stats) stats->ignored = 0;
+    if (!service || !local_port || !name || !timeout_ticks || !answers) return AETHER_DNS_INVALID;
+    unsigned length = 0;
+    while (length < sizeof(expanded) && name[length]) {
+        if (name[length] == '.') return aether_dns_resolve_aaaa_auto(service, local_port, id, name,
+                                                                   timeout_ticks, answers, stats);
+        ++length;
+    }
+    if (!length || length >= sizeof(expanded)) return AETHER_DNS_INVALID;
+    struct dns_transport t = {.service = service};
+    for (unsigned index = 0; index < AETHER_ROUTER_SEARCH_COUNT; ++index) {
+        t.message[0] = AETHER_ROUTER_QUERY;
+        t.message[1] = AETHER_ROUTER_KIND_SEARCH;
+        t.message[2] = (uint8_t)index;
+        int n = exchange(&t, 3, AETHER_ROUTER_RESULT);
+        if (n != sizeof(struct aether_router_result)) return AETHER_DNS_TRANSPORT;
+        if (t.reply[1] == AETHER_ROUTER_EMPTY) break;
+        if (t.reply[1] != AETHER_ROUTER_OK) return AETHER_DNS_TRANSPORT;
+        unsigned suffix_length = t.reply[3];
+        uint8_t generation[4];
+        for (unsigned i = 0; i < 4; ++i) generation[i] = t.reply[4 + i];
+        if (!suffix_length || length + 1 + suffix_length >= sizeof(expanded)) continue;
+        for (unsigned i = 0; i < length; ++i) expanded[i] = name[i];
+        expanded[length] = '.';
+        for (unsigned offset = 0; offset < suffix_length;) {
+            t.message[0] = AETHER_SEARCH_READ; t.message[1] = (uint8_t)index;
+            put16(t.message + 2, offset);
+            for (unsigned i = 0; i < 4; ++i) t.message[4 + i] = generation[i];
+            n = exchange(&t, 8, AETHER_SEARCH_READ_RESULT);
+            if (n < 5 || t.reply[1] != AETHER_ROUTER_OK || get16(t.reply + 2) != offset ||
+                (unsigned)(n - 4) > suffix_length - offset) return AETHER_DNS_TRANSPORT;
+            for (int i = 4; i < n; ++i) expanded[length + 1 + offset++] = (char)t.reply[i];
+        }
+        expanded[length + 1 + suffix_length] = 0;
+        struct aether_dns_stats attempt;
+        enum aether_dns_status status = aether_dns_resolve_aaaa_auto(service, local_port, id, expanded,
+                                                                     timeout_ticks, answers, &attempt);
+        add_ignored(stats, attempt.ignored);
+        if (status != AETHER_DNS_NXDOMAIN && status != AETHER_DNS_NO_DATA) return status;
+    }
+    struct aether_dns_stats attempt;
+    enum aether_dns_status status = aether_dns_resolve_aaaa_auto(service, local_port, id, name,
+                                                                 timeout_ticks, answers, &attempt);
+    add_ignored(stats, attempt.ignored);
+    return status;
+}

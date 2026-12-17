@@ -176,7 +176,12 @@ def test_router_discovery(connection: socket.socket, global_echo: bool = True, d
     rdnss = (bytes((25, 5, 0, 0)) + struct.pack("!I", 120) +
              ipaddress.IPv6Address("2001:db8:1::2").packed +
              ipaddress.IPv6Address("2001:db8:1::1").packed) if dns else b""
-    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", 1500) + rdnss + pio
+    dnssl = b""
+    if dns:
+        names = b"\x04test\x00" + b"\x3f" + b"a" * 63 + b"\x04test\x00"
+        padded = names + bytes((-len(names)) % 8)
+        dnssl = bytes((31, (8 + len(padded)) // 8, 0, 0)) + struct.pack("!I", 120) + padded
+    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", 1500) + rdnss + dnssl + pio
     bad = bytearray(ra); bad[17] = 0
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), bad, 255))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 254))
@@ -472,7 +477,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if dns:
                 test_dns_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER DNS CLIENT PASS", 10)
-                print(f"IPv6 RDNSS discovery, DNS failover, mismatch rejection and AAAA resolution passed under QEMU {firmware.upper()}")
+                print(f"IPv6 DNS discovery, search, failover and AAAA resolution passed under QEMU {firmware.upper()}")
                 return
             test_udp_transport(connection, process, selector, serial, large)
             wait_serial(process, selector, serial, b"AETHER UDP LARGE CLIENT PASS" if large else b"AETHER UDP CLIENT PASS", 10)

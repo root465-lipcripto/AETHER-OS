@@ -150,6 +150,17 @@ failure. Host tests cover option validation, refresh, withdrawal, expiry
 and capacity. BIOS and UEFI QEMU tests advertise two servers and verify
 failover from a silent first server to a responding second server.
 
-DNSSL, DHCPv6, authenticated advertisements and multi-interface scope
-tracking remain unimplemented. DNS query IDs and local ports still come
+DHCPv6, authenticated advertisements and multi-interface scope tracking remain unimplemented. DNS query IDs and local ports still come
 from the caller.
+
+## 2026-12-16 — DNS search suffixes
+
+The IPv6 service stores up to six DNSSL suffixes with independent lifetimes.
+The resolver expands single-label names in advertised order and falls back
+to the bare name after negative answers. Search-list reads include a
+generation number to detect changes during a multi-chunk read.
+
+Host tests cover malformed options, refresh, withdrawal, expiry and capacity.
+BIOS and UEFI QEMU tests check short-name resolution, long suffix reads,
+generation rejection, DNS server failover and timeout. DNSSL support is
+limited to the ASCII hostname syntax accepted by the resolver.

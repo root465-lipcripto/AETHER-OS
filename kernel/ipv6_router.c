@@ -41,11 +41,22 @@ static void remove_dns(struct aether_router_state *state, unsigned index) {
     --state->dns_count;
 }
 
+static void remove_search(struct aether_router_state *state, unsigned index) {
+    for (unsigned i = index + 1; i < state->search_count; ++i) state->search[i - 1] = state->search[i];
+    --state->search_count;
+    ++state->search_generation;
+}
+
 void aether_router_expire(struct aether_router_state *state, uint64_t now) {
     if (!state) return;
     for (unsigned i = 0; i < state->dns_count;) {
         struct aether_rdnss_entry *d = &state->dns[i];
         if (!aether_router_remaining(d->lifetime, d->since, now)) remove_dns(state, i);
+        else ++i;
+    }
+    for (unsigned i = 0; i < state->search_count;) {
+        struct aether_dnssl_entry *d = &state->search[i];
+        if (!aether_router_remaining(d->lifetime, d->since, now)) remove_search(state, i);
         else ++i;
     }
     for (unsigned i = 0; i < AETHER_ROUTER_COUNT; ++i)
@@ -127,6 +138,91 @@ static void update_dns(struct aether_router_state *state, const uint8_t *opt, ui
     }
 }
 
+/* Decode an uncompressed DNS name into the hostname syntax used by the resolver.
+   A zero at the start of a name denotes padding, which must be all zero. */
+static bool search_name(const uint8_t *opt, size_t size, size_t *offset,
+                        char name[AETHER_DNSSL_NAME_MAX + 1], unsigned *length) {
+    size_t at = *offset;
+    unsigned used = 0, wire = 0;
+    while (at < size) {
+        unsigned label = opt[at++];
+        if (++wire > 255 || label > 63 || label > size - at) return false;
+        if (!label) {
+            if (!used) return false;
+            name[used] = 0;
+            *length = used;
+            *offset = at;
+            return true;
+        }
+        wire += label;
+        if (wire > 255 || used + label + (used != 0) > AETHER_DNSSL_NAME_MAX) return false;
+        if (used) name[used++] = '.';
+        for (unsigned i = 0; i < label; ++i) {
+            uint8_t c = opt[at++];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + ('a' - 'A'));
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return false;
+            name[used++] = (char)c;
+        }
+    }
+    return false;
+}
+static bool search_equal(const struct aether_dnssl_entry *entry, const char *name, unsigned length) {
+    if (entry->length != length) return false;
+    for (unsigned i = 0; i < length; ++i) if (entry->name[i] != name[i]) return false;
+    return true;
+}
+static void update_search(struct aether_router_state *state, const uint8_t *opt, uint64_t now) {
+    size_t size = (size_t)opt[1] * 8;
+    if (size < 16) return;
+    char name[AETHER_DNSSL_NAME_MAX + 1];
+    unsigned length = 0, names = 0;
+    size_t at = 8;
+    /* Validate the entire option before changing the repository. */
+    while (at < size && opt[at]) {
+        if (!search_name(opt, size, &at, name, &length)) return;
+        ++names;
+    }
+    if (!names) return;
+    for (size_t i = at; i < size; ++i) if (opt[i]) return;
+    uint32_t lifetime = read32(opt + 4);
+    ++state->search_generation;
+    unsigned insert = 0;
+    at = 8;
+    while (at < size && opt[at]) {
+        if (!search_name(opt, size, &at, name, &length)) return;
+        unsigned index = 0;
+        while (index < state->search_count && !search_equal(&state->search[index], name, length)) ++index;
+        if (index < state->search_count) {
+            if (!lifetime) {
+                remove_search(state, index);
+                if (index < insert) --insert;
+            } else {
+                state->search[index].since = now;
+                state->search[index].lifetime = lifetime;
+            }
+            continue;
+        }
+        if (!lifetime) continue;
+        if (state->search_count == AETHER_DNSSL_COUNT) {
+            unsigned shortest = 0;
+            for (unsigned i = 1; i < state->search_count; ++i)
+                if (aether_router_remaining(state->search[i].lifetime, state->search[i].since, now) <=
+                    aether_router_remaining(state->search[shortest].lifetime, state->search[shortest].since, now))
+                    shortest = i;
+            /* Keep earlier names from this same option ahead of later ones. */
+            if (shortest < insert) continue;
+            remove_search(state, shortest);
+        }
+        for (unsigned i = state->search_count; i > insert; --i) state->search[i] = state->search[i - 1];
+        struct aether_dnssl_entry *entry = &state->search[insert++];
+        for (unsigned i = 0; i <= length; ++i) entry->name[i] = name[i];
+        entry->length = (uint8_t)length;
+        entry->since = now; entry->lifetime = lifetime;
+        ++state->search_count;
+    }
+}
+
 bool aether_router_advertisement(struct aether_router_state *state, const uint8_t *frame,
                                  size_t length, const uint8_t mac[6], const uint8_t local[16],
                                  uint64_t now) {
@@ -174,6 +270,7 @@ bool aether_router_advertisement(struct aether_router_state *state, const uint8_
         const uint8_t *opt = msg + off;
         if (opt[0] == 3) update_prefix(state, opt, now);
         if (opt[0] == 25) update_dns(state, opt, now);
+        if (opt[0] == 31) update_search(state, opt, now);
         if (opt[0] == 5) {
             uint32_t mtu = read32(opt + 4);
             if (mtu >= 1280 && mtu <= 1500) state->mtu = mtu;

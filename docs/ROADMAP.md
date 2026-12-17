@@ -155,7 +155,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.
 - [x] Add a bounded DNS AAAA resolver over IPv6 UDP, validate compressed names and CNAME chains, and test replies and timeout in QEMU.
 - [x] Discover recursive DNS servers through IPv6 RDNSS advertisements and try alternate servers on timeout.
-- Extend DNS with search suffixes, caching, entropy-backed IDs and ports, and TCP fallback.
+- [x] Discover DNSSL search suffixes and resolve single-label names through the advertised search list.
+- Extend DNS with caching, entropy-backed IDs and ports, and TCP fallback.
 - Implement DHCP, TCP, and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.

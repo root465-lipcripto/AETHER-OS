@@ -47,6 +47,14 @@ static void router_query(const struct aether_router_state *state, const struct a
             put32(reply->valid_seconds, aether_slaac_remaining(a->valid_seconds, a->valid_since, now));
             put32(reply->preferred_seconds, aether_slaac_remaining(a->preferred_seconds, a->preferred_since, now));
         }
+    } else if (query[1] == AETHER_ROUTER_KIND_SEARCH && index < AETHER_DNSSL_COUNT) {
+        reply->status = index < state->search_count ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
+        if (reply->status == AETHER_ROUTER_OK) {
+            const struct aether_dnssl_entry *d = &state->search[index];
+            reply->prefix_length = d->length;
+            put32(reply->address, state->search_generation);
+            put32(reply->valid_seconds, aether_router_remaining(d->lifetime, d->since, now));
+        }
     } else if (query[1] == AETHER_ROUTER_KIND_DNS && index < AETHER_RDNSS_COUNT) {
         reply->status = index < state->dns_count ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
         if (reply->status == AETHER_ROUTER_OK) {
@@ -102,7 +110,7 @@ int aether_main(void) {
         }
     }
     aether_write("AETHER IPV6 CONTROL READY\n", 26);
-    struct aether_router_state routers = {.mtu = 1500, .reachable_ms = 30000,
+    static struct aether_router_state routers = {.mtu = 1500, .reachable_ms = 30000,
                                           .retrans_ms = 1000, .hop_limit = 64};
     struct aether_slaac slaac = {0};
     unsigned router_probes = 0;
@@ -212,6 +220,23 @@ int aether_main(void) {
                 else if (extended_udp || (received > 0 && (message[0] == AETHER_UDP_BIND ||
                          message[0] == AETHER_UDP_CLOSE || message[0] == AETHER_UDP_SEND))) {
                     /* The UDP command already produced its response. */
+                } else if (received == 8 && message[0] == AETHER_SEARCH_READ) {
+                    unsigned index = message[1], offset = (unsigned)message[2] << 8 | message[3];
+                    response.bytes[0] = AETHER_SEARCH_READ_RESULT;
+                    response.bytes[1] = AETHER_ROUTER_INVALID;
+                    response_size = 2;
+                    if (index >= routers.search_count) response.bytes[1] = AETHER_ROUTER_EMPTY;
+                    else if (offset <= routers.search[index].length &&
+                             (((uint32_t)message[4] << 24 | (uint32_t)message[5] << 16 |
+                               (uint32_t)message[6] << 8 | message[7]) == routers.search_generation)) {
+                        const struct aether_dnssl_entry *d = &routers.search[index];
+                        unsigned count = d->length - offset;
+                        if (count > 60) count = 60;
+                        response.bytes[1] = AETHER_ROUTER_OK;
+                        response.bytes[2] = message[2]; response.bytes[3] = message[3];
+                        for (unsigned i = 0; i < count; ++i) response.bytes[4 + i] = (uint8_t)d->name[offset + i];
+                        response_size = 4 + count;
+                    }
                 } else if (received == sizeof(struct aether_route_query) && message[0] == AETHER_ROUTE_QUERY) {
                     response.route = (struct aether_route_result){.operation = AETHER_ROUTE_RESULT};
                     response.route.status = (uint8_t)aether_ipv6_route(&routers, &slaac, address, message + 1,

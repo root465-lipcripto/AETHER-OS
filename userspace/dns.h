@@ -34,4 +34,9 @@ enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t s
 enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t local_port,
     uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+/* Expands single-label names with advertised search suffixes, then tries
+   the bare name. Names containing a dot are queried as supplied. */
+enum aether_dns_status aether_dns_resolve_aaaa_search(uint64_t service, uint16_t local_port,
+    uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats);
 #endif

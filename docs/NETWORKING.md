@@ -268,6 +268,30 @@ expiry, infinite lifetimes and capacity. `make dns-qemu-test` advertises two
 servers in BIOS and UEFI QEMU, leaves the first silent and checks successful
 resolution through the second. It also checks a mismatched reply and timeout.
 
-DNSSL search suffixes, DHCPv6 configuration, SEND authentication and
-multi-interface scope tracking remain open. Router advertisements are currently
+DHCPv6 configuration, SEND authentication and multi-interface scope tracking remain open. Router advertisements are currently
 unauthenticated. A host on the local link can advertise a false DNS server.
+
+## DNS search suffixes
+
+The control service also accepts DNSSL options from router advertisements
+according to [RFC 8106 section 5.2](https://datatracker.ietf.org/doc/html/rfc8106#section-5.2).
+It retains up to six suffixes with independent lifetimes. Advertisements
+refresh entries, zero lifetime withdraws them, and expired entries are removed.
+The parser accepts uncompressed DNS names using the ASCII letters, digits,
+hyphens and underscores supported by the resolver. Malformed options are
+discarded without changing the stored list.
+
+Use `AETHER_ROUTER_KIND_SEARCH` to query an entry. The router result contains
+the text length in `prefix_length`, the remaining lifetime in
+`valid_seconds`, and a four-byte big-endian generation number at the start
+of `address`. `AETHER_SEARCH_READ` accepts the index, a two-byte offset and
+that generation number after the operation byte. Its reply contains the
+operation, status, offset and up to 60 text bytes. A changed generation
+invalidates the read so clients can avoid combining different advertisements.
+
+`aether_dns_resolve_aaaa_search` expands single-label names using the
+advertised suffixes in order. It proceeds to the next suffix after a negative
+DNS answer and finally tries the bare name. Names containing a dot are queried
+as supplied. Each candidate uses the automatic RDNSS server selection.
+The QEMU DNS test checks short-name expansion, multi-chunk suffix reads and
+rejection of an incorrect generation number.

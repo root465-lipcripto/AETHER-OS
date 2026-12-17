@@ -97,6 +97,42 @@ int main(void) {
     struct aether_router_state invalid = {0};
     CHECK(aether_router_advertisement(&invalid, frame, 134, mac, local, 500));
     CHECK(!invalid.dns_count && invalid.routers[0].valid);
+    struct aether_router_state suffixes = {0};
+    const uint8_t names[] = {7, 'E','x','a','m','p','l','e', 4, 't','e','s','t', 0,
+                             3, 'l','a','b', 4, 't','e','s','t', 0};
+    frame[19] = 80; frame[102] = 31; frame[103] = 4;
+    frame[104] = frame[105] = frame[106] = frame[107] = frame[108] = 0; frame[109] = 5;
+    memcpy(frame + 110, names, sizeof(names));
+    frame[124] = 0xc0; checksum(frame, 134);
+    CHECK(aether_router_advertisement(&suffixes, frame, 134, mac, local, 100));
+    CHECK(!suffixes.search_count);
+    memcpy(frame + 110, names, sizeof(names)); checksum(frame, 134);
+    CHECK(aether_router_advertisement(&suffixes, frame, 134, mac, local, 100));
+    CHECK(suffixes.search_count == 2 && !strcmp(suffixes.search[0].name, "example.test") &&
+          !strcmp(suffixes.search[1].name, "lab.test"));
+    uint32_t generation = suffixes.search_generation;
+    frame[19] = 72; frame[103] = 3;
+    memcpy(frame + 110, names, 14); frame[124] = frame[125] = 0;
+    frame[106] = frame[107] = frame[108] = frame[109] = 0xff; checksum(frame, 126);
+    CHECK(aether_router_advertisement(&suffixes, frame, 126, mac, local, 200));
+    CHECK(suffixes.search[0].lifetime == UINT32_MAX && suffixes.search_generation != generation);
+    aether_router_expire(&suffixes, 600);
+    CHECK(suffixes.search_count == 1 && !strcmp(suffixes.search[0].name, "example.test"));
+    frame[106] = frame[107] = frame[108] = frame[109] = 0; checksum(frame, 126);
+    CHECK(aether_router_advertisement(&suffixes, frame, 126, mac, local, 700));
+    CHECK(!suffixes.search_count);
+    struct aether_router_state search_full = {0};
+    frame[19] = 80; frame[103] = 4;
+    frame[109] = 60;
+    memset(frame + 110, 0, 24);
+    for (unsigned i = 0; i < 7; ++i) {
+        frame[110 + 3 * i] = 1;
+        frame[111 + 3 * i] = (uint8_t)('a' + i);
+    }
+    checksum(frame, 134);
+    CHECK(aether_router_advertisement(&search_full, frame, 134, mac, local, 800));
+    CHECK(search_full.search_count == AETHER_DNSSL_COUNT);
+    for (unsigned i = 0; i < AETHER_DNSSL_COUNT; ++i) CHECK(search_full.search[i].name[0] == (char)('a' + i));
     puts("IPv6 router discovery tests passed");
     return 0;
 }
