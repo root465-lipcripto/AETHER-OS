@@ -46,6 +46,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Preempt runnable ring-3 tasks on PIT ticks and validate CPU-bound parent/child progress ordering in BIOS QEMU.
 - [x] Install the COM1 receive IRQ4 gate, buffer serial input in the kernel, and verify received bytes in the BIOS QEMU shell test.
 - [x] Add a calibrated xAPIC periodic timer with a legacy PIT/PIC fallback, and verify preemption on BIOS and UEFI in QEMU.
+- [x] Route keyboard, serial and optional PS/2 mouse interrupts through the I/O APIC using MADT overrides, with validated fallback and rollback.
 - [x] Discover and validate RSDP, RSDT/XSDT and MADT tables, retaining bounded processor, I/O APIC and interrupt override records without writing firmware tables.
 - Start with one CPU. Add SMP only after locking and interrupt behavior are specified.
 

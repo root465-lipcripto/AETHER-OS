@@ -68,6 +68,7 @@ make user-session-test # serial/keyboard shell, concurrent AEX control, service 
 make runtime-console-test # UEFI GOP text, AEX surfaces, PS/2 keyboard/mouse events, cleanup, and QEMU pixels
 make uefi-compositor-service-test # UEFI QEMU compositor windows, input routing, and pixel checks
 make lapic-qemu-test # BIOS/UEFI LAPIC and PIC fallback preemption
+make ioapic-qemu-test # I/O APIC routing, input and PIC fallback
 ```
 
 The BIOS raw disk image is written to `build/AETHER.img`. All generated files stay inside this repository's `build/` directory. The UEFI image additionally needs `mkfs.fat`, `mtools` (`mmd`, `mcopy`), and GNU binutils:

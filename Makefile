@@ -6,7 +6,7 @@ build:
 network-service:
 	./scripts/build-network-service.sh
 
-test: build acpi-test afs-test aex-test editor-test desktop-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
+test: build acpi-test ioapic-test afs-test aex-test editor-test desktop-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -218,3 +218,14 @@ acpi-qemu-test: build uefi-build acpi-test
 .PHONY: lapic-qemu-test
 lapic-qemu-test: uefi-build
 	python3 scripts/test-lapic-qemu.py
+
+.PHONY: ioapic-test
+ioapic-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/ioapic.c tests/test_ioapic.c -o build/test-ioapic
+	./build/test-ioapic
+
+.PHONY: ioapic-qemu-test
+ioapic-qemu-test: lapic-qemu-test
+	AETHER_EXPECT_IOAPIC=1 $(MAKE) blocking-input-test uefi-compositor-service-test
+	AETHER_FORCE_PIC=1 AETHER_EXPECT_PIC=1 $(MAKE) blocking-input-test

@@ -23,7 +23,7 @@ tables are never modified by the parser.
 The discovered topology is available through `aether_acpi_topology()` after
 successful initialization. Discovery itself does not program an interrupt controller. The bootstrap CPU
 can use the [local APIC timer](LAPIC.md) after discovery. AML interpretation,
-I/O APIC routing and SMP startup remain future work.
+[I/O APIC routing](IOAPIC.md) uses the discovered interrupt overrides. SMP startup remains future work.
 
 ## Verification
 

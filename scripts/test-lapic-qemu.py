@@ -59,6 +59,9 @@ def run(work, firmware, fallback, masked=False):
                 if b"AETHER PARENT WAIT OK" in output:
                     expected = b"AETHER timer: PIT fallback" if fallback else b"AETHER timer: LAPIC periodic count="
                     assert expected in output, output[-2500:]
+                    external = (b"AETHER external interrupts: PIC fallback" if fallback
+                                else b"AETHER external interrupts: I/O APIC")
+                    assert external in output, output[-2500:]
                     assert output.index(b"AETHER CHILD DONE") < output.index(b"AETHER PARENT DONE"), output[-2500:]
                     print(f"{firmware} {'PIC fallback' if fallback else 'LAPIC'}: preemption passed")
                     return

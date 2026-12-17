@@ -90,7 +90,8 @@ bool aether_lapic_timer_init(uint64_t address) {
     }
     uint32_t saved_svr = read_reg(REG_SVR), saved_lvt = read_reg(REG_TIMER);
     uint32_t saved_div = read_reg(REG_DIVIDE), saved_initial = read_reg(REG_INITIAL);
-    write_reg(REG_SVR, (saved_svr & ~0xffu) | 0x100u | AETHER_LAPIC_SPURIOUS_VECTOR);
+    /* Allow EOI broadcasts for level-triggered I/O APIC routes. */
+    write_reg(REG_SVR, (saved_svr & ~(0xffu | (1u << 12))) | 0x100u | AETHER_LAPIC_SPURIOUS_VECTOR);
     write_reg(REG_TIMER, TIMER_MASK | AETHER_LAPIC_TIMER_VECTOR);
     write_reg(REG_DIVIDE, 3u); /* divide by 16 */
     uint32_t a = sample(), b = sample(), c = sample();
@@ -121,4 +122,5 @@ bool aether_lapic_timer_init(uint64_t address) {
 }
 bool aether_lapic_timer_active(void) { return period != 0; }
 uint32_t aether_lapic_timer_period(void) { return period; }
+uint8_t aether_lapic_id(void) { return period ? (uint8_t)(read_reg(REG_ID) >> 24) : 0xff; }
 void aether_lapic_eoi(void) { if (registers) write_reg(REG_EOI, 0); }

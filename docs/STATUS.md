@@ -421,3 +421,16 @@ The full host suite, blocking input, IPC queue and UEFI compositor tests passed.
 x2APIC, I/O APIC routing, secondary CPU startup and physical AMD hardware
 remain unverified or unimplemented. The PIC fallback requires legacy
 interrupt routing to be available in firmware.
+
+## 2026-12-17 — I/O APIC routing
+
+The kernel can route keyboard, COM1 and optional PS/2 mouse interrupts to
+the bootstrap CPU through the I/O APIC. It uses MADT source overrides and
+checks the controller ranges and redirection entries. Unused ordinary routes
+are masked while firmware NMI/SMI/INIT entries are preserved. Programming
+failures restore modified entries, and a failed restoration halts the kernel.
+
+`make ioapic-test` exercises routing and injected write failures.
+`make ioapic-qemu-test` checks BIOS/UEFI routing, serial input, QMP keyboard
+and mouse input, and the legacy PIC fallback. See [IOAPIC.md](IOAPIC.md)
+for limits and firmware requirements.

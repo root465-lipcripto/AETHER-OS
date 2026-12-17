@@ -3,6 +3,7 @@
 #include "boot_info.h"
 #include "acpi.h"
 #include "lapic.h"
+#include "ioapic.h"
 #include "interrupts.h"
 #include "memory.h"
 #include "vm.h"
@@ -67,7 +68,7 @@ static void serial_init(void) {
 }
 
 #if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
-static void timer_init(void) {
+static enum aether_ioapic_result timer_init(void) {
     /* Remap the PIC; enable PIT, PS/2 keyboard when present, and COM1 RX. */
     __asm__ volatile("cli" ::: "memory");
     outb(0x21u, 0xffu);
@@ -103,7 +104,16 @@ static void timer_init(void) {
         if (acpi && aether_lapic_timer_init(acpi->lapic_address))
             outb(0x21u, (uint8_t)(master_mask | 1u));
     }
+    enum aether_ioapic_result routes = AETHER_IOAPIC_UNAVAILABLE;
+    if (aether_lapic_timer_active()) {
+        routes = aether_ioapic_init(keyboard_ready, mouse_ready);
+        if (routes == AETHER_IOAPIC_READY) {
+            outb(0x21u, 0xffu);
+            outb(0xa1u, 0xffu);
+        }
+    }
     aether_uart_rx_enable();
+    return routes;
 }
 #endif
 
@@ -431,7 +441,8 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         uint64_t input_owner = aether_task_graphics_input_owner();
         bool received = aether_keyboard_handle_irq(input_owner);
         if (received) aether_task_console_input_ready();
-        outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ1. */
+        if (aether_ioapic_active()) aether_lapic_eoi();
+        else outb(0x20u, 0x20u);
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
@@ -443,7 +454,8 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (frame->vector == 36u) {
         bool received = aether_uart_handle_irq();
         if (received) aether_task_console_input_ready();
-        outb(0x20u, 0x20u); /* EOI to the master PIC for IRQ4. */
+        if (aether_ioapic_active()) aether_lapic_eoi();
+        else outb(0x20u, 0x20u);
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
@@ -455,8 +467,11 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
     if (frame->vector == 44u) {
         uint64_t input_owner = aether_task_graphics_input_owner();
         (void)aether_mouse_handle_irq(input_owner);
-        outb(0xa0u, 0x20u); /* EOI to the slave PIC for IRQ12. */
-        outb(0x20u, 0x20u); /* EOI to the master PIC cascade. */
+        if (aether_ioapic_active()) aether_lapic_eoi();
+        else {
+            outb(0xa0u, 0x20u);
+            outb(0x20u, 0x20u);
+        }
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
         if (!next) return 0;
         if (next != frame && (next->cs & 3u) == 3u) {
@@ -1072,7 +1087,14 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             } else {
                 aether_framebuffer_console_start();
-                timer_init();
+                enum aether_ioapic_result routes = timer_init();
+                if (routes == AETHER_IOAPIC_RESTORE_FAILED) {
+                    serial_puts("AETHER I/O APIC rollback failed\n");
+                    kernel_halt();
+                }
+                serial_puts(routes == AETHER_IOAPIC_READY ?
+                    "AETHER external interrupts: I/O APIC\n" :
+                    "AETHER external interrupts: PIC fallback\n");
                 if (aether_lapic_timer_active()) {
                     serial_puts("AETHER timer: LAPIC periodic count=");
                     serial_put_u64(aether_lapic_timer_period());

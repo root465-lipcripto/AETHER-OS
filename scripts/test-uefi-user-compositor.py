@@ -356,6 +356,9 @@ def main() -> int:
                     f"pixel ({x}, {y}) did not become {expected}")
 
             wait_serial(b"AETHER AFS user session started", 25)
+            if os.environ.get("AETHER_EXPECT_IOAPIC"):
+                require(b"AETHER external interrupts: I/O APIC" in output,
+                        "I/O APIC was not selected for input")
             wait_serial(b"service started", 10)
             wait_serial(b"AETHER USER COMPOSITOR SERVICE READY", 10)
             cursor_frame = capture(screenshot)

@@ -12,7 +12,7 @@ PIT channel 2 provide a median estimate for the 100 Hz target. At least two
 samples must agree within 25 percent. The driver checks that the periodic
 counter advances before masking PIC IRQ0. Vector 48 acknowledges the local
 APIC; the spurious vector 255 returns without an EOI. Keyboard, mouse and
-COM1 still use the legacy PIC routing.
+COM1 use [I/O APIC routing](IOAPIC.md) when available, with PIC fallback.
 
 If discovery, capability checks or calibration fail, the kernel retains the
 PIT channel 0 and PIC timer path. Build with `AETHER_FORCE_PIC=1` to select
@@ -28,6 +28,6 @@ APIC available to firmware. The host suite and UEFI compositor test cover
 other scheduler and input paths.
 
 This driver covers one CPU in xAPIC mode. It does not configure x2APIC,
-I/O APIC routes, interprocessor interrupts, or secondary processors.
+interprocessor interrupts, or secondary processors.
 Physical AMD timer accuracy and interrupt routing remain unverified.
 The register model follows the [AMD64 system programming manual](https://docs.amd.com/v/u/en-US/24593_3.44_APM_Vol2).

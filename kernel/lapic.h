@@ -8,5 +8,6 @@
 bool aether_lapic_timer_init(uint64_t physical_address);
 bool aether_lapic_timer_active(void);
 uint32_t aether_lapic_timer_period(void);
+uint8_t aether_lapic_id(void);
 void aether_lapic_eoi(void);
 #endif

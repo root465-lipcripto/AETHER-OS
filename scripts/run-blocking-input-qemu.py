@@ -82,6 +82,10 @@ def main() -> int:
             serial.sendall(b"x\n")
             wait_for(b"AETHER INPUT SCHEDULER PASS", 10.0)
             wait_for(b"AETHER AFS user session ended", 5.0)
+            if os.environ.get("AETHER_EXPECT_IOAPIC") and b"AETHER external interrupts: I/O APIC" not in output:
+                raise RuntimeError("I/O APIC was not selected")
+            if os.environ.get("AETHER_EXPECT_PIC") and b"AETHER external interrupts: PIC fallback" not in output:
+                raise RuntimeError("PIC fallback was not selected")
 
             block_at = output.index(b"AETHER TEST INPUT TASK BLOCKED")
             child_at = output.index(b"AETHER INPUT CHILD RAN")
