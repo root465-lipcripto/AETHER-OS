@@ -9,6 +9,7 @@
 #include "heap.h"
 #include "memory.h"
 #include "syscall.h"
+#include "ipc_queue.h"
 #include "net_packet.h"
 #include "virtio_net.h"
 #include "random.h"
@@ -45,14 +46,7 @@ enum task_state {
 };
 enum task_block_reason {
     TASK_BLOCK_NONE, TASK_BLOCK_CHILD, TASK_BLOCK_CONSOLE, TASK_BLOCK_IPC,
-    TASK_BLOCK_EVENT
-};
-
-struct task_mailbox {
-    uint8_t bytes[AETHER_SYSCALL_MAX_MESSAGE];
-    uint32_t length;
-    uint64_t sender_handle;
-    bool full;
+    TASK_BLOCK_EVENT, TASK_BLOCK_SEND
 };
 
 struct task_control {
@@ -70,6 +64,7 @@ struct task_control {
     uint64_t ipc_send_handles[TASK_IPC_SEND_CAPS_MAX];
     uint32_t ipc_send_cap_count;
     uint64_t waiting_child_handle;
+    uint64_t waiting_send_handle;
     uint64_t event_deadline;
     uint64_t entry;
     uint64_t user_stack;
@@ -93,7 +88,7 @@ struct task_control {
     uint16_t console_read_length;
     uint8_t kernel_stack[TASK_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
     struct aether_exception_frame *saved_frame;
-    struct task_mailbox mailbox;
+    struct aether_ipc_queue mailbox;
     enum task_state state;
 };
 
@@ -802,13 +797,25 @@ static struct aether_exception_frame *switch_to(int32_t next) {
     return tasks[next].saved_frame;
 }
 
+static void wake_send_waiters(uint64_t receiver, uint64_t sender) {
+    for (uint32_t i = 0; i < TASK_COUNT; ++i) {
+        struct task_control *task = &tasks[i];
+        if (task->state == TASK_BLOCKED && task->block_reason == TASK_BLOCK_SEND &&
+            task->waiting_send_handle == receiver && (!sender || task->handle == sender)) {
+            task->waiting_send_handle = 0;
+            task->block_reason = TASK_BLOCK_NONE;
+            task->state = TASK_READY;
+        }
+    }
+}
+
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
+    wake_send_waiters(task->handle, 0);
     task_revoke_ipc_target(task->handle);
     if (task->handle != 0) aether_keyboard_discard_owner(task->handle);
     if (task->handle != 0) aether_mouse_discard_owner(task->handle);
     if (!release_graphics_surface(task)) cleanup_succeeded = false;
-    task->mailbox.full = false;
-    task->mailbox.sender_handle = 0;
+    clear_bytes(&task->mailbox, sizeof(task->mailbox));
     task->exit_value = exit_value;
     if (task->executable) {
         ++aex_completed_count;
@@ -876,7 +883,7 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
             return frame;
         }
-        if (current->mailbox.full) { frame->rax = 1; return frame; }
+        if (current->mailbox.count) { frame->rax = 1; return frame; }
         for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i) {
             int32_t child = find_handle(current->child_handles[i]);
             if (child >= 0 && tasks[child].state == TASK_ZOMBIE) {
@@ -948,7 +955,7 @@ struct aether_exception_frame *aether_task_dispatch(
             while (length < capacity) {
                 /* Defer IPC until the current line has been submitted. */
                 if (current->console_read_interruptible && length == 0 &&
-                    current->mailbox.full) {
+                    current->mailbox.count) {
                     current->console_read_active = false;
                     current->console_read_length = 0;
                     frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
@@ -1009,24 +1016,42 @@ struct aether_exception_frame *aether_task_dispatch(
         int32_t next = select_next();
         return next < 0 ? frame : switch_to(next);
     }
-    case AETHER_SYSCALL_IPC_SEND: {
+    case AETHER_SYSCALL_IPC_SEND:
+    case AETHER_SYSCALL_IPC_SEND_BLOCKING: {
         int32_t receiver = find_handle(frame->rdi);
         uint64_t length = frame->rdx;
-        if (receiver < 0 || !task_can_send_to(current, frame->rdi)) {
+        if (receiver < 0 || tasks[receiver].state == TASK_ZOMBIE ||
+            !task_can_send_to(current, frame->rdi)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
         } else if (length > AETHER_SYSCALL_MAX_MESSAGE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
         } else if (!user_range(current, frame->rsi, length, false)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
-        } else if (tasks[receiver].mailbox.full) {
-            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+        } else if (tasks[receiver].mailbox.count >= AETHER_IPC_QUEUE_CAPACITY) {
+            if (syscall_number != AETHER_SYSCALL_IPC_SEND_BLOCKING) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+            } else if (frame->rip < 2u || !user_range(current, frame->rip - 2u, 2u, false)) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            } else {
+                const volatile uint8_t *instruction =
+                    (const volatile uint8_t *)(uintptr_t)(frame->rip - 2u);
+                if (instruction[0] != 0xcdu || instruction[1] != 0x80u) {
+                    frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+                    return frame;
+                }
+                current->waiting_send_handle = frame->rdi;
+                current->block_reason = TASK_BLOCK_SEND;
+                current->state = TASK_BLOCKED;
+                frame->rip -= 2u;
+                return switch_to(select_next());
+            }
         } else {
-            struct task_mailbox *box = &tasks[receiver].mailbox;
+            struct aether_ipc_queue *box = &tasks[receiver].mailbox;
             const volatile uint8_t *source = (const volatile uint8_t *)(uintptr_t)frame->rsi;
-            for (uint64_t i = 0; i < length; ++i) box->bytes[i] = source[i];
-            box->length = (uint32_t)length;
-            box->sender_handle = current->handle;
-            box->full = true;
+            if (!aether_ipc_queue_push(box, current->handle, source, (size_t)length)) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+                return frame;
+            }
             if (tasks[receiver].state == TASK_BLOCKED &&
                 (tasks[receiver].block_reason == TASK_BLOCK_IPC ||
                  tasks[receiver].block_reason == TASK_BLOCK_EVENT ||
@@ -1063,7 +1088,7 @@ struct aether_exception_frame *aether_task_dispatch(
                    frame->rdx < frame->rdi + capacity &&
                    frame->rdi < frame->rdx + sizeof(uint64_t)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
-        } else if (!current->mailbox.full) {
+        } else if (!current->mailbox.count) {
             if (!blocking) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
             } else if (frame->rip < 2u ||
@@ -1082,24 +1107,23 @@ struct aether_exception_frame *aether_task_dispatch(
                 frame->rip -= 2u;
                 return switch_to(select_next());
             }
-        } else if (current->mailbox.length > capacity) {
+        } else if (aether_ipc_queue_front(&current->mailbox)->length > capacity) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
         } else {
+            const struct aether_ipc_message *message = aether_ipc_queue_front(&current->mailbox);
             volatile uint8_t *target = (volatile uint8_t *)(uintptr_t)frame->rdi;
-            for (uint32_t i = 0; i < current->mailbox.length; ++i)
-                target[i] = current->mailbox.bytes[i];
+            for (uint32_t i = 0; i < message->length; ++i) target[i] = message->bytes[i];
             if (include_sender) {
                 volatile uint8_t *sender_target =
                     (volatile uint8_t *)(uintptr_t)frame->rdx;
                 const uint8_t *sender_source =
-                    (const uint8_t *)&current->mailbox.sender_handle;
+                    (const uint8_t *)&message->sender;
                 for (size_t i = 0; i < sizeof(uint64_t); ++i)
                     sender_target[i] = sender_source[i];
             }
-            frame->rax = current->mailbox.length;
-            current->mailbox.full = false;
-            current->mailbox.length = 0;
-            current->mailbox.sender_handle = 0;
+            frame->rax = message->length;
+            aether_ipc_queue_pop(&current->mailbox);
+            wake_send_waiters(current->handle, 0);
         }
         return frame;
     }
@@ -1113,6 +1137,7 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         struct task_control *task = &tasks[sender];
+        wake_send_waiters(receiver_handle, sender_handle);
         for (uint32_t i = 0; i < task->ipc_send_cap_count; ++i) {
             if (task->ipc_send_handles[i] != receiver_handle) continue;
             for (uint32_t j = i + 1u; j < task->ipc_send_cap_count; ++j)

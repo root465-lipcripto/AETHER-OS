@@ -84,12 +84,8 @@ static inline bool aether_window_client_request(
     struct aether_window_reply *reply) {
     if (client == 0 || request == 0 || reply == 0 || client->compositor == 0 ||
         request->version != AETHER_WINDOW_PROTOCOL_VERSION) return false;
-    int64_t sent;
-    do {
-        sent = aether_call3(AETHER_SYS_IPC_SEND, client->compositor,
-                            (uintptr_t)request, sizeof(*request));
-        if (sent == -(int64_t)AETHER_EAGAIN) (void)aether_call0(AETHER_SYS_YIELD);
-    } while (sent == -(int64_t)AETHER_EAGAIN);
+    int64_t sent = aether_call3(AETHER_SYS_IPC_SEND_BLOCKING, client->compositor,
+                                (uintptr_t)request, sizeof(*request));
     if (sent != (int64_t)sizeof(*request)) return false;
     return aether_window_client_receive_reply(client, reply);
 }

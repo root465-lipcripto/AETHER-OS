@@ -43,8 +43,11 @@ nearest-neighbor scaling.
 
 `userspace/include/desktop_icons.h` contains the bounded icon drawing and hit
 testing. The compositor advances the hover frame using the kernel clock and
-repaints the affected icon rectangle. The renderer can later be extended to
-accept supplied animation frames while retaining the same hover behavior.
+repaints the affected icon rectangle. The four provisional frames advance every
+25 PIT ticks (nominally 250 ms). Only the hovered icon advances. The frame count
+and timing are defined in `desktop_icons.h`. The current illustrations are
+drawn in code. Supplied artwork can replace the drawing routine while keeping
+the same hit testing and hover behavior.
 
 Init grants the compositor read access to `desktop.cfg` and grants the settings
 task read/write access to that file only. The compositor accepts theme changes
@@ -77,3 +80,10 @@ shell command survives a launch request.
 The motion preference follows the general accessibility guidance in
 [W3C Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions).
 This is a native implementation and has no web media-query dependency.
+
+## Motion reference
+
+The [W3C guidance on animation from interactions](https://www.w3.org/WAI/WCAG21/Understanding/animation-from-interactions)
+recommends allowing users to disable nonessential motion. The desktop motion
+setting follows that principle. Hover feedback remains visible when animation
+is disabled. This is a design reference for the native desktop.

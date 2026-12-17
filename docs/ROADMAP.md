@@ -72,7 +72,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 ## Milestone 4 — Kernel services and process model
 
 - [x] Define and verify initial syscall ABI v1 with version query, bounded console output, and checked error returns for the built-in CPL3 address space.
-- [x] Specify a bounded one-message IPC mailbox and peer-handle checks for the built-in task pair.
+- [x] Provide bounded eight-message IPC queues, sender identity, scoped peer checks, and blocking sends with wakeup on space, revocation, or receiver exit.
 - [x] Add cooperative yield/exit switching between two isolated built-in user tasks.
 - [x] Add timer-driven round-robin preemption among runnable AEX tasks.
 - [x] Add validated AEX v1 loading plus bounded kernel task creation and exit-time resource reaping.

@@ -3,12 +3,17 @@
 #include "ipv6_udp.h"
 #include "include/udp_protocol.h"
 #define AETHER_UDP_ENDPOINTS 8u
+struct aether_udp_received {
+    uint16_t port, length;
+    uint8_t source[16], data[AETHER_UDP_QUEUED_MAX];
+};
 struct aether_udp_binding {
     uint64_t owner, tx_started;
-    uint16_t port, tx_port, tx_length, tx_written, rx_port, rx_length;
-    bool queued, tx_active, rx_full;
-    uint8_t tx_destination[16], rx_source[16];
-    uint8_t tx_data[AETHER_UDP_QUEUED_MAX], rx_data[AETHER_UDP_QUEUED_MAX];
+    uint16_t port, tx_port, tx_length, tx_written;
+    bool queued, tx_active;
+    uint8_t rx_head, rx_count;
+    uint8_t tx_destination[16], tx_data[AETHER_UDP_QUEUED_MAX];
+    struct aether_udp_received rx[AETHER_UDP_RX_QUEUE_CAPACITY];
 };
 struct aether_udp_endpoints { struct aether_udp_binding slots[AETHER_UDP_ENDPOINTS]; };
 struct aether_udp_outgoing {

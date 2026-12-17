@@ -200,9 +200,9 @@ chunks. An application must start a new send after a failed transmission.
 
 `RECV` returns `EMPTY` until a datagram arrives. It exposes metadata without
 removing the datagram. Read any offset up to the reported length, then release
-it. The service retains one datagram per queued binding and drops subsequent
-arrivals while that slot is occupied. Oversized incoming datagrams are also
-dropped. Closing the binding discards both buffers. The
+it. The service retains up to four datagrams per queued binding in arrival order
+and drops new arrivals while the queue is full. Oversized incoming datagrams are also
+dropped. Closing the binding discards its receive queue and transmit staging. The
 [large client](../tests/udp_large_client.c) exercises the protocol and checks
 payload integrity.
 

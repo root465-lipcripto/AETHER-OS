@@ -7,6 +7,8 @@
 #define AETHER_DESKTOP_ICON_X 8
 #define AETHER_DESKTOP_ICON_WIDTH 40
 #define AETHER_DESKTOP_ICON_HEIGHT 42
+#define AETHER_DESKTOP_ICON_FRAMES 4u
+#define AETHER_DESKTOP_ICON_FRAME_TICKS 25u
 
 static inline int aether_desktop_icon_y(int icon) { return 16 + icon * 54; }
 static inline int aether_desktop_icon_at(int x, int y) {
@@ -60,8 +62,9 @@ static inline uint32_t aether_desktop_icon_pixel(int x, int y, int hovered, unsi
     if (icon < 0) return 0;
     int lx = x - AETHER_DESKTOP_ICON_X, ly = y - aether_desktop_icon_y(icon);
     unsigned frame = icon == hovered ? phase : 0;
-    static const int lift[] = {0, 1, 2, 1};
-    uint32_t art = aether_desktop_icon_art(icon, lx - 8, ly - 4 + lift[frame & 3u], frame & 3u);
+    static const int lift[AETHER_DESKTOP_ICON_FRAMES] = {0, 1, 2, 1};
+    frame %= AETHER_DESKTOP_ICON_FRAMES;
+    uint32_t art = aether_desktop_icon_art(icon, lx - 8, ly - 4 + lift[frame], frame);
     if (art) return art;
     static const char *const names[] = {"FILES", "SETTINGS", "EDITOR"};
     const char *name = names[icon];

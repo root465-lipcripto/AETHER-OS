@@ -30,6 +30,21 @@ int main(void) {
     assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
     assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
     assert(aether_desktop_icon_pixel(8, 16, 0, 0) == UINT32_C(0xff64b5ff));
+    for (int icon = 0; icon < AETHER_DESKTOP_ICON_COUNT; ++icon) {
+        bool animated = false;
+        for (int y = aether_desktop_icon_y(icon); y < aether_desktop_icon_y(icon) + AETHER_DESKTOP_ICON_HEIGHT; ++y) {
+            for (int x = AETHER_DESKTOP_ICON_X; x < AETHER_DESKTOP_ICON_X + AETHER_DESKTOP_ICON_WIDTH; ++x) {
+                uint32_t rest = aether_desktop_icon_pixel(x, y, -1, 0);
+                for (unsigned phase = 0; phase < AETHER_DESKTOP_ICON_FRAMES; ++phase) {
+                    assert(aether_desktop_icon_pixel(x, y, -1, phase) == rest);
+                    assert(aether_desktop_icon_pixel(x, y, (icon + 1) % AETHER_DESKTOP_ICON_COUNT, phase) == rest);
+                    if (aether_desktop_icon_pixel(x, y, icon, phase) !=
+                        aether_desktop_icon_pixel(x, y, icon, 0)) animated = true;
+                }
+            }
+        }
+        assert(animated);
+    }
     puts("desktop settings and icon tests passed");
     return 0;
 }

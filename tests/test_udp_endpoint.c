@@ -61,6 +61,11 @@ int main(void) {
     aether_udp_deliver(&endpoints, &packet);
     payload[0] = 99;
     aether_udp_deliver(&endpoints, &packet);
+    for (unsigned i = 2; i <= AETHER_UDP_RX_QUEUE_CAPACITY; ++i) {
+        payload[0] = (uint8_t)i;
+        packet.source_port = (uint16_t)(9000 + i);
+        aether_udp_deliver(&endpoints, &packet);
+    }
     message[0] = AETHER_UDP_RECV;
     assert(command(1, 1, 4000, AETHER_UDP_OK, false) == 24);
     command(2, 1, 4000, AETHER_UDP_INVALID, false);
@@ -71,6 +76,23 @@ int main(void) {
     command(1, 3, 4000, AETHER_UDP_OFFSET, false);
     message[0] = AETHER_UDP_RELEASE;
     command(1, 1, 4000, AETHER_UDP_OK, false);
+    /* A freed slot wraps around while the older datagrams remain ordered. */
+    payload[0] = 77; packet.source_port = 9077;
+    aether_udp_deliver(&endpoints, &packet);
+    const uint8_t expected[] = {99, 2, 3, 77};
+    for (unsigned i = 0; i < sizeof(expected); ++i) {
+        message[0] = AETHER_UDP_RECV;
+        command(1, 1, 4000, AETHER_UDP_OK, false);
+        unsigned port = (unsigned)reply[18] << 8 | reply[19];
+        assert(port == (i == 0 ? 9000 : i == 3 ? 9077 : 9001 + i));
+        message[0] = AETHER_UDP_READ; put16(message + 1, 0);
+        command(1, 3, 4000, AETHER_UDP_OK, false);
+        assert(reply[4] == expected[i]);
+        message[0] = AETHER_UDP_RELEASE;
+        command(1, 1, 4000, AETHER_UDP_OK, false);
+    }
+    message[0] = AETHER_UDP_RECV;
+    command(1, 1, 4000, AETHER_UDP_EMPTY, false);
     assert(aether_udp_close(&endpoints, 1) == AETHER_UDP_OK);
     assert(aether_udp_bind(&endpoints, 1, 40000) == AETHER_UDP_OK);
     packet.length = 5;

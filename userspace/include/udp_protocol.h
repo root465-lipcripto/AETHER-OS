@@ -36,6 +36,7 @@
 #define AETHER_UDP_OFFSET 9u
 #define AETHER_UDP_PAYLOAD_MAX 40u
 #define AETHER_UDP_QUEUED_MAX 1232u
+#define AETHER_UDP_RX_QUEUE_CAPACITY 4u
 #define AETHER_UDP_CHUNK_MAX 61u
 #define AETHER_UDP_READ_MAX 60u
 /* All ports, lengths and offsets are big endian. See docs/NETWORKING.md. */

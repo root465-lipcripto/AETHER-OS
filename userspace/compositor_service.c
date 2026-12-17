@@ -606,7 +606,8 @@ static void update_icon_hover(void) {
         hover_started = now;
         icon_phase = 0;
     } else if (next >= 0 && desktop_config.motion) {
-        icon_phase = (unsigned)((now - hover_started) / 25u % 4u);
+        icon_phase = (unsigned)((now - hover_started) / AETHER_DESKTOP_ICON_FRAME_TICKS %
+                                AETHER_DESKTOP_ICON_FRAMES);
     } else {
         icon_phase = 0;
     }

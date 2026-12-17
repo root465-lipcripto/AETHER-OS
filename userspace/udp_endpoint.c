@@ -33,7 +33,8 @@ unsigned aether_udp_bind(struct aether_udp_endpoints *e, uint64_t owner, uint16_
     if (!free_slot) return AETHER_UDP_BUSY;
     free_slot->owner = owner;
     free_slot->port = port;
-    free_slot->queued = free_slot->tx_active = free_slot->rx_full = false;
+    free_slot->queued = free_slot->tx_active = false;
+    free_slot->rx_head = free_slot->rx_count = 0;
     return AETHER_UDP_OK;
 }
 unsigned aether_udp_close(struct aether_udp_endpoints *e, uint64_t owner) {
@@ -48,12 +49,14 @@ void aether_udp_deliver(struct aether_udp_endpoints *e, const struct aether_udp_
         struct aether_udp_binding *b = &e->slots[i];
         if (!b->owner || b->port != p->destination_port) continue;
         if (b->queued) {
-            if (b->rx_full) return;
-            copy(b->rx_source, p->source, 16);
-            copy(b->rx_data, p->payload, p->length);
-            b->rx_port = p->source_port;
-            b->rx_length = (uint16_t)p->length;
-            b->rx_full = true;
+            if (b->rx_count == AETHER_UDP_RX_QUEUE_CAPACITY) return;
+            unsigned tail = (b->rx_head + b->rx_count) % AETHER_UDP_RX_QUEUE_CAPACITY;
+            struct aether_udp_received *rx = &b->rx[tail];
+            copy(rx->source, p->source, 16);
+            copy(rx->data, p->payload, p->length);
+            rx->port = p->source_port;
+            rx->length = (uint16_t)p->length;
+            ++b->rx_count;
             return;
         }
         if (p->length > AETHER_UDP_IPC_PAYLOAD_MAX) return;
@@ -78,6 +81,7 @@ size_t aether_udp_command(struct aether_udp_endpoints *e, uint64_t owner,
     reply[1] = AETHER_UDP_INVALID;
     size_t result = 2;
     struct aether_udp_binding *b = binding(e, owner);
+    struct aether_udp_received *rx = b && b->rx_count ? &b->rx[b->rx_head] : 0;
     if (b && b->tx_active && now - b->tx_started >= 30u * AETHER_CLOCK_HZ) b->tx_active = false;
     if (op == AETHER_UDP_BIND_QUEUED && size == 3) {
         reply[1] = (uint8_t)aether_udp_bind(e, owner, read16(m + 1));
@@ -122,29 +126,32 @@ size_t aether_udp_command(struct aether_udp_endpoints *e, uint64_t owner,
             reply[1] = b->tx_active ? AETHER_UDP_OK : AETHER_UDP_EMPTY;
             b->tx_active = false;
         } else if (op == AETHER_UDP_RECV && size == 1) {
-            reply[1] = b->rx_full ? AETHER_UDP_OK : AETHER_UDP_EMPTY;
-            if (b->rx_full) {
-                copy(reply + 2, b->rx_source, 16);
-                write16(reply + 18, b->rx_port);
+            reply[1] = rx ? AETHER_UDP_OK : AETHER_UDP_EMPTY;
+            if (rx) {
+                copy(reply + 2, rx->source, 16);
+                write16(reply + 18, rx->port);
                 write16(reply + 20, b->port);
-                write16(reply + 22, b->rx_length);
+                write16(reply + 22, rx->length);
                 result = 24;
             }
         } else if (op == AETHER_UDP_READ && size == 3) {
             uint16_t offset = read16(m + 1);
-            if (!b->rx_full) reply[1] = AETHER_UDP_EMPTY;
-            else if (offset > b->rx_length) reply[1] = AETHER_UDP_OFFSET;
+            if (!rx) reply[1] = AETHER_UDP_EMPTY;
+            else if (offset > rx->length) reply[1] = AETHER_UDP_OFFSET;
             else {
-                size_t count = b->rx_length - offset;
+                size_t count = rx->length - offset;
                 if (count > AETHER_UDP_READ_MAX) count = AETHER_UDP_READ_MAX;
                 reply[1] = AETHER_UDP_OK;
                 write16(reply + 2, offset);
-                copy(reply + 4, b->rx_data + offset, count);
+                copy(reply + 4, rx->data + offset, count);
                 result = 4 + count;
             }
         } else if (op == AETHER_UDP_RELEASE && size == 1) {
-            reply[1] = b->rx_full ? AETHER_UDP_OK : AETHER_UDP_EMPTY;
-            b->rx_full = false;
+            reply[1] = rx ? AETHER_UDP_OK : AETHER_UDP_EMPTY;
+            if (rx) {
+                b->rx_head = (uint8_t)((b->rx_head + 1) % AETHER_UDP_RX_QUEUE_CAPACITY);
+                --b->rx_count;
+            }
         }
     }
     return result;
