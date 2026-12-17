@@ -64,7 +64,8 @@ def main() -> None:
                 ("fixture", fixture)):
             afs.put_file(image, name, source)
 
-        def boot(exercise: bool, probe: bool = False) -> bytes:
+        def boot(exercise: bool, probe: bool = False, registry: bool = False,
+                 invalid_acl: bool = False) -> bytes:
             path = work / "serial.sock"
             path.unlink(missing_ok=True)
             command = [qemu, "-machine", "pc", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
@@ -100,8 +101,22 @@ def main() -> None:
                         output.extend(chunk)
                 def send(line: bytes) -> None:
                     serial.sendall(line + b"\n")
+                if invalid_acl:
+                    wait(b"AETHER SERVICE ACL INVALID")
+                    assert b"AETHER REGISTRY SERVER READY" not in output
+                    return bytes(output)
                 if probe:
                     wait(b"AETHER ARGUMENT PROBE PASSED")
+                    return bytes(output)
+                if registry:
+                    wait(b"AETHER REGISTRY SERVER READY")
+                    wait(b"AETHER REGISTRY CLIENT PASSED")
+                    wait(b"AETHER REGISTRY SERVER REVOKED")
+                    wait(b"AETHER REGISTRY HOLD CONNECTED")
+                    send(b"svc restart server")
+                    wait(b"AETHER REGISTRY SERVER READY", 2)
+                    wait(b"AETHER REGISTRY HOLD RECONNECTED")
+                    send(b"svc shutdown"); wait(b"AETHER SERVICE SUPERVISOR STOPPED")
                     return bytes(output)
                 wait(b"AETHER SERVICE SUPERVISOR READY")
                 wait(b"AETHER FIXTURE WORKER")
@@ -152,7 +167,31 @@ def main() -> None:
                              ("supervisor", probe), ("argchild", child)):
             afs.put_file(image, name, source)
         boot(True, probe=True)
-        print("Service arguments, permissions, restart, control and persistent log passed in QEMU")
+        registry = work / "registry.aex"
+        subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests/registry_fixture.c"),
+                        str(registry), "registry"], check=True)
+        (work / "supervisor.cfg").write_text("server=registry|never|none|server\n"
+            "client=registry|never|none|client\nhold=registry|never|none|hold\n")
+        (work / "supervisor.acl").write_text("client|server\nhold|server\n")
+        image = work / "registry.raw"
+        afs.format_image(image, 2 * 1024 * 1024)
+        for name, source in (("init.aex", init), ("services.cfg", work / "services.cfg"),
+                ("supervisor", supervisor), ("supervisor.cfg", work / "supervisor.cfg"),
+                ("supervisor.acl", work / "supervisor.acl"), ("registry", registry)):
+            afs.put_file(image, name, source)
+        boot(True, registry=True)
+        lifecycle = read_file(image, b"supervisor.log")
+        assert b"client connected" in lifecycle and b"hold connected" in lifecycle
+        assert b"disconnected" in lifecycle
+        (work / "supervisor.acl").write_text("client|missing\n")
+        image = work / "invalid-acl.raw"
+        afs.format_image(image, 2 * 1024 * 1024)
+        for name, source in (("init.aex", init), ("services.cfg", work / "services.cfg"),
+                ("supervisor", supervisor), ("supervisor.cfg", work / "supervisor.cfg"),
+                ("supervisor.acl", work / "supervisor.acl"), ("registry", registry)):
+            afs.put_file(image, name, source)
+        boot(False, invalid_acl=True)
+        print("Service arguments, permissions, restart, registry, revocation and persistence passed in QEMU")
 
 
 if __name__ == "__main__":

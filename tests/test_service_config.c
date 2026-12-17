@@ -28,6 +28,14 @@ int main(void) {
                                 "x=a|never|none\nx=b|never|none"};
     for (size_t i = 0; i < sizeof(bad_aliases) / sizeof(bad_aliases[0]); ++i)
         assert(!aether_service_config_parse(bad_aliases[i], strlen(bad_aliases[i]), out, 4, &count));
+    assert(aether_service_config_parse(aliases, sizeof(aliases) - 1, out, 4, &count));
+    uint8_t allowed[AETHER_SERVICE_MAX][AETHER_SERVICE_MAX];
+    const char acl[] = "one|two\r\n";
+    assert(aether_service_acl_parse(acl, sizeof(acl) - 1, out, count, allowed));
+    assert(allowed[0][1] && !allowed[1][0]);
+    const char *bad_acl[] = {"one|one", "one|missing", "one|two\none|two", "one||two", "|two"};
+    for (size_t i = 0; i < sizeof(bad_acl) / sizeof(bad_acl[0]); ++i)
+        assert(!aether_service_acl_parse(bad_acl[i], strlen(bad_acl[i]), out, count, allowed));
     puts("Service configuration validation passed");
     return 0;
 }

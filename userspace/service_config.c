@@ -78,3 +78,34 @@ bool aether_service_config_parse(const char *text, size_t length,
     *count = used;
     return true;
 }
+
+bool aether_service_acl_parse(const char *text, size_t length,
+    const struct aether_service_spec *specs, size_t count,
+    uint8_t allowed[AETHER_SERVICE_MAX][AETHER_SERVICE_MAX]) {
+    if (!text || !specs || !allowed || count > AETHER_SERVICE_MAX ||
+        length > AETHER_SERVICE_CONFIG_MAX) return false;
+    for (size_t i = 0; i < AETHER_SERVICE_MAX; ++i)
+        for (size_t j = 0; j < AETHER_SERVICE_MAX; ++j) allowed[i][j] = 0;
+    size_t pos = 0;
+    while (pos < length) {
+        size_t end = pos;
+        while (end < length && text[end] != '\n') ++end;
+        size_t limit = end;
+        if (limit > pos && text[limit - 1u] == '\r') --limit;
+        if (limit == pos) { pos = end + 1u; continue; }
+        size_t separator = pos;
+        while (separator < limit && text[separator] != '|') ++separator;
+        if (separator == pos || separator + 1u >= limit) return false;
+        size_t from = count, to = count;
+        for (size_t i = 0; i < count; ++i) {
+            if (specs[i].name_length == separator - pos &&
+                equal(text + pos, separator - pos, specs[i].name)) from = i;
+            if (specs[i].name_length == limit - separator - 1u &&
+                equal(text + separator + 1u, limit - separator - 1u, specs[i].name)) to = i;
+        }
+        if (from == count || to == count || from == to || allowed[from][to]) return false;
+        allowed[from][to] = 1;
+        pos = end + 1u;
+    }
+    return true;
+}

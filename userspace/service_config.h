@@ -20,4 +20,9 @@ struct aether_service_spec {
 bool aether_service_config_parse(const char *text, size_t length,
     struct aether_service_spec *out, size_t capacity, size_t *count);
 
+/* allowed[initiator][target] is set only for explicitly listed pairs. */
+bool aether_service_acl_parse(const char *text, size_t length,
+    const struct aether_service_spec *specs, size_t count,
+    uint8_t allowed[AETHER_SERVICE_MAX][AETHER_SERVICE_MAX]);
+
 #endif

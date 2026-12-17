@@ -54,6 +54,40 @@ manual control and retry exhaustion, and checks the current log after reboot.
 It also tests malformed argument descriptors, maximum-size arguments, and
 event wakeups through a separate ring-3 probe.
 
+## Service discovery and connections
+
+The optional `supervisor.acl` file lists permitted connection initiators and
+targets, one `client|server` pair per line. Names refer to the service names in
+`supervisor.cfg`. An absent or empty file denies all discovery and connections.
+Unknown names, duplicate pairs, and self-connections reject the ACL at startup.
+The file is limited to 1024 bytes. For example
+
+```text
+resolver-client|resolver
+```
+
+An authorized service uses the parent handle passed to `aether_main` and the
+helpers in `userspace/include/service_registry.h`. `LOOKUP` returns the live
+target handle without granting IPC. `CONNECT` grants both sibling directions
+and returns the target handle. `DISCONNECT` removes both grants. Only the
+configured initiator can request these operations. Unknown and unauthorized
+names return `-EACCES`, and an unavailable target returns `-EAGAIN`.
+
+Requests and replies are 64-byte messages. Send with
+`aether_registry_request`, retry `-EAGAIN` when the supervisor mailbox is full,
+and validate replies with `aether_registry_reply_valid` using the sender from
+`IPC_RECEIVE_FROM`. Keep one request outstanding per service. Dispatch other
+messages by sender and type when using a shared mailbox. The supervisor retries
+delivery for up to one second when a recipient mailbox is full. A client should
+set its own timeout and retry after a lost reply.
+
+When either service stops or exits, the supervisor removes the connection.
+Handles change on restart. Use a fresh `CONNECT` after `IPC_PEER_ALIVE` reports
+`-EBADF` or a send fails with that error. Grants allow messages in both directions
+and remain subject to the kernel's one-message mailbox limit. The QEMU service
+test covers denied lookup, lookup without send authority, bidirectional traffic,
+revocation, and reconnection after a server restart.
+
 ## Startup list
 
 When the kernel launches `init.aex`, init looks for the optional root-level AFS file `services.cfg`. Each non-empty line names one root-level AEX program to start. For example:
@@ -73,7 +107,7 @@ The shell also provides `start-read <aex>` for a process that needs to inspect A
 
 An AEX manager can create a server and client as direct children, then use `IPC_GRANT` to permit one child to send to its sibling. Each direction needs its own grant. The manager can pass the server's opaque task handle to the client through the existing parent-child IPC channel. The client uses `IPC_SEND`; the server can block in `IPC_RECEIVE_BLOCKING_FROM`, which returns the sender handle alongside the request, and reply through the separately granted reverse direction. Grants do not confer AFS rights and are removed when their target task exits. This path is covered by `make ipc-service-test`.
 
-The mailbox limit is one message of at most 64 bytes. Sender identity is available only through the `*_FROM` receive calls; there is no general service-name registry, queued transport, arguments, or environment block yet.
+The mailbox limit is one message of at most 64 bytes. Sender identity is available only through the `*_FROM` receive calls. The optional supervisor provides name discovery for its own services. The kernel does not provide a global registry, queued transport, or environment block.
 
 ## Compositor service prototype
 

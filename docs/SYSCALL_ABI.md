@@ -39,6 +39,7 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 32 | `CONSOLE_READ_INTERRUPTIBLE` | same as 9 | line length, or `-EAGAIN` when IPC is pending before a line begins |
 | 33 | `TASK_CREATE_WITH_ARGS` | same as 14, plus `R9`: readable argument descriptor | child handle, or a negative error |
 | 34 | `WAIT_EVENT` | `RDI`: maximum wait in PIT ticks, 0–1000 | `0` timeout, `1` pending IPC, `2` exited child, or a negative error |
+| 35 | `IPC_REVOKE` | `RDI`: sender child, `RSI`: receiver child | `0` after removing the explicit grant, or a negative error |
 
 `CONSOLE_READ_INTERRUPTIBLE` uses the same line editing and input routing as
 `CONSOLE_READ`. A pending IPC message interrupts the read only while the
@@ -59,6 +60,12 @@ the initial stack pointer and remains valid for the task's lifetime.
 deadline expires. Existing pending messages and unreaped exited children return
 immediately. The caller must receive messages and reap children separately.
 Zero performs a nonblocking check. Tick waits require the PIT to be running.
+
+`IPC_REVOKE` removes an explicit `IPC_GRANT` between two direct children of
+the caller. Repeating the operation succeeds when the grant is already absent.
+It returns `-EBADF` for invalid or non-child handles. Parent, child, and built-in
+peer communication rights are unaffected. A revoked sibling cannot send through
+that grant and `IPC_PEER_ALIVE` reports `-EBADF`.
 
 The tick counter is monotonic modulo 2^64. It measures delivered timer interrupts and can lag wall time under emulation or when interrupts are masked. It is available to all tasks.
 

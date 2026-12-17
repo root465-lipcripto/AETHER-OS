@@ -1103,6 +1103,26 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return frame;
     }
+    case AETHER_SYSCALL_IPC_REVOKE: {
+        uint64_t sender_handle = frame->rdi, receiver_handle = frame->rsi;
+        int32_t sender = find_handle(sender_handle), receiver = find_handle(receiver_handle);
+        if (sender == receiver || sender < 0 || receiver < 0 ||
+            find_child_slot(current, sender_handle) < 0 ||
+            find_child_slot(current, receiver_handle) < 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        struct task_control *task = &tasks[sender];
+        for (uint32_t i = 0; i < task->ipc_send_cap_count; ++i) {
+            if (task->ipc_send_handles[i] != receiver_handle) continue;
+            for (uint32_t j = i + 1u; j < task->ipc_send_cap_count; ++j)
+                task->ipc_send_handles[j - 1u] = task->ipc_send_handles[j];
+            task->ipc_send_handles[--task->ipc_send_cap_count] = 0;
+            break;
+        }
+        frame->rax = 0;
+        return frame;
+    }
     case AETHER_SYSCALL_IPC_GRANT: {
         uint64_t sender_handle = frame->rdi;
         uint64_t receiver_handle = frame->rsi;

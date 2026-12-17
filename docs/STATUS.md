@@ -359,5 +359,18 @@ restricted to its parent. Service output remains on the console.
 `make services-qemu-test` checks the parser, argument bounds, authority
 checks, restart policies and exhaustion, manual controls, and log persistence
 across BIOS QEMU boots. It includes a ring-3 argument and wait-event probe.
-Physical hardware and a general service-name registry remain unverified or
-unimplemented respectively.
+Physical hardware remains untested. The following checkpoint adds named
+service discovery within the supervisor.
+
+## 2026-12-17 — Named service connections
+
+The supervisor now reads an optional `supervisor.acl` and brokers named
+discovery and bidirectional IPC connections for explicitly authorized services.
+Lookup alone grants no send permission. Disconnect, stop, and exit remove
+the grants. The kernel supports revoking explicit sibling grants owned by the
+caller. The supervisor retries replies while the recipient mailbox is busy.
+
+The BIOS QEMU service test checks unauthorized lookup, lack of send authority
+after lookup, communication in both directions, denied revocation by a child,
+disconnect, and reconnection after a server restart. The registry is limited to
+the four services managed by one supervisor. Physical hardware remains untested.
