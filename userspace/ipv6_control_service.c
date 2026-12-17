@@ -227,7 +227,7 @@ int aether_main(void) {
                          message[0] == AETHER_UDP_CLOSE || message[0] == AETHER_UDP_SEND))) {
                     /* The UDP command already produced its response. */
                 } else if (received > 0 && message[0] >= AETHER_TCP_OPEN &&
-                           message[0] <= AETHER_TCP_RELEASE && (message[0] & 1u)) {
+                           message[0] <= AETHER_TCP_ABORT && (message[0] & 1u)) {
                     response_size = aether_tcp_service_command(requester, message, (size_t)received,
                         &routers, &slaac, address, now, response.bytes);
                 } else if (received == 8 && message[0] == AETHER_SEARCH_READ) {

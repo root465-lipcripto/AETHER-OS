@@ -288,3 +288,17 @@ Host tests cover timestamp framing, sequence and timestamp wraparound,
 out-of-order data, stale and missing timestamps, idle expiry and negotiation
 fallback. The QEMU peer checks timestamp echo, stale-data rejection and
 duplicate FIN acknowledgements after the connection has been released.
+
+## 2026-12-17 — HTTP client over IPv6
+
+AEX applications can issue a bounded HTTP/1.1 GET through the TCP service.
+The incremental parser handles fixed-length, chunked and close-delimited
+responses. It rejects conflicting framing and enforces caller buffer limits.
+The TCP service dispatcher now accepts abort requests, allowing failed
+exchanges to release their slots.
+
+Host tests cover fragmented input, malformed messages and request validation.
+BIOS and UEFI QEMU tests check an independent peer, out-of-order delivery,
+chunked and fixed responses, invalid framing, size limits and timeout cleanup.
+The client uses a resolved IPv6 address. TLS, redirects and connection reuse
+remain unimplemented. See [HTTP.md](HTTP.md).

@@ -689,6 +689,102 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("TIME-WAIT did not acknowledge duplicate FIN")
 
 
+def test_http_transport(connection: socket.socket, process: subprocess.Popen[bytes],
+                        selector: selectors.BaseSelector, serial: bytearray) -> None:
+    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    peer = ipaddress.IPv6Address("2001:db8:1::1").packed
+    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    peer_mac = bytes.fromhex("020000000001")
+    solicitation = frame_read(connection, 5)
+    if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
+        raise RuntimeError("HTTP did not resolve its next hop")
+    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
+
+    def receive() -> tuple[int, int, int, int, bytes]:
+        frame = frame_read(connection, 5)
+        if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
+                frame[22:38] != local or frame[38:54] != peer:
+            raise RuntimeError("invalid HTTP TCP frame")
+        tcp = frame[54:]
+        size = (tcp[12] >> 4) * 4
+        if size < 20 or size > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
+            raise RuntimeError("invalid HTTP TCP checksum")
+        src, dst, seq = struct.unpack_from("!HHI", tcp)
+        if dst != 8080:
+            raise RuntimeError("invalid HTTP TCP destination")
+        return src, seq, tcp[13], size, tcp[size:]
+
+    def send(port: int, seq: int, ack: int, flags: int, data: bytes = b"") -> None:
+        tcp = bytearray(struct.pack("!HHIIHHHH", 8080, port, seq & 0xffffffff, ack & 0xffffffff,
+                                    0x5000 | flags, 4096, 0, 0) + data)
+        struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
+        header = bytearray(40)
+        header[0], header[6], header[7] = 0x60, 6, 64
+        struct.pack_into("!H", header, 4, len(tcp))
+        header[8:24], header[24:40] = peer, local
+        frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp)
+
+    cases = [
+        (b"/hello?q=1", b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n"
+         b"Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\nX-Test: yes\r\n\r\n", True),
+        (b"/fixed", b"HTTP/1.1 201 Created\r\nContent-Length: 4\r\n\r\ndone", True),
+        (b"/invalid", b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n", False),
+        (b"/large", b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", False),
+        (b"/timeout", None, False),
+        (b"/after", b"HTTP/1.1 201 Created\r\nContent-Length: 4\r\n\r\ndone", True),
+        (b"/close", b"HTTP/1.0 200 OK\r\n\r\nclose", True),
+    ]
+    for index, (target, response, graceful) in enumerate(cases):
+        port, remote = 40300 + index, 90000 + index * 1000
+        for _ in range(32):
+            src, seq, flags, _, data = receive()
+            if src == port and flags & 2:
+                break
+        else:
+            raise RuntimeError("missing HTTP SYN")
+        client = (seq + 1) & 0xffffffff
+        send(port, remote, client, 0x12)
+        request = bytearray()
+        for _ in range(64):
+            src, seq, flags, _, data = receive()
+            if src != port or not data:
+                continue
+            offset = (seq - client) & 0xffffffff
+            if offset > len(request):
+                raise RuntimeError("out-of-order HTTP request")
+            overlap = min(len(data), len(request) - offset)
+            request.extend(data[overlap:])
+            send(port, remote + 1, client + len(request), 0x10)
+            if request.endswith(b"\r\n\r\n"):
+                break
+        else:
+            raise RuntimeError("incomplete HTTP request")
+        expected = b"GET " + target + b" HTTP/1.1\r\nHost: example.test:8080\r\nConnection: close\r\nAccept: */*\r\n\r\n"
+        if request != expected:
+            raise RuntimeError(f"unexpected HTTP request {request!r}")
+        if response is None:
+            continue
+        # Deliver the tail first to exercise TCP reassembly and incremental parsing.
+        split = len(response) // 2
+        send(port, remote + 1 + split, client + len(request), 0x18, response[split:])
+        send(port, remote + 1, client + len(request), 0x18, response[:split])
+        if target == b"/close":
+            send(port, remote + 1 + len(response), client + len(request), 0x11)
+        if graceful:
+            for _ in range(64):
+                src, seq, flags, _, data = receive()
+                if src == port and flags & 1:
+                    if target == b"/close":
+                        send(port, remote + 2 + len(response), seq + 1, 0x10)
+                    else:
+                        send(port, remote + 1 + len(response), seq + 1, 0x11)
+                    break
+            else:
+                raise RuntimeError("missing HTTP close")
+    wait_serial(process, selector, serial, b"AETHER HTTP CLIENT PASS", 10)
+
+
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
                 serial: bytearray, marker: bytes, timeout: float) -> None:
     deadline = time.monotonic() + timeout
@@ -713,13 +809,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False) -> None:
     env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
@@ -734,12 +830,14 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
     if neighbors or udp or random_test:
         for source, name in (("neighbor_init.c", "init.aex"),
-                             ("random_client.c" if random_test else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
+                             ("random_client.c" if random_test else "http_client.c" if http else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
             libraries = []
             if source in ("dns_client.c", "random_client.c"):
                 libraries += ["dns.c", "dns_udp.c", "dns_tcp.c"]
             if source == "dns_client.c":
                 libraries += ["dns_cache.c", "dns_cache_udp.c"]
+            if source == "http_client.c":
+                libraries += ["http.c", "http_tcp.c"]
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
                             str(directory / name), name] + [str(ROOT / "userspace" / lib) for lib in libraries],
                            cwd=ROOT, check=True)
@@ -779,7 +877,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     listener.listen(1)
     port = listener.getsockname()[1]
     command = [QEMU, "-machine", "q35" if firmware == "uefi" else "pc",
-        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test else "qemu64"), "-m", "256M"]
+        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test or http else "qemu64"), "-m", "256M"]
     if firmware == "uefi":
         code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
         vars_source = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
@@ -830,6 +928,10 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_router_discovery(connection, global_echo=False, dns=dns)
+            if http:
+                test_http_transport(connection, process, selector, serial)
+                print(f"IPv6 HTTP GET, chunked and fixed responses, and rejection passed under QEMU {firmware.upper()}")
+                return
             if tcp:
                 test_tcp_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER TCP CLIENT PASS", 10)
@@ -909,6 +1011,10 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         test_router_discovery(connection)
         test_ipv6_control(connection)
         print(f"VirtIO-net kernel and Ring-3 TX/RX, IPv6 control replies and rejection passed under QEMU {firmware.upper()}")
+    except (OSError, RuntimeError) as error:
+        for key, _ in selector.select(0):
+            serial.extend(os.read(key.fd, 65536))
+        raise RuntimeError(f"{error}; guest serial:\n{serial.decode(errors='replace')}") from error
     finally:
         if connection is not None:
             connection.close()
@@ -931,11 +1037,12 @@ def main() -> int:
     parser.add_argument("--udp-large", action="store_true")
     parser.add_argument("--dns", action="store_true")
     parser.add_argument("--tcp", action="store_true")
+    parser.add_argument("--http", action="store_true")
     parser.add_argument("--random", action="store_true")
     args = parser.parse_args()
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp, args.udp_large, args.dns, args.tcp, args.random)
+        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.http, args.udp_large, args.dns, args.tcp, args.random, args.http)
     return 0
 
 
