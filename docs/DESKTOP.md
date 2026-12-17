@@ -35,6 +35,10 @@ application. Files opens the read-only file manager, Settings opens desktop
 settings, and Editor opens `notes.txt`. The editor can create that file when
 saved. Use `edit FILE` in the shell to open a different file.
 
+With the desktop active, press F1 for Files, F2 for Settings or F3 for
+Editor. A newly opened window receives keyboard focus. Closing it restores
+focus to the next topmost window. Icon animation still follows the pointer.
+
 ![Hovered folder on the Amber desktop](assets/aether-desktop-hover-ovmf.png)
 
 The following preview is generated from the artwork. It shows each icon being

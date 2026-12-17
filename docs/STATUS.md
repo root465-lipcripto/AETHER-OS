@@ -641,3 +641,12 @@ that image from NVMe and verifies AFS persistence in QEMU.
 ## 2026-12-17 — BIOS GPT boot and VBE graphics
 
 The 512-byte GPT system disk now boots through BIOS and UEFI. BIOS stage 1.5 validates both GPT copies and passes the disk identity to the kernel. VBE supplies a validated linear framebuffer when a supported mode is available. QEMU tests exercise VirtIO and NVMe boot, persistent AFS writes and remount, unrelated and duplicate disks, damaged GPT tables, and desktop hover and application interaction. The 4 KiB image remains UEFI-only. See [System disk](SYSTEM_DISK.md) for limits and commands.
+
+## 2026-12-17 — Desktop keyboard shortcuts and window focus
+
+The foreground desktop accepts F1 for Files, F2 for Settings and F3 for Editor.
+New windows receive focus and closing them restores the topmost remaining window.
+PS/2 function keys are delivered as bounded non-ASCII values to the graphical
+input owner. They are ignored by the console input path. BIOS and UEFI QEMU
+tests exercise shortcuts, mouse launches, overlapping windows and focus
+restoration. Icon animation remains tied to pointer hover.

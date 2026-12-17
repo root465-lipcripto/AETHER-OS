@@ -49,11 +49,11 @@ def main():
         with (work / "errors").open("wb") as errors:
             process = subprocess.Popen(command, stdout=errors, stderr=errors)
             try:
-                def wait_for(marker):
+                def wait_for(marker, count=1):
                     deadline = time.monotonic() + 40
                     while time.monotonic() < deadline and process.poll() is None:
                         data = serial.read_bytes() if serial.exists() else b""
-                        if marker in data:
+                        if data.count(marker) >= count:
                             return
                         time.sleep(0.1)
                     raise AssertionError(f"Missing {marker!r}: {data[-1500:]!r}")
@@ -130,9 +130,25 @@ def main():
                             wait_for(b"AETHER " + application + b" CLOSED")
                         move(100, 70)
                         wait_border(16 + 2 * 54, False)
+                        for index, application in enumerate((b"FILE MANAGER", b"SETTINGS", b"EDITOR")):
+                            key(f"f{index + 1}")
+                            wait_for(b"AETHER " + application + b" READY", 2)
+                            if application == b"EDITOR":
+                                key("tab")
+                                time.sleep(0.15)
+                            key("q")
+                            wait_for(b"AETHER " + application + b" CLOSED", 2)
+                        key("f1")
+                        wait_for(b"AETHER FILE MANAGER READY", 3)
+                        key("f2")
+                        wait_for(b"AETHER SETTINGS READY", 3)
+                        key("q")
+                        wait_for(b"AETHER SETTINGS CLOSED", 3)
+                        key("q")
+                        wait_for(b"AETHER FILE MANAGER CLOSED", 3)
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
-                print(f"{firmware}: icon hover and application launch/close verified from the {source}")
+                print(f"{firmware}: icon hover, mouse and keyboard launches verified from the {source}")
             finally:
                 process.terminate()
                 try:

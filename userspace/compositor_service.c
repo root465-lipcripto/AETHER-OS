@@ -2,6 +2,7 @@
 #include "include/window_protocol.h"
 #include "include/desktop_settings.h"
 #include "include/desktop_icons.h"
+#include "include/input_keys.h"
 
 #define SCREEN_WIDTH 640u
 #define SCREEN_HEIGHT 400u
@@ -290,6 +291,11 @@ static void flush_events(void) {
 }
 
 static void deliver_key(uint8_t key) {
+    if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F3) {
+        if (controller && pending_launch < 0)
+            pending_launch = (int)(key - AETHER_KEY_F1);
+        return;
+    }
     if (focused_window >= AETHER_WINDOW_MAX_COUNT ||
         !windows[focused_window].active) return;
     struct aether_window_event event = {
@@ -724,21 +730,26 @@ static int64_t handle_request(uint64_t sender,
                                          AETHER_WINDOW_MAX_HEIGHT; ++i)
                     window->pixels[i] = 0;
             window->bitmap_dirty = false;
-            if (!repaint(window->x, window->y,
-                         (int64_t)window->x + frame_width(window),
-                         (int64_t)window->y + frame_height(window))) {
-                window->active = 0;
-                release_window_pixels(window);
-                return -5;
+            uint32_t previous_focus = focused_window;
+            set_focus(slot);
+            struct repaint_rect damage[2] = {{
+                window->x, window->y, (int64_t)window->x + frame_width(window),
+                (int64_t)window->y + frame_height(window)
+            }};
+            size_t count = 1;
+            if (previous_focus < AETHER_WINDOW_MAX_COUNT && windows[previous_focus].active) {
+                struct user_window *previous = &windows[previous_focus];
+                damage[count++] = (struct repaint_rect) {
+                    previous->x, previous->y, (int64_t)previous->x + frame_width(previous),
+                    (int64_t)previous->y + frame_height(previous)
+                };
             }
-            if (focused_window == NO_WINDOW) set_focus(slot);
-            window->focused = focused_window == slot;
-            if (!repaint(window->x, window->y,
-                         (int64_t)window->x + frame_width(window),
-                         (int64_t)window->y + frame_height(window))) {
+            if (!repaint_regions(damage, count)) {
+                set_focus(previous_focus);
                 window->active = 0;
                 window->owner = 0;
                 release_window_pixels(window);
+                (void)repaint(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
                 return -5;
             }
             *window_result = slot;

@@ -1,4 +1,5 @@
 #include "keyboard.h"
+#include "../userspace/include/input_keys.h"
 
 #define KBD_DATA 0x60u
 #define KBD_STATUS 0x64u
@@ -14,6 +15,7 @@ static volatile struct keyboard_event buffer[KBD_BUFFER_SIZE];
 static volatile uint16_t read_at, write_at;
 static volatile uint64_t key_count;
 static bool shift, caps_lock, extended;
+static uint8_t function_keys_down;
 
 static inline void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -107,8 +109,23 @@ bool aether_keyboard_handle_irq(uint64_t input_owner) {
         if (extended) { extended = false; continue; }
         if (code == 0x2au || code == 0x36u) { shift = !released; continue; }
         if (code == 0x3au && !released) { caps_lock = !caps_lock; continue; }
+        if (code >= 0x3bu && code <= 0x3du) {
+            uint8_t mask = (uint8_t)(1u << (code - 0x3bu));
+            if (released) {
+                function_keys_down &= (uint8_t)~mask;
+                continue;
+            }
+            if (function_keys_down & mask) continue;
+            function_keys_down |= mask;
+        }
         if (released) continue;
-        uint8_t c = translate(code);
+        uint8_t c;
+        if (code >= 0x3bu && code <= 0x3du)
+            c = (uint8_t)(AETHER_KEY_F1 + code - 0x3bu);
+        else
+            c = translate(code);
+        /* Function-key codes belong to the graphical input stream. */
+        if (!input_owner && c >= AETHER_KEY_F1 && c <= AETHER_KEY_F3) continue;
         if (!c) continue;
         uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
         if (next != read_at) {
