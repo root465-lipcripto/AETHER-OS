@@ -340,7 +340,7 @@ rejection of an incorrect generation number.
 
 The IPv6 control service also owns a bounded TCP transport. It shares the
 network receive queue and neighbor cache with UDP. The service supports four
-connections or listeners, one per task, with a 1024-byte send buffer and a
+connections or listeners, one per task, with an 8192-byte send buffer and a
 2048-byte receive buffer per connection. A listener accepts one connection
 on its bound port. The application can release it and create another listener.
 
@@ -368,8 +368,8 @@ and status. Verify the IPC sender before using a reply.
 | `RELEASE` | none | none |
 | `ABORT` | none | none |
 
-State values are in [tcp_stream.h](../userspace/tcp_stream.h). Writes return
-busy until the previous buffer is acknowledged. Reads return empty when
+State values are in [tcp_stream.h](../userspace/tcp_stream.h). Writes append
+to the bounded send queue and return busy when it is full. Reads return empty when
 there is no data yet and EOF after the peer closes its sending side.
 `CLOSE` requests a graceful close after queued data is acknowledged.
 `RELEASE` accepts closed, failed, TIME-WAIT or closing connections. Closing
@@ -389,9 +389,18 @@ the same IPC grants used by the existing network clients.
 The receiver stores up to 2048 bytes within the advertised window, using a
 bitmap to track gaps. Overlapping retransmissions preserve the first accepted
 bytes. A FIN received ahead of a gap is applied when preceding bytes arrive.
-The sender permits one outstanding data segment per connection. It does
-not yet implement adaptive congestion-window growth,
-fast retransmit, window scaling, SACK, timestamps, ECN, simultaneous open,
+The sender tracks up to eight outstanding data segments. It uses slow start,
+congestion avoidance, duplicate-ACK fast retransmission, recovery after
+partial ACKs, and a reduced window after retransmission timeout. The
+congestion window is bounded by the send buffer and is reduced after an idle
+period. Zero-window probes use one byte of data and a bounded exponential
+interval while the peer keeps its window closed. See
+[RFC 5681](https://datatracker.ietf.org/doc/html/rfc5681),
+[RFC 6582](https://datatracker.ietf.org/doc/html/rfc6582) and
+[RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298).
+
+The transport does not yet implement
+window scaling, SACK, timestamps, ECN, simultaneous open,
 IP fragmentation or path-MTU discovery. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and
 returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The
@@ -402,7 +411,8 @@ conformance suite.
 checks state transitions, sequence wraparound, partial ACKs, zero windows,
 timeouts and close. `make tcp-qemu-test` exercises active and passive
 connections with an independent IPv6 peer on BIOS and UEFI, including a
-retransmission after a deliberately withheld ACK.
+retransmission after a deliberately withheld ACK. The bulk-transfer test
+drops a segment and checks retransmission after three duplicate ACKs.
 
 ## System randomness
 

@@ -125,8 +125,8 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         reply[1] = AETHER_TCP_OK; reply[2] = (uint8_t)s->state;
         put16(reply + 3, s->rx_length);
         bool writable = (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_CLOSE_WAIT) &&
-                        !s->tx_length && !s->close_requested;
-        put16(reply + 5, writable ? AETHER_TCP_TX_CAPACITY : 0);
+                        !s->close_requested;
+        put16(reply + 5, writable ? AETHER_TCP_TX_CAPACITY - s->tx_length : 0);
         return 7;
     }
     if (op == AETHER_TCP_WRITE && size >= 2 && size <= 64) {

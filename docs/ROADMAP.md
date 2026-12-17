@@ -163,7 +163,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - [x] Retain released TIME-WAIT connections in a separate bounded table.
 - [x] Buffer out-of-order TCP data and FINs within the receive window.
-- Extend TCP with adaptive congestion control, more options and conformance testing.
+- [x] Add a bounded multi-segment TCP sender with slow start, congestion avoidance, fast retransmit and recovery.
+- Extend TCP with more options and conformance testing.
 - Implement DHCP and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.

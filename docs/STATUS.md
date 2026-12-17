@@ -240,4 +240,17 @@ the cumulative ACK reports the next missing sequence number.
 Host tests cover sequence wrap, overlapping segments, an early FIN, a full
 window, window reopening and duplicate prefixes. BIOS and UEFI QEMU tests
 deliver the tail of a response before its beginning and verify application
-delivery. The sender still permits one outstanding segment.
+delivery. At this milestone the sender permitted one outstanding segment.
+
+## 2026-12-16 — TCP congestion control
+
+The sender now tracks up to eight outstanding segments and queues up to
+8192 bytes. It grows the congestion window during slow start and avoidance,
+retransmits on three duplicate ACKs, handles partial ACKs during recovery,
+and reduces the window on timeout or after an idle period.
+Zero-window persistence uses bounded exponential probe intervals.
+
+Host tests cover window growth, loss recovery, timeout backoff, idle restart
+and stale window updates. BIOS and UEFI QEMU tests transfer 1500 bytes to an
+independent peer that drops a segment and sends duplicate ACKs. Window
+scaling, SACK and a full TCP conformance suite remain open.

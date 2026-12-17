@@ -571,6 +571,49 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         else:
             raise RuntimeError("missing repeated TCP final ACK")
         last = port, remote, client
+    syn = until(2)
+    if syn[:2] != (40200, 8080):
+        raise RuntimeError("missing bulk TCP connection")
+    base = (syn[2] + 1) & 0xffffffff
+    remote = 50000
+    send(8080, 40200, remote, base, 0x12, mss=100)
+    received = bytearray(1500)
+    contiguous = 0
+    dropped = None
+    duplicate_acks = 0
+    repaired = False
+    for _ in range(512):
+        src, dst, seq, ack, flags, data = receive()
+        if (src, dst) != (40200, 8080):
+            raise RuntimeError("unexpected bulk TCP ports")
+        if flags & 1:
+            if contiguous != len(received) or not repaired or seq != (base + len(received)) & 0xffffffff:
+                raise RuntimeError("bulk TCP closed before loss recovery")
+            send(8080, 40200, remote + 1, seq + 1, 0x11)
+            break
+        if not data:
+            continue
+        offset = (seq - base) & 0xffffffff
+        if offset + len(data) > len(received) or data != bytes(i % 251 for i in range(offset, offset + len(data))):
+            raise RuntimeError("invalid bulk TCP payload")
+        if contiguous and dropped is None and offset == contiguous:
+            dropped = offset
+            continue
+        if dropped is not None and offset == dropped and not repaired:
+            if duplicate_acks < 3:
+                raise RuntimeError("bulk TCP retransmitted before three duplicate ACKs")
+            repaired = True
+        received[offset:offset + len(data)] = b"\x01" * len(data)
+        while contiguous < len(received) and received[contiguous]:
+            contiguous += 1
+        if dropped is not None and not repaired and offset > dropped:
+            duplicate_acks += 1
+        send(8080, 40200, remote + 1, base + contiguous, 0x10)
+    else:
+        raise RuntimeError("bulk TCP did not finish")
+    final = until(0x10)
+    if final[:2] != (40200, 8080) or final[3] != remote + 2:
+        raise RuntimeError("invalid bulk TCP final ACK")
     wait_serial(process, selector, serial, b"AETHER TCP TIMEWAIT READY", 5)
     assert last is not None
     port, remote, client = last

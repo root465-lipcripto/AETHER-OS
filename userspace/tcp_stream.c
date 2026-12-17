@@ -11,24 +11,30 @@ static bool after(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
 static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_state state) {
     s->state = state;
     s->snd_una = s->snd_nxt = s->flight_seq = isn; s->rcv_nxt = 0;
+    s->snd_wl1 = s->snd_wl2 = 0;
     s->rto = INITIAL_RTO; s->srtt = s->rttvar = 0;
     s->sent_at = s->time_wait_since = s->state_since = s->last_probe = 0;
     s->peer_window = 65535; s->peer_mss = AETHER_TCP_IPV6_MSS;
-    s->flight_length = s->tx_length = s->tx_offset = s->rx_start = s->rx_length = 0;
+    s->tx_length = s->tx_offset = s->rx_start = s->rx_length = 0;
     s->reorder_head = 0; s->fin_sequence = 0; s->fin_pending = false;
+    s->data_timer = s->last_data_sent = 0;
+    s->probe_interval = INITIAL_RTO;
+    s->cwnd = 2u * AETHER_TCP_IPV6_MSS; s->ssthresh = AETHER_TCP_TX_CAPACITY;
+    s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
+    s->fast_recovery = s->retransmit = s->have_sent_data = false;
     for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
     s->flight_flags = s->retries = 0;
     s->flight = s->sent = s->ack_pending = s->close_requested = s->have_rtt = false;
 }
-static void flight(struct aether_tcp_stream *s, uint8_t flags, uint16_t length) {
+static void flight(struct aether_tcp_stream *s, uint8_t flags) {
     s->flight = true; s->sent = false; s->retries = 0;
-    s->flight_seq = s->snd_nxt; s->flight_flags = flags; s->flight_length = length;
-    s->snd_nxt += length + ((flags & AETHER_TCP_SYN) != 0) + ((flags & AETHER_TCP_FIN) != 0);
+    s->flight_seq = s->snd_nxt; s->flight_flags = flags;
+    s->snd_nxt += ((flags & AETHER_TCP_SYN) != 0) + ((flags & AETHER_TCP_FIN) != 0);
 }
 void aether_tcp_open(struct aether_tcp_stream *s, uint32_t isn) {
     if (!s) return;
     reset(s, isn, AETHER_TCP_SYN_SENT);
-    flight(s, AETHER_TCP_SYN, 0);
+    flight(s, AETHER_TCP_SYN);
 }
 void aether_tcp_listen(struct aether_tcp_stream *s, uint32_t isn) {
     if (s) reset(s, isn, AETHER_TCP_LISTEN);
@@ -48,24 +54,64 @@ static void update_rtt(struct aether_tcp_stream *s, uint64_t elapsed) {
     uint32_t rto = s->srtt + 4 * s->rttvar;
     s->rto = rto < INITIAL_RTO ? INITIAL_RTO : rto > MAX_RTO ? MAX_RTO : rto;
 }
+static uint32_t minimum(uint32_t a, uint32_t b) { return a < b ? a : b; }
+static uint32_t maximum(uint32_t a, uint32_t b) { return a > b ? a : b; }
+static void congestion_loss(struct aether_tcp_stream *s) {
+    s->ssthresh = maximum(s->tx_offset / 2u, 2u * s->peer_mss);
+    if (s->ssthresh > AETHER_TCP_TX_CAPACITY) s->ssthresh = AETHER_TCP_TX_CAPACITY;
+    s->avoidance_credit = 0;
+}
+static void acknowledge_data(struct aether_tcp_stream *s, uint32_t amount, uint64_t now) {
+    if (!amount || amount > s->tx_offset) return;
+    bool ambiguous = false, sampled = false;
+    uint64_t sample = 0;
+    uint32_t remaining = amount;
+    while (remaining && s->sent_count) {
+        struct aether_tcp_sent *seg = &s->segments[0];
+        if (seg->retransmitted) ambiguous = true;
+        if (remaining < seg->length) {
+            seg->sequence += remaining; seg->length -= (uint16_t)remaining;
+            remaining = 0;
+        } else {
+            remaining -= seg->length;
+            if (!sampled) { sample = now - seg->sent_at; sampled = true; }
+            for (unsigned i = 1; i < s->sent_count; ++i) s->segments[i - 1] = s->segments[i];
+            --s->sent_count;
+        }
+    }
+    for (unsigned i = amount; i < s->tx_length; ++i) s->tx[i - amount] = s->tx[i];
+    s->tx_length -= (uint16_t)amount; s->tx_offset -= (uint16_t)amount;
+    s->snd_una += amount; s->data_timer = now; s->data_retries = s->duplicate_acks = 0;
+    s->retransmit = false;
+    if (sampled && !ambiguous) update_rtt(s, sample);
+    if (s->fast_recovery) {
+        if (!after(s->recover, s->snd_una)) {
+            s->fast_recovery = false; s->cwnd = s->ssthresh;
+        } else {
+            s->cwnd = minimum(AETHER_TCP_TX_CAPACITY,
+                maximum(s->ssthresh, s->cwnd > amount ? s->cwnd - amount : 0) + s->peer_mss);
+            s->retransmit = s->sent_count != 0;
+        }
+    } else if (s->cwnd < s->ssthresh) {
+        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + minimum(amount, s->peer_mss));
+    } else {
+        s->avoidance_credit += amount * s->peer_mss;
+        uint32_t increase = s->avoidance_credit / s->cwnd;
+        s->avoidance_credit %= s->cwnd;
+        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + increase);
+    }
+}
 static void acknowledge(struct aether_tcp_stream *s, uint32_t ack, uint64_t now) {
-    if (!s->flight || !s->sent || !after(ack, s->snd_una) || after(ack, s->snd_nxt)) return;
-    uint32_t amount = ack - s->snd_una;
-    if (s->flight_length) {
-        if (amount > s->flight_length) return;
-        s->tx_offset += (uint16_t)amount;
-        s->flight_length -= (uint16_t)amount;
-    } else if (amount != 1) return;
-    s->snd_una = ack; s->flight_seq = ack;
-    if (ack != s->snd_nxt) {
-        /* A partial ACK restarts the retransmission timer. */
-        s->sent_at = now; s->retries = 1;
+    if (!after(ack, s->snd_una) || after(ack, s->snd_nxt)) return;
+    if (!s->flight) {
+        if (s->tx_offset) acknowledge_data(s, ack - s->snd_una, now);
         return;
     }
+    if (!s->sent || ack != s->snd_nxt) return;
+    s->snd_una = ack; s->flight_seq = ack;
     if (!s->retries) update_rtt(s, now - s->sent_at);
     uint8_t flags = s->flight_flags;
     s->flight = s->sent = false;
-    if (s->tx_offset == s->tx_length) s->tx_offset = s->tx_length = 0;
     if (flags & AETHER_TCP_FIN) {
         if (s->state == AETHER_TCP_FIN_WAIT_1) {
             s->state = AETHER_TCP_FIN_WAIT_2; s->state_since = now;
@@ -74,9 +120,23 @@ static void acknowledge(struct aether_tcp_stream *s, uint32_t ack, uint64_t now)
         else if (s->state == AETHER_TCP_LAST_ACK) s->state = AETHER_TCP_CLOSED;
     }
 }
-static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_segment *p) {
+static void duplicate_ack(struct aether_tcp_stream *s) {
+    if (!s->tx_offset || !s->sent_count) return;
+    if (s->duplicate_acks < 255) ++s->duplicate_acks;
+    if (s->duplicate_acks == 3 && !s->fast_recovery) {
+        congestion_loss(s);
+        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
+        s->recover = s->snd_nxt; s->fast_recovery = true; s->retransmit = true;
+    } else if (s->duplicate_acks > 3 && s->fast_recovery) {
+        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + s->peer_mss);
+    }
+}
+static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_segment *p, uint64_t now) {
     s->peer_window = p->window;
-    s->peer_mss = p->mss ? p->mss : AETHER_TCP_IPV6_MSS;
+    s->snd_wl1 = p->sequence; s->snd_wl2 = p->acknowledgement;
+    if (!p->window) { s->last_probe = now; s->probe_interval = s->rto; }
+    s->peer_mss = p->mss ? (uint16_t)minimum(p->mss, AETHER_TCP_IPV6_MSS) : AETHER_TCP_IPV6_MSS;
+    s->cwnd = 2u * s->peer_mss;
 }
 static bool present(const struct aether_tcp_stream *s, unsigned index) {
     return (s->present[index / 8] & (1u << (index % 8))) != 0;
@@ -136,9 +196,9 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
         if ((p->flags & (AETHER_TCP_SYN | AETHER_TCP_ACK | AETHER_TCP_RST | AETHER_TCP_FIN)) != AETHER_TCP_SYN ||
             p->length) return;
         s->rcv_nxt = p->sequence + 1;
-        peer_options(s, p);
+        peer_options(s, p, now);
         s->state = AETHER_TCP_SYN_RECEIVED;
-        flight(s, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+        flight(s, AETHER_TCP_SYN | AETHER_TCP_ACK);
         return;
     }
     if (s->state == AETHER_TCP_SYN_SENT) {
@@ -150,7 +210,7 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
         if (!valid_ack || !(p->flags & AETHER_TCP_SYN) || (p->flags & AETHER_TCP_FIN) || p->length) return;
         acknowledge(s, p->acknowledgement, now);
         s->rcv_nxt = p->sequence + 1;
-        peer_options(s, p);
+        peer_options(s, p, now);
         s->state = AETHER_TCP_ESTABLISHED; s->ack_pending = true;
         return;
     }
@@ -191,7 +251,19 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     if (!(p->flags & AETHER_TCP_ACK) || after(p->acknowledgement, s->snd_nxt)) {
         s->ack_pending = true; return;
     }
-    s->peer_window = p->window;
+    bool window_update = !after(s->snd_una, p->acknowledgement) &&
+        (after(p->sequence, s->snd_wl1) ||
+         (p->sequence == s->snd_wl1 && !after(s->snd_wl2, p->acknowledgement)));
+    if (window_update) {
+        if (p->window && p->acknowledgement == s->snd_una && !p->length && !(p->flags & AETHER_TCP_FIN) &&
+            p->window == s->peer_window) duplicate_ack(s);
+        if (s->peer_window && !p->window) {
+            s->last_probe = now; s->probe_interval = s->rto;
+        } else if (!s->peer_window && p->window) {
+            s->data_timer = now; s->data_retries = 0; s->probe_interval = INITIAL_RTO;
+        }
+        s->peer_window = p->window; s->snd_wl1 = p->sequence; s->snd_wl2 = p->acknowledgement;
+    }
     acknowledge(s, p->acknowledgement, now);
     if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_TIME_WAIT) return;
     if (span && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_FIN_WAIT_1 ||
@@ -199,11 +271,11 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     else if (span) s->ack_pending = true;
 }
 size_t aether_tcp_write(struct aether_tcp_stream *s, const uint8_t *data, size_t length) {
-    if (!s || !data || !length || s->close_requested || s->tx_length ||
+    if (!s || !data || !length || s->close_requested || s->tx_length == AETHER_TCP_TX_CAPACITY ||
         (s->state != AETHER_TCP_ESTABLISHED && s->state != AETHER_TCP_CLOSE_WAIT)) return 0;
-    if (length > AETHER_TCP_TX_CAPACITY) length = AETHER_TCP_TX_CAPACITY;
-    copy(s->tx, data, length);
-    s->tx_length = (uint16_t)length; s->tx_offset = 0;
+    if (length > AETHER_TCP_TX_CAPACITY - s->tx_length) length = AETHER_TCP_TX_CAPACITY - s->tx_length;
+    copy(s->tx + s->tx_length, data, length);
+    s->tx_length += (uint16_t)length;
     return length;
 }
 size_t aether_tcp_read(struct aether_tcp_stream *s, uint8_t *data, size_t capacity) {
@@ -229,6 +301,13 @@ void aether_tcp_expire(struct aether_tcp_stream *s, uint64_t now) {
     else if (s->state == AETHER_TCP_FIN_WAIT_2 && now - s->state_since >= AETHER_TCP_FIN_WAIT_2_TICKS)
         s->state = AETHER_TCP_FAILED;
 }
+static uint16_t sendable(const struct aether_tcp_stream *s) {
+    if (s->sent_count >= AETHER_TCP_MAX_FLIGHT || s->tx_offset >= s->tx_length ||
+        s->tx_offset >= s->cwnd || s->tx_offset >= s->peer_window) return 0;
+    uint32_t count = minimum(s->tx_length - s->tx_offset, s->peer_mss);
+    count = minimum(count, s->cwnd - s->tx_offset);
+    return (uint16_t)minimum(count, s->peer_window - s->tx_offset);
+}
 bool aether_tcp_ready(const struct aether_tcp_stream *s, uint64_t now) {
     if (!s || s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED || s->state == AETHER_TCP_LISTEN)
         return false;
@@ -236,28 +315,25 @@ bool aether_tcp_ready(const struct aether_tcp_stream *s, uint64_t now) {
     if (s->flight && (!s->sent || now - s->sent_at >= s->rto)) return true;
     if (s->ack_pending) return true;
     if (s->flight || (s->state != AETHER_TCP_ESTABLISHED && s->state != AETHER_TCP_CLOSE_WAIT)) return false;
-    if (s->tx_offset < s->tx_length && s->peer_window) return true;
-    if (s->close_requested && !s->tx_length) return true;
-    return !s->peer_window && s->tx_length && now - s->last_probe >= INITIAL_RTO;
+    if (!s->peer_window && (s->tx_length || s->close_requested))
+        return now - s->last_probe >= s->probe_interval;
+    if (s->sent_count && (s->retransmit || now - s->data_timer >= s->rto)) return true;
+    if (sendable(s) || (s->close_requested && !s->tx_length)) return true;
+    return false;
 }
 bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tcp_segment *out) {
     if (!s || !out) return false;
     aether_tcp_expire(s, now);
     if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED || s->state == AETHER_TCP_LISTEN)
         return false;
-    if (!s->flight && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_CLOSE_WAIT)) {
-        if (s->tx_offset < s->tx_length && s->peer_window) {
-            uint16_t count = s->tx_length - s->tx_offset;
-            if (count > s->peer_mss) count = s->peer_mss;
-            if (count > s->peer_window) count = s->peer_window;
-            flight(s, AETHER_TCP_ACK | AETHER_TCP_PSH, count);
-        } else if (s->close_requested && !s->tx_length) {
-            s->state = s->state == AETHER_TCP_ESTABLISHED ? AETHER_TCP_FIN_WAIT_1 : AETHER_TCP_LAST_ACK;
-            flight(s, AETHER_TCP_FIN | AETHER_TCP_ACK, 0);
-        }
+    if (!s->flight && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_CLOSE_WAIT) &&
+        s->close_requested && !s->tx_length && s->peer_window) {
+        s->state = s->state == AETHER_TCP_ESTABLISHED ? AETHER_TCP_FIN_WAIT_1 : AETHER_TCP_LAST_ACK;
+        flight(s, AETHER_TCP_FIN | AETHER_TCP_ACK);
     }
-    bool transmit = s->flight && (!s->sent || now - s->sent_at >= s->rto);
-    if (transmit) {
+    bool control = s->flight && (!s->sent || now - s->sent_at >= s->rto);
+    bool data = false, probe = false;
+    if (control) {
         if (s->sent) {
             if (s->retries >= MAX_RETRIES) { s->state = AETHER_TCP_FAILED; s->flight = false; return false; }
             ++s->retries;
@@ -265,16 +341,60 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
         }
         s->sent = true; s->sent_at = now;
         out->sequence = s->flight_seq; out->flags = s->flight_flags;
-        out->payload = s->flight_length ? s->tx + s->tx_offset : 0;
-        out->length = s->flight_length;
-        if (out->flags & AETHER_TCP_SYN) out->mss = AETHER_TCP_IPV6_MSS;
-        else out->mss = 0;
-    } else {
-        bool probe = !s->peer_window && s->tx_length && now - s->last_probe >= INITIAL_RTO;
-        if (!s->ack_pending && !probe) return false;
-        out->sequence = probe ? s->snd_nxt - 1 : s->snd_nxt;
+        out->payload = 0; out->length = 0;
+        out->mss = (out->flags & AETHER_TCP_SYN) ? AETHER_TCP_IPV6_MSS : 0;
+    } else if (!s->flight && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_CLOSE_WAIT)) {
+        if (!s->tx_offset && s->have_sent_data && now - s->last_data_sent >= s->rto) {
+            s->cwnd = minimum(s->cwnd, 2u * s->peer_mss);
+            s->avoidance_credit = 0;
+        }
+        if (!s->peer_window && (s->tx_length || s->close_requested)) {
+            if (now - s->last_probe >= s->probe_interval) {
+                if (!s->tx_offset && s->tx_length) {
+                    struct aether_tcp_sent *seg = &s->segments[0];
+                    seg->sequence = s->snd_nxt; seg->length = 1; seg->sent_at = now;
+                    seg->retransmitted = true; s->sent_count = 1; s->tx_offset = 1; ++s->snd_nxt;
+                    s->data_timer = now;
+                }
+                out->sequence = s->tx_offset ? s->snd_una : s->snd_nxt - 1;
+                out->payload = s->tx_offset ? s->tx : 0; out->length = s->tx_offset ? 1 : 0;
+                if (s->sent_count) s->segments[0].retransmitted = true;
+                out->flags = AETHER_TCP_ACK; out->mss = 0; probe = true;
+                s->last_probe = now;
+                s->probe_interval = s->probe_interval > MAX_RTO / 2 ? MAX_RTO : s->probe_interval * 2;
+            }
+        } else if (s->sent_count && (s->retransmit || now - s->data_timer >= s->rto)) {
+            bool timeout = now - s->data_timer >= s->rto;
+            if (timeout) {
+                if (s->data_retries >= MAX_RETRIES) { s->state = AETHER_TCP_FAILED; return false; }
+                ++s->data_retries;
+                congestion_loss(s); s->cwnd = s->peer_mss;
+                s->fast_recovery = false; s->duplicate_acks = 0;
+                s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
+            }
+            struct aether_tcp_sent *seg = &s->segments[0];
+            out->sequence = seg->sequence; out->length = seg->length; out->payload = s->tx;
+            seg->retransmitted = true;
+            s->retransmit = false; s->data_timer = now; data = true;
+        } else {
+            uint16_t count = sendable(s);
+            if (count) {
+                struct aether_tcp_sent *seg = &s->segments[s->sent_count++];
+                seg->sequence = s->snd_nxt; seg->length = count; seg->sent_at = now; seg->retransmitted = false;
+                out->sequence = s->snd_nxt; out->length = count; out->payload = s->tx + s->tx_offset;
+                if (!s->tx_offset) s->data_timer = now;
+                s->tx_offset += count; s->snd_nxt += count; data = true;
+            }
+        }
+        if (data) {
+            out->flags = AETHER_TCP_ACK | AETHER_TCP_PSH; out->mss = 0;
+            s->last_data_sent = now; s->have_sent_data = true;
+        }
+    }
+    if (!control && !data && !probe) {
+        if (!s->ack_pending) return false;
+        out->sequence = s->snd_nxt;
         out->flags = AETHER_TCP_ACK; out->payload = 0; out->length = 0; out->mss = 0;
-        if (probe) s->last_probe = now;
     }
     out->acknowledgement = s->rcv_nxt;
     out->window = (uint16_t)(AETHER_TCP_RX_CAPACITY - s->rx_length);
