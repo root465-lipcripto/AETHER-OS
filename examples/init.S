@@ -16,10 +16,13 @@ _start:
     movabsq $0x0000000100050000 + (prompt - data_start), %rdi
     movq $(prompt_end - prompt), %rsi
     call .Lwrite
-    movq $9, %rax
+.Lread_shell:
+    movq $32, %rax
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     movq $128, %rsi
     int $0x80
+    cmpq $-11, %rax
+    je .Ldesktop_receive
     cmpq $0, %rax
     jl .Lunknown
     movq %rax, %r14
@@ -113,6 +116,64 @@ _start:
     movq $(unknown_end - unknown_msg), %rsi
     call .Lwrite
     jmp .Lprompt
+
+/* A desktop request is handled only between console lines. The compositor
+   cannot choose an executable or a file capability. */
+.Ldesktop_receive:
+    movq $23, %rax
+    movabsq $0x0000000100050000 + (desktop_message - data_start), %rdi
+    movq $64, %rsi
+    movabsq $0x0000000100050000 + (desktop_sender - data_start), %rdx
+    int $0x80
+    cmpq $16, %rax
+    jne .Lread_shell
+    movabsq $0x0000000100050000 + (desktop_sender - data_start), %rdi
+    movq (%rdi), %rax
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq (%rdi), %rax
+    jne .Lread_shell
+    movabsq $0x0000000100050000 + (desktop_message - data_start), %rdi
+    cmpl $0x41535431, (%rdi)
+    jne .Lread_shell
+    cmpl $3, 4(%rdi)
+    jne .Lread_shell
+    movq 8(%rdi), %rax
+    cmpq $2, %rax
+    ja .Lread_shell
+    incl %eax
+    movabsq $0x0000000100050000 + (desktop_pending - data_start), %rdi
+    movl %eax, (%rdi)
+    movabsq $0x0000000100050000 + (desktop_newline - data_start), %rdi
+    movq $1, %rsi
+    call .Lwrite
+    jmp .Lreap
+
+.Ldesktop_launch:
+    movabsq $0x0000000100050000 + (desktop_pending - data_start), %rdi
+    movl (%rdi), %eax
+    movl $0, (%rdi)
+    cmpl $1, %eax
+    je .Ldesktop_files
+    cmpl $2, %eax
+    je .Ldesktop_settings
+    movabsq $0x0000000100050000 + (desktop_edit_command - data_start), %rsi
+    movq $(desktop_edit_end - desktop_edit_command), %rcx
+    movl $3, %r12d
+    jmp .Ldesktop_command
+.Ldesktop_files:
+    movabsq $0x0000000100050000 + (desktop_files_command - data_start), %rsi
+    movq $(desktop_files_end - desktop_files_command), %rcx
+    movl $1, %r12d
+    jmp .Ldesktop_command
+.Ldesktop_settings:
+    movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
+    movq $8, %rcx
+    movl $4, %r12d
+.Ldesktop_command:
+    movq %rcx, %r14
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
+    rep movsb
+    jmp .Lstart
 .Lhelp:
     movabsq $0x0000000100050000 + (help_msg - data_start), %rdi
     movq $(help_end - help_msg), %rsi
@@ -654,6 +715,9 @@ _start:
     incl %r12d
     jmp .Lreap_loop
 .Lreap_done:
+    movabsq $0x0000000100050000 + (desktop_pending - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Ldesktop_launch
     testl %r14d, %r14d
     jnz .Lreap_failed
     testl %r15d, %r15d
@@ -1076,3 +1140,18 @@ control_init:
 control_settings:
 .long 0x41535431, 2
 .quad 0
+.balign 8
+desktop_message:
+.space 64
+desktop_sender:
+.quad 0
+desktop_pending:
+.long 0
+desktop_newline:
+.ascii "\n"
+desktop_files_command:
+.ascii "start-read file-manager.aex"
+desktop_files_end:
+desktop_edit_command:
+.ascii "edit notes.txt"
+desktop_edit_end:

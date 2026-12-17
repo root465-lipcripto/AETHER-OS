@@ -86,6 +86,7 @@ struct task_control {
     bool executable;
     uint8_t block_reason;
     bool console_read_active;
+    bool console_read_interruptible;
     uint16_t console_read_length;
     uint8_t kernel_stack[TASK_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
     struct aether_exception_frame *saved_frame;
@@ -853,7 +854,8 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         return frame;
     }
-    case AETHER_SYSCALL_CONSOLE_READ: {
+    case AETHER_SYSCALL_CONSOLE_READ:
+    case AETHER_SYSCALL_CONSOLE_READ_INTERRUPTIBLE: {
         uint64_t capacity = frame->rsi;
         if (capacity > AETHER_SYSCALL_MAX_READ) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
@@ -865,8 +867,18 @@ struct aether_exception_frame *aether_task_dispatch(
             volatile char *buffer = (volatile char *)(uintptr_t)frame->rdi;
             uint64_t length = current->console_read_active ?
                 current->console_read_length : 0u;
+            current->console_read_interruptible =
+                syscall_number == AETHER_SYSCALL_CONSOLE_READ_INTERRUPTIBLE;
             current->console_read_active = true;
             while (length < capacity) {
+                /* Defer IPC until the current line has been submitted. */
+                if (current->console_read_interruptible && length == 0 &&
+                    current->mailbox.full) {
+                    current->console_read_active = false;
+                    current->console_read_length = 0;
+                    frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
+                    return frame;
+                }
                 uint8_t value;
                 bool have_input = aether_uart_try_read_byte(&value);
                 if (!have_input && graphics_foreground_task() < 0)
@@ -941,7 +953,10 @@ struct aether_exception_frame *aether_task_dispatch(
             box->sender_handle = current->handle;
             box->full = true;
             if (tasks[receiver].state == TASK_BLOCKED &&
-                tasks[receiver].block_reason == TASK_BLOCK_IPC) {
+                (tasks[receiver].block_reason == TASK_BLOCK_IPC ||
+                 (tasks[receiver].block_reason == TASK_BLOCK_CONSOLE &&
+                  tasks[receiver].console_read_interruptible &&
+                  tasks[receiver].console_read_length == 0))) {
                 tasks[receiver].block_reason = TASK_BLOCK_NONE;
                 tasks[receiver].state = TASK_READY;
                 ++ipc_wake_count;

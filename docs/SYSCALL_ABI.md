@@ -35,6 +35,14 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 28 | `NET_FRAME_RECEIVE` | `RDI`: writable frame buffer, `RSI`: capacity, `RDX`: writable 8-byte length output | bytes received, or a negative error |
 | 29 | `NET_GET_MAC` | `RDI`: writable 6-byte MAC address output | `0`, or a negative error |
 | 30 | `CLOCK_TICKS` | none | unsigned 64-bit count of delivered PIT interrupts, nominally 100 per second |
+| 31 | `RANDOM` | writable destination and length | bytes written, or a negative error |
+| 32 | `CONSOLE_READ_INTERRUPTIBLE` | same as 9 | line length, or `-EAGAIN` when IPC is pending before a line begins |
+
+`CONSOLE_READ_INTERRUPTIBLE` uses the same line editing and input routing as
+`CONSOLE_READ`. A pending IPC message interrupts the read only while the
+line is empty. The caller can receive the message and start another read.
+Once a character has been entered, the kernel preserves the line until it is
+submitted or erased. Sending IPC wakes a waiting interruptible console reader.
 
 The tick counter is monotonic modulo 2^64. It measures delivered timer interrupts and can lag wall time under emulation or when interrupts are masked. It is available to all tasks.
 

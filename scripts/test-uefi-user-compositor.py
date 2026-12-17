@@ -113,6 +113,61 @@ def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path
         for _ in range(3):
             require(sample(22, 23) == (16, 25, 35), "reduced motion did not persist")
             time.sleep(0.2)
+
+        cursor = 0
+        def wait_marker(marker: bytes) -> None:
+            nonlocal cursor
+            deadline = time.monotonic() + 15
+            while output.find(marker, cursor) < 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"desktop launch did not produce {marker!r}: {output[-600:]!r}")
+                serial.settimeout(min(0.3, remaining))
+                try:
+                    chunk = serial.recv(4096)
+                except TimeoutError:
+                    continue
+                if not chunk:
+                    raise RuntimeError("desktop launch serial closed")
+                output.extend(chunk)
+            cursor = output.index(marker, cursor) + len(marker)
+
+        def click() -> None:
+            for down in (True, False):
+                action("input-send-event", {"events": [
+                    {"type": "btn", "data": {"button": "left", "down": down}}]})
+                time.sleep(0.1)
+
+        def key(name: str) -> None:
+            action("send-key", {"keys": [{"type": "qcode", "data": name}], "hold-time": 80})
+
+        def move_down() -> None:
+            action("input-send-event", {"events": [
+                {"type": "rel", "data": {"axis": "y", "value": 54}}]})
+            time.sleep(0.15)
+
+        wait_marker(b"aether> ")
+        serial.sendall(b"ver")
+        wait_marker(b"ver")
+        click()
+        serial.sendall(b"sion\n")
+        wait_marker(b"AETHER ABI v1")
+        wait_marker(b"AETHER FILE MANAGER WRITE DENIED")
+        wait_marker(b"AETHER FILE MANAGER READY")
+        key("q")
+        wait_marker(b"AETHER FILE MANAGER CLOSED")
+        move_down()
+        click()
+        wait_marker(b"AETHER SETTINGS READY")
+        key("q")
+        wait_marker(b"AETHER SETTINGS CLOSED")
+        move_down()
+        click()
+        wait_marker(b"AETHER EDITOR READY")
+        key("tab")
+        time.sleep(0.15)
+        key("q")
+        wait_marker(b"AETHER EDITOR CLOSED")
     finally:
         if serial is not None:
             serial.close()

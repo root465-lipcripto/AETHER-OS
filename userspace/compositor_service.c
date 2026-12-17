@@ -45,6 +45,7 @@ static uint32_t scanline[REPAINT_CHUNK];
 static struct pending_event event_queue[EVENT_QUEUE_CAPACITY];
 static uint64_t surface_handle;
 static uint64_t controller, settings_task;
+static int pending_launch = -1;
 static struct aether_desktop_config desktop_config = {0, true};
 static int hovered_icon = -1;
 static unsigned icon_phase;
@@ -298,6 +299,10 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
     bool left_released = (mouse->buttons & 1u) == 0 &&
                          (pointer_buttons & 1u) != 0;
     pointer_buttons = mouse->buttons;
+    if (left_pressed && target < 0 && controller && pending_launch < 0) {
+        int icon = aether_desktop_icon_at(pointer_x, pointer_y);
+        if (icon >= 0) pending_launch = icon;
+    }
     if (left_pressed && target >= 0) {
         uint32_t previous_focus = focused_window;
         set_focus((uint32_t)target);
@@ -868,6 +873,15 @@ int64_t aether_main(void) {
             deliver_mouse(&mouse);
 
         update_icon_hover();
+        if (controller && pending_launch >= 0) {
+            struct aether_desktop_control launch = {
+                AETHER_DESKTOP_CONTROL_MAGIC, AETHER_DESKTOP_CONTROL_LAUNCH,
+                (uint64_t)pending_launch
+            };
+            int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, controller,
+                (uintptr_t)&launch, sizeof(launch));
+            if (sent != -(int64_t)AETHER_EAGAIN) pending_launch = -1;
+        }
         close_exited_clients();
         flush_events();
         (void)aether_call0(AETHER_SYS_YIELD);

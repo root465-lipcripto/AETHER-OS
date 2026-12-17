@@ -335,4 +335,10 @@ file capabilities.
 `make desktop-test` covers configuration and icon rendering. The OVMF/QEMU
 compositor test checks hover frames, restoration, denied changes from an ordinary
 client, live settings, AFS persistence, and reduced motion after reboot.
-The icons do not yet launch applications. See [DESKTOP.md](DESKTOP.md).
+The original hover-only illustrations now also open Files, Settings, and Editor
+on a left click. Init validates the compositor's launch request, reaps exited
+children, and grants the selected application its required file permissions.
+The interruptible console read defers requests while a line is partly typed.
+The OVMF/QEMU restart test clicks and closes all three applications after
+submitting a partially typed command. This is emulated input and display evidence.
+See [DESKTOP.md](DESKTOP.md).

@@ -29,8 +29,10 @@ The desktop displays three original placeholder illustrations for Files,
 Settings, and Editor. Hovering over an icon highlights it and, when motion is
 enabled, cycles a small lift and glint. Leaving the icon restores its resting
 image. With motion disabled, the highlight remains static. Windows cover icons
-and prevent hover through them. These icons currently demonstrate appearance
-and hover behavior. Applications are launched through the shell.
+and prevent hover or clicks through them. A left click opens the corresponding
+application. Files opens the read-only file manager, Settings opens desktop
+settings, and Editor opens `notes.txt`. The editor can create that file when
+saved. Use `edit FILE` in the shell to open a different file.
 
 ![Hovered folder on the Amber desktop](assets/aether-desktop-hover-ovmf.png)
 
@@ -54,12 +56,23 @@ Opening a second settings window registers the newer task for live changes.
 The current compositor uses a 640x400 surface, with the desktop occupying that
 area of the GOP framebuffer.
 
+The compositor sends a fixed application identifier to init on a left click.
+Init validates the sender and selects the executable and permissions. Files
+receives root-wide read access, Settings receives read/write access to
+`desktop.cfg`, and Editor receives read/write access to `notes.txt`. Init reaps
+exited children before a desktop launch. A click received while a shell line
+is partly typed waits until that line is submitted. The compositor retains
+one pending launch while the init mailbox is busy. The shell still has a limit
+of four unreaped children, including the compositor.
+
 ## Verification
 
 `make desktop-test` checks config parsing, encoding, icon bounds and frames.
 `make uefi-compositor-service-test` checks hover animation and restoration,
 unauthorized theme-change denial, settings access, live changes, saved config,
-and the theme and reduced-motion setting after reboot in OVMF/QEMU.
+and the theme and reduced-motion setting after reboot in OVMF/QEMU. It also
+clicks all three icons, closes their windows, and checks that a partially typed
+shell command survives a launch request.
 
 The motion preference follows the general accessibility guidance in
 [W3C Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions).

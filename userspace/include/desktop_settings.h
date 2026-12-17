@@ -11,6 +11,7 @@
 #define AETHER_DESKTOP_CONTROL_MAGIC UINT32_C(0x41535431)
 #define AETHER_DESKTOP_CONTROL_INIT 1u
 #define AETHER_DESKTOP_CONTROL_SETTINGS 2u
+#define AETHER_DESKTOP_CONTROL_LAUNCH 3u
 
 struct aether_desktop_control {
     uint32_t magic, operation;
