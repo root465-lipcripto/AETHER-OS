@@ -1,4 +1,4 @@
-.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-qemu-test tcp-qemu-test neighbor-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test neighbor-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -6,7 +6,7 @@ build:
 network-service:
 	./scripts/build-network-service.sh
 
-test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test random-test siphash-test
+test: build afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test random-test siphash-test
 	python3 -c 'from pathlib import Path; p=Path("build/AETHER.img").read_bytes(); assert p[510:512] == bytes((0x55,0xaa)); assert len(p) == 201*512; print("image structure smoke check passed")'
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -107,6 +107,11 @@ dns-test:
 
 dns-qemu-test:
 	python3 ./scripts/test-virtio-net.py --dns --firmware both
+
+dns-cache-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/dns.c userspace/dns_cache.c tests/test_dns_cache.c -o build/test-dns-cache
+	./build/test-dns-cache
 
 random-test:
 	mkdir -p build

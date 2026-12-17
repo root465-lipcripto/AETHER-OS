@@ -252,6 +252,25 @@ Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
 exchanges with an independent IPv6 peer. The QEMU test checks a mismatched
 transaction, compressed CNAME and AAAA answers, port reuse, and timeout.
 
+## DNS cache
+
+The optional [DNS cache](../userspace/dns_cache.h) holds up to eight positive
+AAAA results per caller-owned cache. Entries are keyed by canonical DNS name
+and IPv6 server address. The returned TTL is the remaining whole seconds,
+measured against the 100 Hz system clock. Expired entries are discarded on
+lookup or reused on insertion. Zero-TTL answers and negative responses are
+never stored.
+
+`aether_dns_resolve_aaaa_cached` uses an explicit server and selects a random
+port and transaction ID on a miss. Initialize the cache with
+`aether_dns_cache_init` before use. Callers must synchronize access if they
+share a cache. The automatic RDNSS and search helpers remain uncached, so
+applications can choose how to handle changing router advertisements.
+
+Run `make dns-cache-test` for host checks. The BIOS and UEFI
+`make dns-qemu-test` exchanges also verify that a repeated lookup with
+different capitalization completes without a second DNS response.
+
 ## DNS configuration from router advertisements
 
 The IPv6 control service accepts Recursive DNS Server options from validated

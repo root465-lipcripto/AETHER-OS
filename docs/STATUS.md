@@ -200,3 +200,15 @@ with an independent IPv6 peer.
 The implementation trusts the CPU or hypervisor random source. It has no
 software entropy pool or independent health tests. Physical AMD hardware
 remains unverified.
+
+## 2026-12-16 — Bounded DNS cache
+
+An optional caller-owned cache stores up to eight positive AAAA results
+per instance. Keys include the canonical name and server address. Entries
+expire using the response TTL and the system clock. Negative answers and
+zero-TTL results are not stored.
+
+Host tests cover expiry, case normalization, server isolation, replacement
+and clock wrap. BIOS and UEFI QEMU tests resolve a name through the network
+and repeat it with different capitalization without another DNS response.
+Automatic search and RDNSS helpers remain uncached.

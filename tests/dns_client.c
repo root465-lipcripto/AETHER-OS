@@ -1,9 +1,11 @@
 #include "include/aether.h"
 #include "include/router_protocol.h"
 #include "dns.h"
+#include "dns_cache.h"
 
 static struct aether_dns_answers answers;
 static struct aether_dns_stats stats;
+static struct aether_dns_cache cache;
 
 static bool check_search_chunks(uint64_t service) {
     struct aether_router_query query = {.operation = AETHER_ROUTER_QUERY,
@@ -83,6 +85,15 @@ int aether_main(void) {
     status = aether_dns_resolve_aaaa(service, discovered.address, 40000, 0x1235,
         "example.test", 100, &answers, &stats);
     if (status != AETHER_DNS_TIMEOUT || stats.ignored) return 1;
+    aether_dns_cache_init(&cache);
+    status = aether_dns_resolve_aaaa_cached(&cache, service, discovered.address,
+        "example.test", 200, &answers, &stats);
+    if (status != AETHER_DNS_OK || answers.count != 1 || answers.ttl != 60 ||
+        answers.addresses[0][15] != 0x42) return 1;
+    status = aether_dns_resolve_aaaa_cached(&cache, service, discovered.address,
+        "EXAMPLE.TEST.", 200, &answers, &stats);
+    if (status != AETHER_DNS_OK || answers.count != 1 || answers.ttl > 60 ||
+        answers.addresses[0][15] != 0x42 || stats.ignored) return 1;
     aether_write("AETHER DNS CLIENT PASS\n", 23);
     return 0;
 }

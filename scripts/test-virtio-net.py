@@ -344,6 +344,19 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
             checksum(local + peer + struct.pack("!I3xB", 8 + len(query), 17) + retry[54:]):
         raise RuntimeError("DNS timeout query did not reuse the released binding")
     # The peer deliberately does not respond to the second query.
+    cached_query = frame_read(connection, 5)
+    if len(cached_query) != 62 + len(query) or cached_query[:6] != peer_mac or cached_query[20] != 17:
+        raise RuntimeError("invalid cached DNS query")
+    local_port, dst, length = struct.unpack_from("!HHH", cached_query, 54)
+    if not 49152 <= local_port <= 65535 or dst != 53 or length != 8 + len(query) or \
+            cached_query[62:][2:] != query[2:] or \
+            checksum(local + peer + struct.pack("!I3xB", length, 17) + cached_query[54:]):
+        raise RuntimeError("invalid cached DNS datagram")
+    cached_response = bytearray(response)
+    cached_response[:2] = cached_query[62:64]
+    send_response(cached_response)
+    # The client repeats the lookup with different capitalization. Its PASS
+    # marker must arrive without another network response.
 
 
 def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[bytes],
@@ -474,7 +487,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         for source, name in (("neighbor_init.c", "init.aex"),
                              ("random_client.c" if random_test else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
-                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if source in ("dns_client.c", "random_client.c") else []), cwd=ROOT, check=True)
+                            str(directory / name), name] + ([str(ROOT / "userspace/dns.c"), str(ROOT / "userspace/dns_udp.c")] if source in ("dns_client.c", "random_client.c") else []) + ([str(ROOT / "userspace/dns_cache.c"), str(ROOT / "userspace/dns_cache_udp.c")] if source == "dns_client.c" else []), cwd=ROOT, check=True)
     else:
         subprocess.run(["as", "--64", "-o", str(directory / "init.o"),
                     str(ROOT / "examples/init.S")], cwd=ROOT, check=True)

@@ -157,7 +157,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Discover recursive DNS servers through IPv6 RDNSS advertisements and try alternate servers on timeout.
 - [x] Discover DNSSL search suffixes and resolve single-label names through the advertised search list.
 - [x] Add system-selected DNS IDs and source ports using the hardware random syscall.
-- Extend DNS with caching and TCP fallback.
+- [x] Add an optional bounded positive DNS cache with TTL expiry and per-server keys.
+- Extend DNS with TCP fallback.
 - [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - Extend TCP with adaptive congestion control, out-of-order buffering, more options and conformance testing.
