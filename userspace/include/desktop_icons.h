@@ -2,12 +2,13 @@
 #define AETHER_DESKTOP_ICONS_H
 
 #include "window_ui.h"
+#include "desktop_icon_art.h"
 
-#define AETHER_DESKTOP_ICON_COUNT 3
+#define AETHER_DESKTOP_ICON_COUNT AETHER_ICON_ART_COUNT
 #define AETHER_DESKTOP_ICON_X 8
 #define AETHER_DESKTOP_ICON_WIDTH 40
 #define AETHER_DESKTOP_ICON_HEIGHT 42
-#define AETHER_DESKTOP_ICON_FRAMES 4u
+#define AETHER_DESKTOP_ICON_FRAMES AETHER_ICON_ART_FRAMES
 #define AETHER_DESKTOP_ICON_FRAME_TICKS 25u
 
 static inline int aether_desktop_icon_y(int icon) { return 16 + icon * 54; }
@@ -21,39 +22,12 @@ static inline int aether_desktop_icon_at(int x, int y) {
     return -1;
 }
 
-/* Original 24x20 pixel illustrations. The surrounding label stays still. */
-static inline uint32_t aether_desktop_icon_art(int icon, int x, int y, unsigned phase) {
-    const uint32_t outline = UINT32_C(0xff101923);
-    if (x < 0 || x >= 24 || y < 0 || y >= 20) return 0;
-    uint32_t color = 0;
-    if (icon == 0) {
-        if ((x >= 2 && x <= 12 && y >= 3 && y <= 7) ||
-            (x >= 1 && x <= 22 && y >= 6 && y <= 17)) {
-            color = UINT32_C(0xffd39b39);
-            if (x == 1 || x == 22 || y == 17 || (y == 3 && x <= 12) ||
-                (y == 6 && x > 12) || (x == 2 && y < 7)) color = outline;
-            else if (y == 8 || (y == 4 && x < 11)) color = UINT32_C(0xffffd879);
-        }
-    } else if (icon == 1) {
-        int dx = x - 11, dy = y - 9, d = dx * dx + dy * dy;
-        bool tooth = (dx >= -2 && dx <= 2 && dy >= -9 && dy <= 9) ||
-                     (dy >= -2 && dy <= 2 && dx >= -9 && dx <= 9);
-        if ((d <= 65 || tooth) && d >= 8) {
-            color = d >= 50 || d <= 15 ? outline : UINT32_C(0xff82b8d9);
-            if (d > 15 && d < 50 && dy < 0) color = UINT32_C(0xffb4ddf0);
-        }
-    } else if (icon == 2) {
-        if (x >= 5 && x <= 18 && y >= 1 && y <= 18 && !(x > 13 && y < x - 12)) {
-            color = UINT32_C(0xffdce7ef);
-            if (x == 5 || x == 18 || y == 1 || y == 18) color = outline;
-            else if (y < 7 && x >= 13) color = UINT32_C(0xff8fa3b8);
-            else if ((y == 9 || y == 12 || y == 15) && x >= 8 && x <= 15)
-                color = UINT32_C(0xff486a87);
-        }
-    }
-    if (color && color != outline && phase && x == (int)(3 + phase * 5) && y == 7)
-        color = UINT32_C(0xffffffff);
-    return color;
+/* Frame zero is the resting illustration. Other frames are shown only on hover. */
+static inline uint32_t aether_desktop_icon_art(int icon, int x, int y, unsigned frame) {
+    if (icon < 0 || icon >= AETHER_ICON_ART_COUNT || x < 0 ||
+        x >= AETHER_ICON_ART_WIDTH || y < 0 || y >= AETHER_ICON_ART_HEIGHT)
+        return 0;
+    return aether_icon_art_color(aether_icon_art[icon][frame % AETHER_ICON_ART_FRAMES][y][x]);
 }
 
 /* Returns zero for transparent pixels. Phase zero is the resting image. */
@@ -62,9 +36,8 @@ static inline uint32_t aether_desktop_icon_pixel(int x, int y, int hovered, unsi
     if (icon < 0) return 0;
     int lx = x - AETHER_DESKTOP_ICON_X, ly = y - aether_desktop_icon_y(icon);
     unsigned frame = icon == hovered ? phase : 0;
-    static const int lift[AETHER_DESKTOP_ICON_FRAMES] = {0, 1, 2, 1};
     frame %= AETHER_DESKTOP_ICON_FRAMES;
-    uint32_t art = aether_desktop_icon_art(icon, lx - 8, ly - 4 + lift[frame], frame);
+    uint32_t art = aether_desktop_icon_art(icon, lx - 8, ly - 4, frame);
     if (art) return art;
     static const char *const names[] = {"FILES", "SETTINGS", "EDITOR"};
     const char *name = names[icon];

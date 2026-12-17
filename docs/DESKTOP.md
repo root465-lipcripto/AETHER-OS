@@ -25,9 +25,10 @@ motion by default.
 
 ![Settings window in OVMF/QEMU](assets/aether-settings-ovmf.png)
 
-The desktop displays three original placeholder illustrations for Files,
-Settings, and Editor. Hovering over an icon highlights it and, when motion is
-enabled, cycles a small lift and glint. Leaving the icon restores its resting
+The desktop displays three simple placeholder illustrations for Files,
+Settings, and Editor. Hovering highlights the icon and, when motion is
+enabled, plays its four frames. The folder lifts, the gear turns and the
+document highlights its lines. Leaving the icon restores its resting
 image. With motion disabled, the highlight remains static. Windows cover icons
 and prevent hover or clicks through them. A left click opens the corresponding
 application. Files opens the read-only file manager, Settings opens desktop
@@ -36,18 +37,38 @@ saved. Use `edit FILE` in the shell to open a different file.
 
 ![Hovered folder on the Amber desktop](assets/aether-desktop-hover-ovmf.png)
 
+The following preview is generated from the artwork. It shows each icon being
+hovered in turn and is separate from the QEMU screenshot above.
+
+![Preview of the three hover animations](assets/desktop-icons-hover.gif)
+
 Both images are crops of QEMU framebuffer captures enlarged two times with
 nearest-neighbor scaling.
 
 ## Implementation and permissions
 
-`userspace/include/desktop_icons.h` contains the bounded icon drawing and hit
-testing. The compositor advances the hover frame using the kernel clock and
-repaints the affected icon rectangle. The four provisional frames advance every
-25 PIT ticks (nominally 250 ms). Only the hovered icon advances. The frame count
-and timing are defined in `desktop_icons.h`. The current illustrations are
-drawn in code. Supplied artwork can replace the drawing routine while keeping
-the same hit testing and hover behavior.
+`userspace/include/desktop_icons.h` contains the icon drawing and hit testing.
+The compositor advances the hover frame using the kernel clock and repaints
+the affected icon rectangle. Frames advance every 25 PIT ticks (nominally
+250 ms). Only the hovered icon advances. The timing is defined in
+`desktop_icons.h`.
+
+The editable artwork lives in `assets/desktop`. Each text file contains four
+24 by 20 pixel frames separated by an empty line. The first frame is the
+resting image. A dot is transparent and the other characters select colors
+from the palette in `tools/build-desktop-icons.py`. The generated
+`userspace/include/desktop_icon_art.h` is checked into the repository so
+building AETHER needs no artwork tools. After editing the frames, regenerate
+it with
+
+```sh
+python3 tools/build-desktop-icons.py
+make desktop-test
+```
+
+The artwork can be replaced without changing hover detection or application
+launch behavior. The optional preview generator requires Pillow and runs with
+`python3 tools/preview-desktop-icons.py`.
 
 Init grants the compositor read access to `desktop.cfg` and grants the settings
 task read/write access to that file only. The compositor accepts theme changes

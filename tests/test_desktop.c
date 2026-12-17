@@ -30,8 +30,13 @@ int main(void) {
     assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
     assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
     assert(aether_desktop_icon_pixel(8, 16, 0, 0) == UINT32_C(0xff64b5ff));
+    assert(!aether_desktop_icon_art(-1, 0, 0, 0));
+    assert(!aether_desktop_icon_art(AETHER_DESKTOP_ICON_COUNT, 0, 0, 0));
+    assert(!aether_desktop_icon_art(0, -1, 0, 0));
+    assert(!aether_desktop_icon_art(0, 0, AETHER_ICON_ART_HEIGHT, 0));
     for (int icon = 0; icon < AETHER_DESKTOP_ICON_COUNT; ++icon) {
         bool animated = false;
+        bool changed[AETHER_DESKTOP_ICON_FRAMES] = {false};
         for (int y = aether_desktop_icon_y(icon); y < aether_desktop_icon_y(icon) + AETHER_DESKTOP_ICON_HEIGHT; ++y) {
             for (int x = AETHER_DESKTOP_ICON_X; x < AETHER_DESKTOP_ICON_X + AETHER_DESKTOP_ICON_WIDTH; ++x) {
                 uint32_t rest = aether_desktop_icon_pixel(x, y, -1, 0);
@@ -39,11 +44,18 @@ int main(void) {
                     assert(aether_desktop_icon_pixel(x, y, -1, phase) == rest);
                     assert(aether_desktop_icon_pixel(x, y, (icon + 1) % AETHER_DESKTOP_ICON_COUNT, phase) == rest);
                     if (aether_desktop_icon_pixel(x, y, icon, phase) !=
-                        aether_desktop_icon_pixel(x, y, icon, 0)) animated = true;
+                        aether_desktop_icon_pixel(x, y, icon, 0)) {
+                        animated = true;
+                        changed[phase] = true;
+                    }
+                    assert(aether_desktop_icon_pixel(x, y, icon, phase + AETHER_DESKTOP_ICON_FRAMES) ==
+                           aether_desktop_icon_pixel(x, y, icon, phase));
                 }
             }
         }
         assert(animated);
+        for (unsigned phase = 1; phase < AETHER_DESKTOP_ICON_FRAMES; ++phase)
+            assert(changed[phase]);
     }
     puts("desktop settings and icon tests passed");
     return 0;
