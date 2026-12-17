@@ -318,6 +318,10 @@ clean:
 
 .PHONY: acpi-test acpi-qemu-test
 .PHONY: cpu-test cpu-qemu-test
+.PHONY: nvme-qemu-test
+nvme-qemu-test: uefi-build
+	python3 scripts/test-nvme-qemu.py
+
 cpu-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/cpu.c tests/test_cpu.c -o build/test-cpu

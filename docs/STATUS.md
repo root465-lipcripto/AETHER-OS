@@ -603,3 +603,15 @@ Synthetic fixtures cover AMD TopologyExtensions and invalid topology.
 BIOS and UEFI QEMU boots cover EPYC-v4 and Nehalem, with a separate
 missing-NX rejection test. The available TCG build uses the standard
 extended topology fallback for EPYC. Physical AMD validation remains open.
+
+## 2026-12-17 — NVMe PCIe block storage
+
+AFS now uses a common block interface with VirtIO and NVMe backends. The
+NVMe driver identifies the controller and namespace, creates bounded queues,
+and supports reads, writes and flushes with owned DMA buffers. The timer polls
+completions. A failed controller reset quarantines DMA memory.
+
+BIOS and UEFI QEMU tests cover 512-byte and 4 KiB namespaces, file replacement,
+readback, reboot and host-side image checks. They also exercise controller
+reset and journal recovery after injected failures. Physical NVMe, IOMMU
+configuration and power-loss behavior remain unverified. See [NVMe storage](NVME.md).

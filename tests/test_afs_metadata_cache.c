@@ -1,5 +1,5 @@
 #include "afs.h"
-#include "virtio_blk.h"
+#include "block.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,24 +8,24 @@ static FILE *disk;
 static uint64_t sectors, reads, writes;
 static int fail_read;
 
-uint64_t aether_virtio_blk_sector_count(void) { return sectors; }
-bool aether_virtio_blk_flush_supported(void) { return true; }
-bool aether_virtio_blk_flush(void) { return true; }
-bool aether_virtio_blk_recover(void) { return true; }
+uint64_t aether_block_sector_count(void) { return sectors; }
+bool aether_block_flush_supported(void) { return true; }
+bool aether_block_flush(void) { return true; }
+bool aether_block_recover(void) { return true; }
 
-bool aether_virtio_blk_read_sectors(uint64_t sector, void *buffer, size_t count) {
+bool aether_block_read_sectors(uint64_t sector, void *buffer, size_t count) {
     ++reads;
     if (fail_read || sector > sectors || count > sectors - sector) return false;
     return fseek(disk, (long)(sector * 512), SEEK_SET) == 0 &&
         fread(buffer, 512, count, disk) == count;
 }
-bool aether_virtio_blk_write_sectors(uint64_t sector, const void *buffer, size_t count) {
+bool aether_block_write_sectors(uint64_t sector, const void *buffer, size_t count) {
     ++writes;
     if (sector > sectors || count > sectors - sector) return false;
     return fseek(disk, (long)(sector * 512), SEEK_SET) == 0 &&
         fwrite(buffer, 512, count, disk) == count;
 }
-bool aether_virtio_blk_prefetch(uint64_t sector, size_t count) {
+bool aether_block_prefetch(uint64_t sector, size_t count) {
     (void)sector; (void)count;
     return false;
 }

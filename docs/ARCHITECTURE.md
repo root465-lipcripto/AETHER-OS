@@ -17,6 +17,10 @@ The first stage loads the 512-sector payload with eight 64-sector BIOS EDD reque
 
 ## CPU descriptor and exception foundation
 
+AFS uses a common block interface with VirtIO and [NVMe PCIe](NVME.md)
+backends. The selected backend owns its DMA buffers and exposes a single
+task-owned request slot.
+
 The bootstrap CPU is checked against the required CPUID baseline before FPU
 initialization. [CPU identification](CPU.md) documents the feature mask and
 the AMD and standard topology decoding paths.

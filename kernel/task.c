@@ -17,7 +17,7 @@
 #include "ipc_queue.h"
 #include "net_packet.h"
 #include "virtio_net.h"
-#include "virtio_blk.h"
+#include "block.h"
 #include "random.h"
 #include "rtc.h"
 #include <stddef.h>
@@ -835,10 +835,10 @@ bool aether_task_storage_ready(void) {
         if (task->fs_wait) {
             ready = (int64_t)(clock_ticks - task->fs_wait_deadline) >= 0 ||
                 ((!aether_afs_write_busy() || aether_afs_write_owned(task->handle)) &&
-                 (!task->fs_wait_driver || aether_virtio_blk_async_available(task->handle)));
+                 (!task->fs_wait_driver || aether_block_async_available(task->handle)));
         } else {
             ready = (int64_t)(clock_ticks - task->storage.deadline) >= 0 ||
-                aether_virtio_blk_async_available(task->handle);
+                aether_block_async_available(task->handle);
         }
         if (ready) {
             task->block_reason = TASK_BLOCK_NONE;
@@ -855,7 +855,7 @@ struct aether_exception_frame *aether_task_timer_tick(
     bool timer = frame && (frame->vector == 32u || frame->vector == AETHER_LAPIC_TIMER_VECTOR);
     if (prepared && timer && aether_smp_cpu_index() == 0) {
         /* Devices without MSI-X are checked here without busy waiting. */
-        aether_virtio_blk_poll();
+        aether_block_poll();
         aether_afs_write_pump(clock_ticks);
         aether_task_storage_ready();
     }
@@ -1099,7 +1099,8 @@ static void wake_send_waiters(uint64_t receiver, uint64_t sender) {
 static void task_record_exit(struct task_control *task, uint64_t exit_value) {
     if (task->storage.active) {
         if (task->storage.writing) aether_afs_write_cancel(task->handle);
-        aether_virtio_blk_async_cancel(task->handle);
+        aether_block_async_cancel(task->handle);
+        if (!aether_block_sector_count()) aether_afs_device_failed();
         clear_bytes(&task->storage, sizeof(task->storage));
         aether_task_storage_ready();
     }
@@ -1174,7 +1175,8 @@ struct aether_exception_frame *aether_task_fault(struct aether_exception_frame *
 static struct aether_exception_frame *storage_finish(struct task_control *task,
     struct aether_exception_frame *frame, int64_t result) {
     if (task->storage.writing) aether_afs_write_cancel(task->handle);
-    aether_virtio_blk_async_cancel(task->handle);
+    aether_block_async_cancel(task->handle);
+    if (!aether_block_sector_count()) aether_afs_device_failed();
     clear_bytes(&task->storage, sizeof(task->storage));
     aether_task_storage_ready();
     frame->rax = (uint64_t)result;
@@ -1203,7 +1205,7 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
     if (!user_range(task, read->target, read->total, true))
         return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EFAULT);
     if (read->submitted) {
-        int result = aether_virtio_blk_async_take(task->handle, read->within,
+        int result = aether_block_async_take(task->handle, read->within,
             (void *)(uintptr_t)(read->target + read->progress), read->chunk);
         if (result < 0)
             return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
@@ -1212,7 +1214,7 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
             read->progress += read->chunk;
             read->submitted = false;
             if (block < (read->file_size - 1u) / 4096u)
-                (void)aether_virtio_blk_prefetch((read->extent + block + 1u) * 8u, 8);
+                (void)aether_block_prefetch((read->extent + block + 1u) * 8u, 8);
             aether_task_storage_ready();
             if (read->progress == read->total)
                 return storage_finish(task, frame, read->total);
@@ -1225,7 +1227,7 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
         if (read->chunk > read->total - read->progress)
             read->chunk = read->total - read->progress;
         uint64_t sector = (read->extent + position / 4096u) * 8u;
-        int result = aether_virtio_blk_async_start(task->handle, sector, 8);
+        int result = aether_block_async_start(task->handle, sector, 8);
         if (result < 0)
             return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
         read->submitted = result > 0;
@@ -1253,6 +1255,15 @@ static bool syscall_uses_afs(uint64_t number) {
         number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
 }
 
+/* Loading an executable reads its file synchronously while holding the lock.
+   Wait for the shared block slot before starting that read. */
+static bool syscall_loads_aex(uint64_t number) {
+    return number == AETHER_SYSCALL_TASK_CREATE ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
+}
+
 struct aether_exception_frame *aether_task_dispatch(
     struct aether_exception_frame *frame) {
     if (!prepared || current_task < 0 || !frame || frame->vector != 128u ||
@@ -1269,9 +1280,11 @@ struct aether_exception_frame *aether_task_dispatch(
        before any syscall that could read or modify that metadata. */
     if (user_interrupts_enabled && syscall_uses_afs(syscall_number)) {
         bool other_writer = aether_afs_write_busy() && !aether_afs_write_owned(current->handle);
-        bool need_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE &&
+        bool needs_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE ||
+                            syscall_loads_aex(syscall_number);
+        bool need_driver = needs_driver &&
             !aether_afs_write_owned(current->handle) &&
-            !aether_virtio_blk_async_available(current->handle);
+            !aether_block_async_available(current->handle);
         if (current->fs_wait && (int64_t)(clock_ticks - current->fs_wait_deadline) >= 0) {
             current->fs_wait = current->fs_wait_driver = false;
             if (current->storage.active)
@@ -1282,7 +1295,7 @@ struct aether_exception_frame *aether_task_dispatch(
         if (other_writer || need_driver) {
             if (!current->fs_wait) current->fs_wait_deadline = clock_ticks + 10000u;
             current->fs_wait = true;
-            current->fs_wait_driver = syscall_number == AETHER_SYSCALL_AFS_WRITE;
+            current->fs_wait_driver = needs_driver;
             return storage_block(current, frame, syscall_number);
         }
         current->fs_wait = current->fs_wait_driver = false;
@@ -1799,7 +1812,7 @@ struct aether_exception_frame *aether_task_dispatch(
             if (!current->storage.deferred) return storage_read_resume(current, frame);
             if ((int64_t)(clock_ticks - current->storage.deadline) >= 0)
                 return storage_finish(current, frame, -(int64_t)AETHER_SYSERR_EIO);
-            if (!aether_virtio_blk_async_available(current->handle))
+            if (!aether_block_async_available(current->handle))
                 return storage_block(current, frame, AETHER_SYSCALL_AFS_READ);
             storage_deadline = current->storage.deadline;
             clear_bytes(&current->storage, sizeof(current->storage));
@@ -1830,14 +1843,13 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         struct aether_afs_file file;
-        if (!aether_afs_is_mounted() || !aether_virtio_blk_sector_count()) {
+        if (!aether_afs_is_mounted() || !aether_block_sector_count()) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
             return frame;
         }
-        /* Directory and inode reads use the same device. Wait before looking
-           them up if another task owns its request. */
+        /* Metadata is cached. Wait for the block slot before reading file data. */
         if (user_interrupts_enabled && capacity &&
-            !aether_virtio_blk_async_available(current->handle)) {
+            !aether_block_async_available(current->handle)) {
             current->storage.active = current->storage.deferred = true;
             current->storage.deadline = storage_deadline;
             return storage_block(current, frame, AETHER_SYSCALL_AFS_READ);

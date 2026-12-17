@@ -13,6 +13,8 @@ TEST_TLB="${AETHER_TEST_TLB:-0}"
 TEST_STORAGE_WAIT="${AETHER_TEST_STORAGE_WAIT:-0}"
 TEST_JOURNAL_FAIL="${AETHER_TEST_JOURNAL_FAIL:-0}"
 TEST_JOURNAL_HOLD="${AETHER_TEST_JOURNAL_HOLD:-0}"
+TEST_NVME_FAULT="${AETHER_TEST_NVME_FAULT:-0}"
+TEST_NVME_DELAY="${AETHER_TEST_NVME_DELAY:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
 TEST_BIOS_PADDING_BYTES="${AETHER_TEST_BIOS_PADDING_BYTES:-131072}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
@@ -82,6 +84,12 @@ for value in "$TEST_JOURNAL_FAIL" "$TEST_JOURNAL_HOLD"; do
         echo "Journal test phases must be between 0 and 12" >&2; exit 1
     fi
 done
+if [[ "$TEST_NVME_FAULT" != 0 && "$TEST_NVME_FAULT" != 1 ]]; then
+    echo "AETHER_TEST_NVME_FAULT must be 0 or 1" >&2; exit 1
+fi
+if [[ "$TEST_NVME_DELAY" != 0 && "$TEST_NVME_DELAY" != 1 ]]; then
+	echo "AETHER_TEST_NVME_DELAY must be 0 or 1" >&2; exit 1
+fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -DAETHER_TEST_EXCEPTION="$TEST_EXCEPTION" \
@@ -163,6 +171,13 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" \
     -DAETHER_TEST_STORAGE_WAIT="$TEST_STORAGE_WAIT" -DAETHER_TEST_JOURNAL_HOLD="$TEST_JOURNAL_HOLD" -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
+for source in block nvme; do
+    gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+        -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+        -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_NVME_FAULT="$TEST_NVME_FAULT" \
+        -DAETHER_TEST_NVME_DELAY="$TEST_NVME_DELAY" -c "$ROOT/kernel/$source.c" \
+        -o "$BUILD/kernel-$source.o"
+done
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_NET="$TEST_VIRTIO_NET" -c "$ROOT/kernel/virtio_net.c" \
@@ -198,7 +213,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-rtc.o" "$BUILD/kernel-rtc_platform.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
-    "$BUILD/kernel-virtio-pci.o" "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" \
+    "$BUILD/kernel-virtio-pci.o" "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" "$BUILD/kernel-block.o" "$BUILD/kernel-nvme.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \
     "$BUILD/kernel-lapic.o" "$BUILD/kernel-smp.o" "$BUILD/kernel-kernel_lock.o" "$BUILD/kernel-tlb.o" "$BUILD/kernel-ioapic.o" "$BUILD/kernel-ioapic_platform.o" "${padding_object[@]}"

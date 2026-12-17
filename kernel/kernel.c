@@ -15,6 +15,8 @@
 #include "task.h"
 #include "pci.h"
 #include "virtio_blk.h"
+#include "block.h"
+#include "nvme.h"
 #include "afs.h"
 #include "uart.h"
 #include "keyboard.h"
@@ -1256,7 +1258,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
             }
             serial_puts("Cooperative task switching and isolated IPC self-test: PASS\n");
 #if AETHER_TEST_AFS_MOUNT == 1 || AETHER_TEST_AFS_MOUNT == 2
-            if (!aether_virtio_blk_init()) {
+            if (!aether_block_init()) {
                 serial_puts("AETHER AFS TEST BLOCK DEVICE INIT FAILED\n");
                 kernel_halt();
             }
@@ -1332,14 +1334,23 @@ void kernel_main(struct aether_boot_info *boot_info) {
 #endif
 #endif
 #if AETHER_TEST_AFS_MOUNT == 0 && (AETHER_TEST_VIRTIO_BLK == 0 || AETHER_TEST_VIRTIO_BLK == 3 || AETHER_TEST_VIRTIO_BLK == 4)
-            bool block_ready = aether_virtio_blk_init();
-            if (block_ready)
+            bool block_ready = aether_block_init();
+            if (!block_ready && aether_nvme_error()[0]) {
+                serial_puts("AETHER NVMe initialization failed: ");
+                serial_puts(aether_nvme_error()); serial_puts("\n");
+            }
+            if (block_ready && aether_nvme_sector_count()) {
+                serial_puts("AETHER NVMe model: "); serial_puts(aether_nvme_model());
+                serial_puts(" LBA bytes="); serial_put_u64(aether_nvme_lba_size());
+                serial_puts(" sectors="); serial_put_u64(aether_nvme_sector_count());
+                serial_puts("\n");
+            } else if (block_ready)
                 serial_puts(aether_virtio_blk_modern() ? "VirtIO block transport: PCI modern\n" :
                                                        "VirtIO block transport: PCI legacy\n");
             if (block_ready && aether_virtio_blk_high_mmio())
                 serial_puts("VirtIO block MMIO: above 4 GiB\n");
             if (!block_ready) {
-                serial_puts("AETHER AFS user session skipped: no VirtIO block device\n");
+                serial_puts("AETHER AFS user session skipped: no supported block device\n");
             } else if (!aether_afs_mount()) {
                 serial_puts("AETHER AFS user session skipped: volume did not mount\n");
             } else if (!aether_task_load_aex("init.aex")) {

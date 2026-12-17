@@ -104,6 +104,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Reset failed VirtIO block and network queues before reclaiming DMA memory, quarantine devices that fail to reset, and verify reinitialization in BIOS and UEFI.
 - [x] Transfer AFS blocks in single VirtIO requests and collect read-ahead through MSI-X, with polling on legacy devices.
 - [x] Deliver modern VirtIO-net RX notifications through MSI-X and wake blocked tasks, with timed polling when MSI-X is unavailable. Verify BIOS and UEFI with one and four CPUs.
+- [x] Add an NVMe PCIe storage path with controller identification, bounded queues, AFS reads, writes and flushes. Verify 512-byte and 4 KiB namespaces in BIOS and UEFI QEMU. See [NVMe storage](NVME.md).
 - Extend queue and feature support and add interrupt-driven operation.
 - Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.

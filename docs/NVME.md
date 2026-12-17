@@ -1,0 +1,43 @@
+# NVMe PCIe storage
+
+AETHER can mount an AFS volume on an NVMe namespace. The driver discovers
+PCI class 01/08/02, maps BAR 0, configures the admin queue, identifies the
+controller and first active namespace, and creates one I/O queue pair.
+Commands use kernel-owned, physically contiguous DMA pages. The driver
+supports read, write and flush through the common block interface used by AFS.
+
+The block layer selects VirtIO first when available, then NVMe. It currently
+selects one device and one namespace. AFS expects the whole device to contain
+an AFS image. The firmware boot image is still loaded separately through the
+BIOS or UEFI boot path.
+
+## Supported configuration
+
+- 512-byte and 4096-byte logical blocks without metadata or protection
+  information. A 4 KiB namespace requires aligned requests.
+- One outstanding command, one I/O queue pair, 4 KiB DMA transfers and polling
+  from the bootstrap timer. NVMe interrupts and multiple queues remain open.
+- A write-protected namespace can be read, but AFS writes and journal recovery
+  require a writable namespace.
+- Controller reset before DMA pages are released. If reset cannot be confirmed,
+  the pages remain quarantined and the controller is not reused.
+
+The driver assumes DMA addresses are physical addresses reachable by the
+controller. IOMMU configuration, hot removal, power management, multipath,
+multiple namespace selection, partition tables and physical-device testing
+remain open. Never attach a disk containing valuable data to a development
+build. A valid AFS journal may be replayed during mounting.
+
+## Verification
+
+Run make nvme-qemu-test with QEMU and OVMF installed. The suite exercises
+BIOS and UEFI with 512-byte and 4096-byte namespaces, 64 KiB file writes,
+readback, flushes, reboot and host-side AFS validation. It also checks a
+non-default namespace ID, rejects an unsupported block size, and injects
+controller and journal failures to verify recovery. Fault injection is
+compiled only into test images.
+
+The implementation follows the queue and controller model in the
+[NVM Express specifications](https://nvmexpress.org/specifications/) and is
+tested with [QEMU NVMe emulation](https://www.qemu.org/docs/master/system/devices/nvme.html).
+Physical NVMe controllers and real power interruption remain unverified.
