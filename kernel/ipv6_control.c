@@ -48,6 +48,58 @@ uint16_t aether_icmpv6_checksum(const uint8_t source[16], const uint8_t destinat
     return (uint16_t)~sum;
 }
 
+size_t aether_ipv6_dad_probe(const uint8_t mac[6], const uint8_t address[16],
+                             uint8_t *frame, size_t capacity) {
+    if (!mac || !address || !frame || capacity < 78) return 0;
+    uint8_t destination[16] = {0xff, 2};
+    destination[11] = 1; destination[12] = 0xff;
+    copy(destination + 13, address + 13, 3);
+    for (size_t i = 0; i < 78; ++i) frame[i] = 0;
+    frame[0] = 0x33; frame[1] = 0x33; frame[2] = 0xff;
+    copy(frame + 3, address + 13, 3);
+    copy(frame + 6, mac, 6);
+    put16(frame + 12, AETHER_ETHERNET_TYPE_IPV6);
+    frame[14] = 0x60; put16(frame + 18, 24);
+    frame[20] = 58; frame[21] = 255;
+    copy(frame + 38, destination, 16);
+    frame[54] = 135;
+    copy(frame + 62, address, 16);
+    put16(frame + 56, aether_icmpv6_checksum(frame + 22, destination, frame + 54, 24));
+    return 78;
+}
+
+bool aether_ipv6_dad_conflict(const uint8_t *frame, size_t length,
+                              const uint8_t mac[6], const uint8_t address[16]) {
+    struct aether_ethernet_frame ethernet;
+    struct aether_ipv6_packet ip;
+    if (!frame || !mac || !address || !aether_ethernet_parse(frame, length, &ethernet) ||
+        !aether_ipv6_parse(&ethernet, &ip) || ip.extension_count || !ip.upper_layer_available ||
+        ip.next_header != 58 || ip.hop_limit != 255 || ip.payload_length < 24 ||
+        (ethernet.source[0] & 1u) || zero(ethernet.source, 6) || equal(ethernet.source, mac, 6) ||
+        ip.source[0] == 0xff || ip.payload[1] || !equal(ip.payload + 8, address, 16) ||
+        aether_icmpv6_checksum(ip.source, ip.destination, ip.payload, ip.payload_length)) return false;
+    bool unspecified = zero(ip.source, 16);
+    if (ip.payload[0] == 135) {
+        uint8_t solicited[16] = {0xff, 2};
+        solicited[11] = 1; solicited[12] = 0xff;
+        copy(solicited + 13, address + 13, 3);
+        if (!unspecified || !equal(ip.destination, solicited, 16)) return false;
+    } else if (ip.payload[0] == 136) {
+        if (unspecified || (!equal(ip.destination, address, 16) &&
+            !(ip.destination[0] == 0xff && ip.destination[1] == 2 &&
+              zero(ip.destination + 2, 13) && ip.destination[15] == 1))) return false;
+        if (ip.destination[0] == 0xff && (ip.payload[4] & 0x40u)) return false;
+    } else return false;
+    for (size_t offset = 24; offset < ip.payload_length;) {
+        if (ip.payload_length - offset < 2 || !ip.payload[offset + 1]) return false;
+        size_t size = (size_t)ip.payload[offset + 1] * 8u;
+        if (size > ip.payload_length - offset ||
+            (unspecified && ip.payload[offset] == 1)) return false;
+        offset += size;
+    }
+    return true;
+}
+
 bool aether_ipv6_control_reply(const uint8_t *frame, size_t length,
                                const uint8_t mac[6], const uint8_t address[16],
                                uint8_t *reply, size_t capacity, size_t *reply_length) {

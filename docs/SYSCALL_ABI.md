@@ -34,6 +34,9 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 27 | `NET_FRAME_SEND` | `RDI`: readable Ethernet frame, `RSI`: byte length | bytes sent, or a negative error |
 | 28 | `NET_FRAME_RECEIVE` | `RDI`: writable frame buffer, `RSI`: capacity, `RDX`: writable 8-byte length output | bytes received, or a negative error |
 | 29 | `NET_GET_MAC` | `RDI`: writable 6-byte MAC address output | `0`, or a negative error |
+| 30 | `CLOCK_TICKS` | none | unsigned 64-bit count of delivered PIT interrupts, nominally 100 per second |
+
+The tick counter is monotonic modulo 2^64. It measures delivered timer interrupts and can lag wall time under emulation or when interrupts are masked. It is available to all tasks.
 
 The three network calls require the task's `NET` right. Frames include the Ethernet header and exclude the frame check sequence. Send accepts 14 through 1514 bytes and waits for the legacy VirtIO device to complete the transmit. Receive is nonblocking and returns `-EAGAIN` when no frame is available. The two receive outputs must be writable and must not overlap. A frame larger than the supplied capacity is discarded and returns `-E2BIG`. A zero capacity returns `-EINVAL`, a capacity above 1514 returns `-E2BIG`, and an invalid user range returns `-EFAULT`. Missing authority returns `-EACCES` before the kernel checks the buffers. An unavailable interface returns `-ENODEV`, and a device failure during an operation returns `-EIO`.
 

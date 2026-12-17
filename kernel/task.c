@@ -622,8 +622,11 @@ void aether_task_set_user_interrupts(bool enabled) {
     user_interrupts_enabled = enabled;
 }
 
+static uint64_t clock_ticks;
+
 struct aether_exception_frame *aether_task_timer_tick(
     struct aether_exception_frame *frame) {
+    ++clock_ticks;
     if (!preemption_enabled || !prepared || !frame || frame->vector != 32u)
         return frame;
     if (current_task < 0) return aether_task_idle_wake(frame);
@@ -810,6 +813,9 @@ struct aether_exception_frame *aether_task_dispatch(
     current->saved_frame = frame;
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_CLOCK_TICKS:
+        frame->rax = clock_ticks;
+        return frame;
     case AETHER_SYSCALL_ABI_VERSION_GET:
         frame->rax = AETHER_SYSCALL_ABI_VERSION;
         return frame;

@@ -142,6 +142,20 @@ def test_ipv6_control(connection: socket.socket) -> None:
                         bytes.fromhex("333300000001"), 136, dad_body, 255)
 
 
+def check_dad_probe(connection: socket.socket) -> None:
+    frame = frame_read(connection, 5)
+    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    destination = ipaddress.IPv6Address("ff02::1:ff12:3456").packed
+    if len(frame) < 78 or frame[:6] != bytes.fromhex("3333ff123456") or \
+            frame[6:12] != MAC or frame[22:38] != bytes(16) or \
+            frame[38:54] != destination or frame[20:22] != bytes((58, 255)) or \
+            frame[54:56] != bytes((135, 0)) or frame[62:78] != local:
+        raise RuntimeError(f"invalid DAD solicitation: {frame.hex()}")
+    pseudo = bytes(16) + destination + struct.pack("!I3xB", 24, 58)
+    if checksum(pseudo + frame[54:78]) != 0:
+        raise RuntimeError("invalid DAD solicitation checksum")
+
+
 def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelector,
                 serial: bytearray, marker: bytes, timeout: float) -> None:
     deadline = time.monotonic() + timeout
@@ -301,6 +315,18 @@ def run_guest_in_directory(firmware: str, directory: Path) -> None:
         serial.clear()
         process.stdin.write(b"start-net ipv6-control.aex\n")
         process.stdin.flush()
+        check_dad_probe(connection)
+        local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+        peer = ipaddress.IPv6Address("fe80::1").packed
+        all_nodes = ipaddress.IPv6Address("ff02::1").packed
+        advertisement = bytes((136, 0, 0, 0, 0x20, 0, 0, 0)) + local
+        frame_write(connection, icmpv6_frame(peer, all_nodes, bytes.fromhex("020000000001"),
+                                             bytes.fromhex("333300000001"), advertisement, 255))
+        wait_serial(process, selector, serial, b"AETHER IPV6 DAD DUPLICATE", 5)
+        serial.clear()
+        process.stdin.write(b"start-net ipv6-control.aex\n")
+        process.stdin.flush()
+        check_dad_probe(connection)
         wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 5)
         test_ipv6_control(connection)
         print(f"VirtIO-net kernel and Ring-3 TX/RX, IPv6 control replies and rejection passed under QEMU {firmware.upper()}")

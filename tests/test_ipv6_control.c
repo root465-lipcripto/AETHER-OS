@@ -29,6 +29,14 @@ int main(void) {
     aether_ipv6_link_local(mac, local);
     CHECK(local[0] == 0xfe && local[1] == 0x80 && local[8] == 0x50 &&
           local[9] == 0x54 && local[11] == 0xff && local[12] == 0xfe && local[15] == 0x56);
+    CHECK(aether_ipv6_dad_probe(mac, local, frame, 77) == 0);
+    CHECK(aether_ipv6_dad_probe(mac, local, frame, sizeof(frame)) == 78);
+    CHECK(aether_icmpv6_checksum(frame + 22, frame + 38, frame + 54, 24) == 0);
+    CHECK(!aether_ipv6_dad_conflict(frame, 78, mac, local));
+    memcpy(frame + 6, peer_mac, 6);
+    CHECK(aether_ipv6_dad_conflict(frame, 78, mac, local));
+    frame[56] ^= 1;
+    CHECK(!aether_ipv6_dad_conflict(frame, 78, mac, local));
     memcpy(frame, multicast_mac, 6);
     memcpy(frame + 6, peer_mac, 6);
     frame[12] = 0x86; frame[13] = 0xdd; frame[14] = 0x60;
