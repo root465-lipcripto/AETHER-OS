@@ -21,6 +21,9 @@ BIOS or UEFI boot path.
   require a writable namespace.
 - Controller reset before DMA pages are released. If reset cannot be confirmed,
   the pages remain quarantined and the controller is not reused.
+- Recovery is bound to the original PCI address and IDs, controller serial,
+  namespace ID, capacity and logical block size. A mismatch prevents further
+  access through the mounted device.
 
 The driver assumes DMA addresses are physical addresses reachable by the
 controller. IOMMU configuration, hot removal, power management, multipath,
@@ -34,7 +37,8 @@ Run make nvme-qemu-test with QEMU and OVMF installed. The suite exercises
 BIOS and UEFI with 512-byte and 4096-byte namespaces, 64 KiB file writes,
 readback, flushes, reboot and host-side AFS validation. It also checks a
 non-default namespace ID, rejects an unsupported block size, and injects
-controller and journal failures to verify recovery. Fault injection is
+controller and journal failures to verify recovery. A separate identity-change
+test verifies that recovery refuses access and preserves the existing file. Fault injection is
 compiled only into test images.
 
 The implementation follows the queue and controller model in the

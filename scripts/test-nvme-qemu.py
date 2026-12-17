@@ -87,13 +87,17 @@ if __name__ == "__main__":
              expect_failure=True)
         print("bios: unsupported 1024-byte LBA rejected", flush=True)
         # Exercise controller reset and journal replay on the NVMe path.
-        for fault, phase in ((1, 0), (0, 5), (0, 7)):
+        for fault, phase in ((1, 0), (2, 0), (0, 5), (0, 7)):
             build = work / f"build-{fault}-{phase}"
             subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
                            env=dict(os.environ, AETHER_BUILD_DIR=str(build),
                                     AETHER_TEST_NVME_FAULT=str(fault),
                                     AETHER_TEST_JOURNAL_FAIL=str(phase)))
-            if fault:
+            if fault == 2:
+                source = work / "identity.c"
+                source.write_text(f'#define NVME_CHANGED 1\n#include "{ROOT / "tests/nvme_fault_init.c"}"\n')
+                marker = b"AETHER NVME IDENTITY PASS"
+            elif fault == 1:
                 source = ROOT / "tests/nvme_fault_init.c"
                 marker = b"AETHER NVME RECOVERY PASS"
             else:
@@ -112,8 +116,9 @@ if __name__ == "__main__":
                 afs.put_file(disk, "payload.bin", payload)
                 boot(work, disk, firmware, 4096, marker, build)
                 afs.inspect_image(disk)
-                assert read_file(disk, "payload.bin") == bytes((i * 13 + 2) & 255 for i in range(8193))
-                print(f"{firmware}: NVMe fault {fault}, journal phase {phase} recovered", flush=True)
+                expected = 0 if fault == 2 else 2
+                assert read_file(disk, "payload.bin") == bytes((i * 13 + expected) & 255 for i in range(8193))
+                print(f"{firmware}: NVMe fault {fault}, journal phase {phase} passed", flush=True)
         build = work / "build-delay"
         subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
                        env=dict(os.environ, AETHER_BUILD_DIR=str(build), AETHER_TEST_NVME_DELAY="1"))

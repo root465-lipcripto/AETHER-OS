@@ -615,3 +615,5 @@ BIOS and UEFI QEMU tests cover 512-byte and 4 KiB namespaces, file replacement,
 readback, reboot and host-side image checks. They also exercise controller
 reset and journal recovery after injected failures. Physical NVMe, IOMMU
 configuration and power-loss behavior remain unverified. See [NVMe storage](NVME.md).
+Recovery also checks the original controller and namespace identity before
+reopening the I/O queues.

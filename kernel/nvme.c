@@ -36,7 +36,7 @@ static uint64_t dma, capacity, owner;
 static uint32_t lba_size, nsid;
 static bool ready, quarantined, pending, done, success, reading, read_only;
 static size_t transfer_bytes;
-#if AETHER_TEST_NVME_FAULT == 1
+#if AETHER_TEST_NVME_FAULT != 0
 static unsigned pending_opcode;
 #endif
 #if AETHER_TEST_NVME_DELAY == 1
@@ -45,6 +45,11 @@ static unsigned hold_ticks;
 static char model[41];
 static const char *error;
 static struct aether_pci_device controller;
+static struct aether_pci_device bound_controller;
+static uint64_t bound_capacity;
+static uint32_t bound_nsid, bound_lba_size;
+static uint8_t serial[20], bound_serial[20];
+static bool bound;
 static uint16_t original_command;
 static bool command_changed;
 
@@ -183,6 +188,10 @@ static bool start_controller(void) {
     if (!wait_ready(true)) return false;
     error = "identify controller";
     if (!identify(0, 1)) return false;
+    for (unsigned i = 0; i < sizeof(serial); ++i) serial[i] = data_page()[4u + i];
+#if AETHER_TEST_NVME_FAULT == 2
+    if (bound) serial[0] ^= 1u;
+#endif
     for (unsigned i = 0; i < 40; ++i) {
         uint8_t c = data_page()[24u + i];
         model[i] = c >= 32 && c <= 126 ? (char)c : ' ';
@@ -205,6 +214,13 @@ static bool start_controller(void) {
     capacity = blocks * (lba_size / 512u);
     read_only = (ns[99] & 1u) != 0;
 
+    error = "device identity changed";
+    if (bound) {
+        if (nsid != bound_nsid || capacity != bound_capacity || lba_size != bound_lba_size)
+            return false;
+        for (unsigned i = 0; i < sizeof(serial); ++i)
+            if (serial[i] != bound_serial[i]) return false;
+    }
     error = "namespace command set";
     if (!nvm_namespace()) return false;
     error = "create I/O queues";
@@ -221,6 +237,12 @@ static bool start_controller(void) {
     cmd.dw[10] = 1u | ((DEPTH - 1u) << 16); cmd.dw[11] = 1u | (1u << 16);
     if (!admin(&cmd)) return false;
     ready = true;
+    if (!bound) {
+        bound_controller = controller;
+        bound_nsid = nsid; bound_capacity = capacity; bound_lba_size = lba_size;
+        for (unsigned i = 0; i < sizeof(serial); ++i) bound_serial[i] = serial[i];
+        bound = true;
+    }
     error = 0;
     return true;
 }
@@ -228,10 +250,15 @@ static bool start_controller(void) {
 bool aether_nvme_init(void) {
     if (ready) return true;
     if (quarantined) return false;
+    error = bound ? "bound controller unavailable" : 0;
     for (uint32_t i = 0; i < aether_pci_count(); ++i) {
         struct aether_pci_device dev;
         if (!aether_pci_get(i, &dev) || dev.class_code != 1 || dev.subclass != 8 ||
             dev.programming_interface != 2) continue;
+        if (bound && (dev.bus != bound_controller.bus || dev.device != bound_controller.device ||
+                      dev.function != bound_controller.function ||
+                      dev.vendor_id != bound_controller.vendor_id ||
+                      dev.device_id != bound_controller.device_id)) continue;
         error = "PCI BAR or command";
         uint64_t base, size;
         uint32_t command;
@@ -281,7 +308,7 @@ static int begin(uint64_t token, uint64_t sector, size_t count, const void *inpu
     transfer_bytes = count * 512u;
     if (opcode == 1) copy(data_page(), input, transfer_bytes);
     owner = token; reading = opcode == 2; pending = true; done = success = false;
-#if AETHER_TEST_NVME_FAULT == 1
+#if AETHER_TEST_NVME_FAULT != 0
     pending_opcode = opcode;
 #endif
 #if AETHER_TEST_NVME_DELAY == 1
@@ -304,7 +331,7 @@ void aether_nvme_poll(void) {
 #endif
     int result = (reg32(CSTS) & 2u) ? -2 : collect(&ioq);
     if (!result) return;
-#if AETHER_TEST_NVME_FAULT == 1
+#if AETHER_TEST_NVME_FAULT != 0
     static bool injected;
     /* Model a controller failure after the first data write completes. */
     if (!injected && result > 0 && pending_opcode == 1) {

@@ -84,8 +84,8 @@ for value in "$TEST_JOURNAL_FAIL" "$TEST_JOURNAL_HOLD"; do
         echo "Journal test phases must be between 0 and 12" >&2; exit 1
     fi
 done
-if [[ "$TEST_NVME_FAULT" != 0 && "$TEST_NVME_FAULT" != 1 ]]; then
-    echo "AETHER_TEST_NVME_FAULT must be 0 or 1" >&2; exit 1
+if [[ "$TEST_NVME_FAULT" != 0 && "$TEST_NVME_FAULT" != 1 && "$TEST_NVME_FAULT" != 2 ]]; then
+    echo "AETHER_TEST_NVME_FAULT must be 0, 1 or 2" >&2; exit 1
 fi
 if [[ "$TEST_NVME_DELAY" != 0 && "$TEST_NVME_DELAY" != 1 ]]; then
 	echo "AETHER_TEST_NVME_DELAY must be 0 or 1" >&2; exit 1
