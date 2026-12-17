@@ -1,0 +1,40 @@
+#ifndef AETHER_TCP_STREAM_H
+#define AETHER_TCP_STREAM_H
+#include "ipv6_tcp.h"
+
+#define AETHER_TCP_TX_CAPACITY 1024u
+#define AETHER_TCP_RX_CAPACITY 2048u
+#define AETHER_TCP_TICKS_PER_SECOND 100u
+#define AETHER_TCP_TIME_WAIT_TICKS 12000u
+#define AETHER_TCP_FIN_WAIT_2_TICKS 6000u
+
+enum aether_tcp_state {
+    AETHER_TCP_CLOSED, AETHER_TCP_LISTEN, AETHER_TCP_SYN_SENT, AETHER_TCP_SYN_RECEIVED,
+    AETHER_TCP_ESTABLISHED, AETHER_TCP_FIN_WAIT_1, AETHER_TCP_FIN_WAIT_2,
+    AETHER_TCP_CLOSE_WAIT, AETHER_TCP_CLOSING, AETHER_TCP_LAST_ACK,
+    AETHER_TCP_TIME_WAIT, AETHER_TCP_FAILED
+};
+/* One connection, one outstanding segment, and bounded receive storage. */
+struct aether_tcp_stream {
+    enum aether_tcp_state state;
+    uint32_t snd_una, snd_nxt, rcv_nxt, flight_seq;
+    uint32_t rto, srtt, rttvar;
+    uint64_t sent_at, time_wait_since, state_since, last_probe;
+    uint16_t peer_window, peer_mss, flight_length, tx_length, tx_offset, rx_start, rx_length;
+    uint8_t flight_flags, retries;
+    bool flight, sent, ack_pending, close_requested, have_rtt;
+    uint8_t tx[AETHER_TCP_TX_CAPACITY], rx[AETHER_TCP_RX_CAPACITY];
+};
+/* The caller supplies the initial sequence number. */
+void aether_tcp_open(struct aether_tcp_stream *stream, uint32_t initial_sequence);
+void aether_tcp_listen(struct aether_tcp_stream *stream, uint32_t initial_sequence);
+void aether_tcp_input(struct aether_tcp_stream *stream, const struct aether_tcp_segment *segment, uint64_t now);
+size_t aether_tcp_write(struct aether_tcp_stream *stream, const uint8_t *data, size_t length);
+size_t aether_tcp_read(struct aether_tcp_stream *stream, uint8_t *data, size_t capacity);
+void aether_tcp_close(struct aether_tcp_stream *stream);
+/* Produces one segment. Call only when the network can transmit immediately.
+   Addresses and ports are supplied by the caller after this function returns. */
+void aether_tcp_expire(struct aether_tcp_stream *stream, uint64_t now);
+bool aether_tcp_ready(const struct aether_tcp_stream *stream, uint64_t now);
+bool aether_tcp_poll(struct aether_tcp_stream *stream, uint64_t now, struct aether_tcp_segment *segment);
+#endif

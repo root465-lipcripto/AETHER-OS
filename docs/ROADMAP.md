@@ -157,11 +157,13 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Discover recursive DNS servers through IPv6 RDNSS advertisements and try alternate servers on timeout.
 - [x] Discover DNSSL search suffixes and resolve single-label names through the advertised search list.
 - Extend DNS with caching, entropy-backed IDs and ports, and TCP fallback.
-- Implement DHCP, TCP, and HTTP after lower layers have validation suites.
+- [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
+- Extend TCP with entropy-backed initial sequence numbers, adaptive congestion control, out-of-order buffering, more options and conformance testing.
+- Implement DHCP and HTTP after lower layers have validation suites.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, DNS, TCP, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
+**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP conformance, TLS, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 

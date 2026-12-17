@@ -164,3 +164,22 @@ Host tests cover malformed options, refresh, withdrawal, expiry and capacity.
 BIOS and UEFI QEMU tests check short-name resolution, long suffix reads,
 generation rejection, DNS server failover and timeout. DNSSL support is
 limited to the ASCII hostname syntax accepted by the resolver.
+
+## 2026-12-16 — TCP over IPv6
+
+The network service now exposes four bounded TCP connections or listeners
+through IPC. The stream engine handles handshakes, in-order delivery,
+partial acknowledgements, retransmission timers, receive windows and
+orderly close. The service shares the existing IPv6 routing and neighbor
+cache. `make network-service` builds a reusable AEX service image.
+
+Host tests cover framing, checksum validation, state transitions, sequence
+wraparound, partial ACKs, zero windows and timeouts. BIOS and UEFI QEMU
+tests exchange data with an independent peer in both connection directions,
+withhold an ACK to verify retransmission, and check FIN/ACK closure.
+
+The transport has one outstanding data segment per connection. Congestion
+window growth, out-of-order buffering, advanced options, full conformance
+and entropy-backed initial sequence numbers remain open. The service image
+is built separately and installed in the test AFS image by the harness.
+Physical network hardware remains unverified.

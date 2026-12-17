@@ -295,3 +295,62 @@ DNS answer and finally tries the bare name. Names containing a dot are queried
 as supplied. Each candidate uses the automatic RDNSS server selection.
 The QEMU DNS test checks short-name expansion, multi-chunk suffix reads and
 rejection of an incorrect generation number.
+
+## TCP over IPv6
+
+The IPv6 control service also owns a bounded TCP transport. It shares the
+network receive queue and neighbor cache with UDP. The service supports four
+connections or listeners, one per task, with a 1024-byte send buffer and a
+2048-byte receive buffer per connection. A listener accepts one connection
+on its bound port. The application can release it and create another listener.
+
+The stream state machine handles active and passive handshakes, sequence
+number wraparound, in-order data, partial acknowledgements, receive-window
+updates, zero-window probes, retransmission with exponential backoff, and
+orderly close. The retransmission timer uses measured round-trip times when
+a segment has not been retransmitted. FIN-WAIT-2 expires after 60 seconds,
+and TIME-WAIT retains the port for 120 seconds. See
+[RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293) and
+[RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298).
+
+The IPC layouts are defined in [tcp_protocol.h](../userspace/include/tcp_protocol.h).
+All multibyte values are big endian. Replies start with the result operation
+and status. Verify the IPC sender before using a reply.
+
+| Request | Bytes after operation | Successful reply data |
+| --- | --- | --- |
+| `OPEN` | local port16, remote IPv6 address, remote port16, initial sequence32 | none |
+| `LISTEN_REQUEST` | local port16, initial sequence32 | none |
+| `STATUS` | none | state8, readable16, writable16 |
+| `WRITE` | 1–63 data bytes | accepted length16 |
+| `READ` | none | up to 62 data bytes |
+| `CLOSE` | none | none |
+| `RELEASE` | none | none |
+
+State values are in [tcp_stream.h](../userspace/tcp_stream.h). Writes return
+busy until the previous buffer is acknowledged. Reads return empty when
+there is no data yet and EOF after the peer closes its sending side.
+`CLOSE` requests a graceful close after queued data is acknowledged.
+`RELEASE` accepts closed, failed or TIME-WAIT connections. A released
+TIME-WAIT entry remains reserved until its timer expires.
+
+Build the service with `make network-service` to produce
+`build/ipv6-control.aex`. The network test harness installs it in its
+temporary AFS image and starts it with the network right. Applications need
+the same IPC grants used by the existing network clients.
+[The TCP client](../tests/tcp_client.c) demonstrates the request sequence.
+
+The transport permits one outstanding data segment per connection. It does
+not buffer out-of-order data or implement adaptive congestion-window growth,
+fast retransmit, window scaling, SACK, timestamps, ECN, simultaneous open,
+IP fragmentation or path-MTU discovery. Closed ports currently discard
+segments. Initial sequence numbers are supplied by the caller and require
+an entropy-backed system policy before use on untrusted networks. The
+implementation is an early bounded transport and has not passed a full TCP
+conformance suite.
+
+`make ipv6-tcp-test` checks framing and checksums. `make tcp-stream-test`
+checks state transitions, sequence wraparound, partial ACKs, zero windows,
+timeouts and close. `make tcp-qemu-test` exercises active and passive
+connections with an independent IPv6 peer on BIOS and UEFI, including a
+retransmission after a deliberately withheld ACK.

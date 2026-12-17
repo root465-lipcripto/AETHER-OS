@@ -6,6 +6,8 @@
 #include "ipv6_route.h"
 #include "ipv6_udp.h"
 #include "udp_endpoint.h"
+#include "tcp_service.h"
+#include "include/tcp_protocol.h"
 #include "include/neighbor_protocol.h"
 #include "include/router_protocol.h"
 #include "include/udp_protocol.h"
@@ -136,6 +138,10 @@ int aether_main(void) {
         uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
         aether_router_expire(&routers, now);
         aether_slaac_tick(&slaac, now);
+        size_t tcp_frame = aether_tcp_service_tick(&routers, &slaac, &cache, mac, address,
+                                                    now, outgoing, sizeof(outgoing));
+        /* Data and handshake segments are retried by the TCP timer on TX failure. */
+        if (tcp_frame) (void)aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, tcp_frame);
         size_t dad = aether_slaac_probe(&slaac, mac, now, outgoing, sizeof(outgoing));
         if (dad && aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing, dad) != (int64_t)dad) return 1;
         bool have_router = false;
@@ -220,6 +226,10 @@ int aether_main(void) {
                 else if (extended_udp || (received > 0 && (message[0] == AETHER_UDP_BIND ||
                          message[0] == AETHER_UDP_CLOSE || message[0] == AETHER_UDP_SEND))) {
                     /* The UDP command already produced its response. */
+                } else if (received > 0 && message[0] >= AETHER_TCP_OPEN &&
+                           message[0] <= AETHER_TCP_RELEASE && (message[0] & 1u)) {
+                    response_size = aether_tcp_service_command(requester, message, (size_t)received,
+                        &routers, &slaac, address, now, response.bytes);
                 } else if (received == 8 && message[0] == AETHER_SEARCH_READ) {
                     unsigned index = message[1], offset = (unsigned)message[2] << 8 | message[3];
                     response.bytes[0] = AETHER_SEARCH_READ_RESULT;
@@ -339,7 +349,13 @@ int aether_main(void) {
             resolving = false; responding = true;
             continue;
         }
+        if (aether_tcp_service_neighbor(&cache, incoming, (size_t)length, mac, address, now)) continue;
         if (aether_neighbor_refresh(&cache, incoming, (size_t)length, mac, address, now)) continue;
+        struct aether_tcp_segment tcp_packet;
+        if (aether_tcp_parse(incoming, (size_t)length, mac, &tcp_packet)) {
+            aether_tcp_service_input(&tcp_packet, &routers, &slaac, address, now);
+            continue;
+        }
         struct aether_udp_packet packet;
         if (aether_udp_parse(incoming, (size_t)length, mac, &packet)) {
             uint8_t source[16], hop[16];

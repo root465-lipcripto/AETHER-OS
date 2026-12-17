@@ -1,0 +1,88 @@
+#include "include/aether.h"
+#include "include/router_protocol.h"
+#include "include/tcp_protocol.h"
+#include "tcp_stream.h"
+
+static uint64_t service;
+static uint8_t message[64], reply[64];
+static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
+static void put32(uint8_t *p, uint32_t n) { put16(p, n >> 16); put16(p + 2, n); }
+static int exchange(size_t size, uint8_t op) {
+    uint64_t sender = 0;
+    if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)message, size) != (int64_t)size) return -1;
+    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)reply, sizeof(reply),
+                            (uintptr_t)&sender);
+    return sender == service && n >= 2 && reply[0] == op ? (int)n : -1;
+}
+static bool ok(size_t size, uint8_t op) { return exchange(size, op) == 2 && reply[1] == AETHER_TCP_OK; }
+static bool wait_state(enum aether_tcp_state state) {
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        message[0] = AETHER_TCP_STATUS;
+        if (exchange(1, AETHER_TCP_STATUS_RESULT) != 7 || reply[1] != AETHER_TCP_OK) return false;
+        if (reply[2] == state) return true;
+        if (reply[2] == AETHER_TCP_FAILED) return false;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 1000);
+    return false;
+}
+static bool write_text(const char *text, unsigned n) {
+    message[0] = AETHER_TCP_WRITE;
+    for (unsigned i = 0; i < n; ++i) message[1 + i] = (uint8_t)text[i];
+    return exchange(n + 1, AETHER_TCP_WRITE_RESULT) == 4 && reply[1] == AETHER_TCP_OK &&
+           reply[2] == 0 && reply[3] == n;
+}
+static bool read_text(const char *text, unsigned length) {
+    unsigned used = 0;
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        message[0] = AETHER_TCP_READ;
+        int n = exchange(1, AETHER_TCP_READ_RESULT);
+        if (n < 2) return false;
+        if (reply[1] == AETHER_TCP_EMPTY) {
+            (void)aether_call0(AETHER_SYS_YIELD);
+            continue;
+        }
+        if (reply[1] != AETHER_TCP_OK || (unsigned)(n - 2) > length - used) return false;
+        for (int i = 2; i < n; ++i) if (reply[i] != (uint8_t)text[used++]) return false;
+        if (used == length) return true;
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 1000);
+    return false;
+}
+int aether_main(void) {
+    uint64_t sender = 0;
+    if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service, 8,
+                     (uintptr_t)&sender) != 8) return 1;
+    struct aether_route_query route = {.operation = AETHER_ROUTE_QUERY,
+        .destination = {0x20, 1, 0x0d, 0xb8, 0, 1, [15] = 1}};
+    struct aether_route_result result;
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)&route, sizeof(route)) != sizeof(route) ||
+            aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result, sizeof(result),
+                         (uintptr_t)&sender) != sizeof(result) || sender != service ||
+            result.operation != AETHER_ROUTE_RESULT) return 1;
+        if (result.status == AETHER_ROUTE_STATUS_OK) break;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 500);
+    if (result.status != AETHER_ROUTE_STATUS_OK) return 1;
+    message[0] = AETHER_TCP_OPEN; put16(message + 1, 40000);
+    for (unsigned i = 0; i < 16; ++i) message[3 + i] = route.destination[i];
+    put16(message + 19, 8080); put32(message + 21, 0x10203040);
+    if (!ok(25, AETHER_TCP_OPEN_RESULT) || !wait_state(AETHER_TCP_ESTABLISHED) ||
+        !write_text("hello", 5) || !read_text("world", 5)) return 1;
+    message[0] = AETHER_TCP_CLOSE;
+    if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
+    message[0] = AETHER_TCP_RELEASE;
+    if (!ok(1, AETHER_TCP_RELEASE_RESULT)) return 1;
+    message[0] = AETHER_TCP_LISTEN_REQUEST; put16(message + 1, 40001); put32(message + 3, 0x20304050);
+    if (!ok(7, AETHER_TCP_LISTEN_RESULT)) return 1;
+    aether_write("AETHER TCP LISTEN READY\n", 24);
+    if (!wait_state(AETHER_TCP_ESTABLISHED) || !read_text("ping", 4) || !write_text("pong", 4)) return 1;
+    message[0] = AETHER_TCP_CLOSE;
+    if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
+    message[0] = AETHER_TCP_RELEASE;
+    if (!ok(1, AETHER_TCP_RELEASE_RESULT)) return 1;
+    aether_write("AETHER TCP CLIENT PASS\n", 23);
+    return 0;
+}
