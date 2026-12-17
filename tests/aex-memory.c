@@ -57,8 +57,8 @@ uint64_t aether_main(void) {
     if (aether_call1(AETHER_SYS_MEMORY_MAP, 0) != -22 ||
         aether_call1(AETHER_SYS_MEMORY_MAP, AETHER_MEMORY_MAX_PAGES + 1u) != -22 ||
         aether_call1(AETHER_SYS_MEMORY_UNMAP, 0) != -22) return fail();
-    int64_t maps[8];
-    for (unsigned i = 0; i < 8; ++i) {
+    int64_t maps[AETHER_MEMORY_MAX_MAPPINGS];
+    for (unsigned i = 0; i < AETHER_MEMORY_MAX_MAPPINGS; ++i) {
         maps[i] = aether_call1(AETHER_SYS_MEMORY_MAP, 1);
         if (maps[i] <= 0 || (maps[i] & 4095)) return fail();
         uint8_t *page = (uint8_t *)(uintptr_t)maps[i];
@@ -72,7 +72,7 @@ uint64_t aether_main(void) {
         (void *)(uintptr_t)((uint64_t)maps[0] - 4096u), 1);
     if (fault <= 0 || (uint64_t)aether_thread_join((uint64_t)fault) !=
                        UINT64_C(0xffff00000000000e)) return fail();
-    for (unsigned i = 0; i < 8; ++i)
+    for (unsigned i = 0; i < AETHER_MEMORY_MAX_MAPPINGS; ++i)
         if (aether_call1(AETHER_SYS_MEMORY_UNMAP, (uint64_t)maps[i]) != 0) return fail();
     int64_t two = aether_call1(AETHER_SYS_MEMORY_MAP, 32);
     if (two <= 0) return fail();
@@ -111,11 +111,11 @@ uint64_t aether_main(void) {
     for (unsigned i = 0; i < 4; ++i)
         if (aether_thread_join((uint64_t)threads[i]) != 0) return fail();
     /* Every empty allocator arena should have been returned to the kernel. */
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < AETHER_MEMORY_MAX_MAPPINGS; ++i) {
         maps[i] = aether_call1(AETHER_SYS_MEMORY_MAP, 1);
         if (maps[i] <= 0) return fail();
     }
-    for (unsigned i = 0; i < 8; ++i)
+    for (unsigned i = 0; i < AETHER_MEMORY_MAX_MAPPINGS; ++i)
         if (aether_call1(AETHER_SYS_MEMORY_UNMAP, (uint64_t)maps[i]) != 0) return fail();
     /* Leave one mapping owned by the address space for exit cleanup. */
     if (aether_call1(AETHER_SYS_MEMORY_MAP, 1) <= 0) return fail();

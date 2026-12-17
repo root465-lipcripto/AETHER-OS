@@ -12,6 +12,8 @@
 .extern aether_task_fpu_save
 .extern aether_task_fpu_restore
 .extern aether_task_fpu_restore_initial
+.extern aether_task_tls_restore
+.extern aether_task_tls_restore_initial
 
 .macro AETHER_ISR_NO_ERROR vector
 .global aether_isr_\vector
@@ -236,6 +238,12 @@ aether_locked_return:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+    /* Restore FS base after loading the null selector. */
+    movq %rsp, %rbx
+    movq %rsp, %rdi
+    andq $-16, %rsp
+    call aether_task_tls_restore
+    movq %rbx, %rsp
 1:
     popq %r15
     popq %r14
@@ -317,8 +325,11 @@ aether_enter_ring3:
     movq %rsi, %r13
     movq %rdx, %r14
     movq %rcx, %r15
+    xorw %ax, %ax
+    movw %ax, %fs
     subq $8, %rsp
     call aether_task_fpu_restore_initial
+    call aether_task_tls_restore_initial
     addq $8, %rsp
     movq %r12, %r8
     movq %r13, %r9
@@ -328,7 +339,6 @@ aether_enter_ring3:
     movw %ax, %ds
     movw %ax, %es
     xorw %ax, %ax
-    movw %ax, %fs
     movw %ax, %gs
     pushq $0x33
     pushq %r9

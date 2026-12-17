@@ -46,6 +46,9 @@
 #define AETHER_SYS_FUTEX_WAIT 40u
 #define AETHER_SYS_FUTEX_WAKE 41u
 #define AETHER_MEMORY_MAX_PAGES 256u
+#define AETHER_MEMORY_MAX_MAPPINGS 16u
+#define AETHER_SYS_TLS_SET 42u
+#define AETHER_SYS_TLS_GET 43u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
 #define AETHER_TASK_ARGS_MAX 8u
@@ -132,11 +135,8 @@ static inline __attribute__((noreturn)) void aether_exit(int64_t status) {
 /* A new thread starts in the same address space and returns its result to
    TASK_WAIT. The kernel supplies a separate guarded stack. */
 typedef uint64_t (*aether_thread_function)(void *argument);
-static __attribute__((noinline, noreturn, unused)) void
-aether_thread_start(uint64_t function, uint64_t argument) {
-    aether_thread_function entry = (aether_thread_function)(uintptr_t)function;
-    aether_exit((int64_t)entry((void *)(uintptr_t)argument));
-}
+int64_t aether_tls_initialize(void);
+__attribute__((noreturn)) void aether_thread_start(uint64_t function, uint64_t argument);
 static inline int64_t aether_thread_create(aether_thread_function function,
                                           void *argument, unsigned stack_pages) {
     return aether_call4(AETHER_SYS_THREAD_CREATE, (uintptr_t)aether_thread_start,

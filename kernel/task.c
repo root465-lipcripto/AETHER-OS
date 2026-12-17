@@ -10,6 +10,7 @@
 #include "memory.h"
 #include "user_memory.h"
 #include "fpu.h"
+#include "tls.h"
 #include "syscall.h"
 #include "lapic.h"
 #include "smp.h"
@@ -66,6 +67,7 @@ struct task_memory {
 struct task_control {
     struct task_memory *memory;
     struct aether_fpu_state fpu;
+    uint64_t tls_base, tls_mapping;
     uint64_t stack_pages[TASK_STACK_PAGES_MAX];
     uint32_t stack_page_count;
     uint64_t stack_base;
@@ -141,6 +143,15 @@ void aether_task_fpu_restore(const struct aether_exception_frame *frame) {
 void aether_task_fpu_restore_initial(void) {
     if (prepared && current_task >= 0) aether_fpu_restore(&tasks[current_task].fpu);
     else aether_fpu_restore_default();
+}
+
+void aether_task_tls_restore(const struct aether_exception_frame *frame) {
+    if (frame && (frame->cs & 3u) == 3u)
+        aether_tls_set_base(prepared && current_task >= 0 ? tasks[current_task].tls_base : 0);
+}
+
+void aether_task_tls_restore_initial(void) {
+    aether_tls_set_base(prepared && current_task >= 0 ? tasks[current_task].tls_base : 0);
 }
 static bool preemption_enabled;
 static bool user_interrupts_enabled;
@@ -466,6 +477,22 @@ static uint32_t wake_futex(struct task_memory *memory, uint64_t start,
     return count;
 }
 
+static uint64_t mapping_size(const struct task_memory *memory, uint64_t base) {
+    if (!base) return 0;
+    for (uint32_t i = 0; i < AETHER_USER_MEMORY_MAX_MAPPINGS; ++i) {
+        const struct aether_user_mapping *mapping = &memory->dynamic.mappings[i];
+        if (mapping->base == base) return mapping->pages * AETHER_VM_PAGE_SIZE;
+    }
+    return 0;
+}
+
+static bool mapping_is_tls_owned(const struct task_memory *memory, uint64_t base) {
+    if (!base) return false;
+    for (uint32_t i = 0; i < TASK_COUNT; ++i)
+        if (tasks[i].memory == memory && tasks[i].tls_mapping == base) return true;
+    return false;
+}
+
 static bool cleanup_task(struct task_control *task) {
     if (!release_graphics_surface(task)) return false;
     struct task_memory *memory = task->memory;
@@ -481,6 +508,14 @@ static bool cleanup_task(struct task_control *task) {
             memory->data_pages[i] = 0;
         }
     } else if (memory && task->stack_base) {
+        if (task->tls_mapping) {
+            uint64_t size = mapping_size(memory, task->tls_mapping);
+            if (!size || aether_user_memory_unmap(&memory->dynamic, &memory->space,
+                                                  task->tls_mapping) != 0) return false;
+            (void)wake_futex(memory, task->tls_mapping, task->tls_mapping + size,
+                             UINT64_MAX, -(int64_t)AETHER_SYSERR_EFAULT);
+            task->tls_mapping = 0;
+        }
         /* Siblings may still be running this root. Remove only this stack,
            including its guards, and complete the remote shootdown first. */
         if (!aether_vm_space_region_remove(&memory->space, task->stack_base)) return false;
@@ -1087,6 +1122,27 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_TLS_GET:
+        frame->rax = current->tls_base;
+        return frame;
+    case AETHER_SYSCALL_TLS_SET: {
+        uint64_t base = frame->rdi, mapping = frame->rsi;
+        uint64_t size = mapping_size(current->memory, mapping);
+        if (current->tls_mapping && current->tls_mapping != mapping) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+        } else if ((base && !user_range(current, base, 1, true)) ||
+                   (mapping && (!size || base < mapping || base - mapping >= size))) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else if (mapping && mapping != current->tls_mapping &&
+                   mapping_is_tls_owned(current->memory, mapping)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+        } else {
+            current->tls_base = base;
+            current->tls_mapping = mapping;
+            frame->rax = 0;
+        }
+        return frame;
+    }
     case AETHER_SYSCALL_FUTEX_WAIT:
     case AETHER_SYSCALL_FUTEX_WAKE: {
         uint64_t address = frame->rdi;
@@ -1116,11 +1172,10 @@ struct aether_exception_frame *aether_task_dispatch(
                                                        &current->memory->space, frame->rdi);
         return frame;
     case AETHER_SYSCALL_MEMORY_UNMAP: {
-        uint64_t base = frame->rdi, size = 0;
-        for (uint32_t i = 0; i < AETHER_USER_MEMORY_MAX_MAPPINGS; ++i) {
-            const struct aether_user_mapping *mapping = &current->memory->dynamic.mappings[i];
-            if (mapping->base && mapping->base == base)
-                size = mapping->pages * AETHER_VM_PAGE_SIZE;
+        uint64_t base = frame->rdi, size = mapping_size(current->memory, base);
+        if (mapping_is_tls_owned(current->memory, base)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBUSY;
+            return frame;
         }
         int64_t result = aether_user_memory_unmap(&current->memory->dynamic,
                                                     &current->memory->space, base);

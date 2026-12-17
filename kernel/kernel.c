@@ -24,6 +24,7 @@
 #include "framebuffer.h"
 #include "compositor.h"
 #include "fpu.h"
+#include "tls.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -955,6 +956,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
         serial_puts("AETHER requires x87, FXSR, SSE and SSE2\n");
         kernel_halt();
     }
+    aether_tls_init_cpu();
     serial_puts("AETHER FPU: x87/SSE2 context enabled\n");
     uint32_t pci_devices = aether_pci_scan();
     serial_puts("AETHER PCI inventory devices=");

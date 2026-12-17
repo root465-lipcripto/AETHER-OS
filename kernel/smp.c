@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "vm.h"
 #include "fpu.h"
+#include "tls.h"
 #include <stddef.h>
 
 #define AP_STACK_PAGES 4u
@@ -96,6 +97,7 @@ static uint32_t local_id(void) {
 
 __attribute__((noreturn, noinline))
 static void ap_entry(struct ap_mailbox *mailbox) {
+    aether_tls_init_cpu();
     if (!aether_fpu_init_cpu()) {
         __atomic_store_n(&mailbox->status, AP_BAD_ID, __ATOMIC_RELEASE);
         for (;;) __asm__ volatile("cli; hlt" ::: "memory");

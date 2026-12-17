@@ -5,6 +5,8 @@
 #define USER_HEAP_START (AETHER_VM_USER_BASE + UINT64_C(0x1000000))
 #define USER_HEAP_END (AETHER_VM_USER_BASE + UINT64_C(0x10000000))
 
+_Static_assert(AETHER_USER_MEMORY_MAX_MAPPINGS == AETHER_MEMORY_MAX_MAPPINGS,
+               "user mapping count must match the syscall ABI");
 _Static_assert(AETHER_USER_MEMORY_MAX_PAGES == AETHER_MEMORY_MAX_PAGES,
                "user memory mapping limit must match the syscall ABI");
 

@@ -40,5 +40,7 @@ uint64_t aether_task_first_user_stack(void);
 void aether_task_fpu_save(const struct aether_exception_frame *frame);
 void aether_task_fpu_restore(const struct aether_exception_frame *frame);
 void aether_task_fpu_restore_initial(void);
+void aether_task_tls_restore(const struct aether_exception_frame *frame);
+void aether_task_tls_restore_initial(void);
 
 #endif

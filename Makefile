@@ -268,3 +268,7 @@ futex-qemu-test: build uefi-build
 .PHONY: fpu-qemu-test
 fpu-qemu-test: build uefi-build
 	python3 scripts/test-fpu-qemu.py
+
+.PHONY: tls-qemu-test
+tls-qemu-test: build uefi-build
+	python3 scripts/test-tls-qemu.py

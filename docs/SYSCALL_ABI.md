@@ -46,6 +46,16 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 39 | `MEMORY_UNMAP` | RDI: exact mapping base | 0, or a negative error |
 | 40 | `FUTEX_WAIT` | RDI: aligned writable 32-bit word, RSI: expected value | blocks while equal, then returns 0 or a negative error |
 | 41 | `FUTEX_WAKE` | RDI: aligned writable 32-bit word, RSI: maximum waiters | number woken, or a negative error |
+| 42 | `TLS_SET` | RDI: FS base, RSI: owned anonymous mapping base or zero | 0, or a negative error |
+| 43 | `TLS_GET` | none | current task's FS base |
+
+`TLS_SET` records the calling task's FS base. A nonzero base must be in
+writable user memory. A nonzero mapping must be an exact anonymous mapping
+base containing the FS base, and transfers its lifetime to the task.
+An owned mapping cannot be replaced or directly unmapped until the task is
+reaped. Repeating the call with the same mapping is permitted. A mapping
+already owned by another task returns `-EBUSY`. Invalid addresses return
+`-EFAULT`. See [Thread-local storage](TLS.md).
 
 `CONSOLE_READ_INTERRUPTIBLE` uses the same line editing and input routing as
 `CONSOLE_READ`. A pending IPC message interrupts the read only while the

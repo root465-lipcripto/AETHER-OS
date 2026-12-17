@@ -3,7 +3,7 @@
 
 #include "vm.h"
 
-#define AETHER_USER_MEMORY_MAX_MAPPINGS 8u
+#define AETHER_USER_MEMORY_MAX_MAPPINGS 16u
 #define AETHER_USER_MEMORY_MAX_PAGES 256u
 
 /* Owned frames remain separate from the page tables in aether_vm_space. */

@@ -14,10 +14,13 @@ on either side. The kernel chooses the address from the user heap window.
 The unmap call accepts only the exact base of a mapping in the caller's
 address space. It releases the whole mapping and returns zero on success.
 Invalid sizes or bases return `-EINVAL`. The address space supports up to
-eight anonymous mappings, and a full mapping table returns `-EAGAIN`.
+sixteen anonymous mappings, and a full mapping table returns `-EAGAIN`.
 Allocation failure returns `-ENOMEM`. Threads share mappings and can release
 them, so programs must synchronize access before unmapping. TLB invalidation
 completes before physical pages are returned to the allocator.
+Thread-local mappings owned by the kernel cannot be unmapped directly.
+An attempt returns `-EBUSY`. They are released when their owning task is
+reaped or its address space is destroyed.
 
 ## C allocator
 
