@@ -41,6 +41,10 @@
 #define AETHER_SYS_IPC_REVOKE 35u
 #define AETHER_SYS_IPC_SEND_BLOCKING 36u
 #define AETHER_SYS_THREAD_CREATE 37u
+#define AETHER_SYS_MEMORY_MAP 38u
+#define AETHER_SYS_MEMORY_UNMAP 39u
+#define AETHER_MEMORY_MAX_PAGES 256u
+#define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
 #define AETHER_TASK_ARGS_MAX 8u
 #define AETHER_TASK_ARG_SIZE 64u
@@ -138,6 +142,15 @@ static inline int64_t aether_thread_create(aether_thread_function function,
 }
 static inline int64_t aether_thread_join(uint64_t handle) {
     return aether_call1(AETHER_SYS_TASK_WAIT, handle);
+}
+
+/* Anonymous, zero-filled, writable and non-executable user pages. */
+static inline void *aether_memory_map(size_t pages) {
+    int64_t result = aether_call1(AETHER_SYS_MEMORY_MAP, pages);
+    return result > 0 ? (void *)(uintptr_t)result : (void *)0;
+}
+static inline int64_t aether_memory_unmap(void *base) {
+    return aether_call1(AETHER_SYS_MEMORY_UNMAP, (uintptr_t)base);
 }
 
 #endif

@@ -8,6 +8,7 @@
 #include "afs.h"
 #include "heap.h"
 #include "memory.h"
+#include "user_memory.h"
 #include "syscall.h"
 #include "lapic.h"
 #include "smp.h"
@@ -55,6 +56,7 @@ enum task_block_reason {
 
 struct task_memory {
     struct aether_vm_space space;
+    struct aether_user_memory dynamic;
     uint64_t code_pages[TASK_CODE_PAGES_MAX];
     uint64_t data_pages[TASK_DATA_PAGES_MAX];
     uint32_t code_page_count, data_page_count, references;
@@ -433,6 +435,7 @@ static bool cleanup_task(struct task_control *task) {
     struct task_memory *memory = task->memory;
     if (memory && memory->references == 1u) {
         if (memory->space.root_physical && !aether_vm_space_destroy(&memory->space)) return false;
+        if (!aether_user_memory_release(&memory->dynamic)) return false;
         for (uint32_t i = 0; i < memory->code_page_count; ++i) {
             if (memory->code_pages[i] && !aether_page_free(memory->code_pages[i])) return false;
             memory->code_pages[i] = 0;
@@ -1042,6 +1045,14 @@ struct aether_exception_frame *aether_task_dispatch(
     }
     uint64_t syscall_number = frame->rax;
     switch (syscall_number) {
+    case AETHER_SYSCALL_MEMORY_MAP:
+        frame->rax = (uint64_t)aether_user_memory_map(&current->memory->dynamic,
+                                                       &current->memory->space, frame->rdi);
+        return frame;
+    case AETHER_SYSCALL_MEMORY_UNMAP:
+        frame->rax = (uint64_t)aether_user_memory_unmap(&current->memory->dynamic,
+                                                         &current->memory->space, frame->rdi);
+        return frame;
     case AETHER_SYSCALL_THREAD_CREATE:
         frame->rax = (uint64_t)create_user_thread(current, frame->rdi, frame->rsi,
                                                   frame->rdx, frame->r10);

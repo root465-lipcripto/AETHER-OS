@@ -248,3 +248,15 @@ smp-qemu-test:
 .PHONY: threads-qemu-test
 threads-qemu-test: build uefi-build
 	python3 scripts/test-threads-qemu.py
+
+.PHONY: memory-qemu-test
+memory-qemu-test: build uefi-build
+	python3 scripts/test-memory-qemu.py
+
+.PHONY: user-memory-test
+user-memory-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/user_memory.c tests/test_user_memory.c -o build/test-user-memory
+	./build/test-user-memory
+
+test: user-memory-test

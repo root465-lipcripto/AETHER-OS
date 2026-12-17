@@ -8,6 +8,8 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 
 ## Confirmed state
 
+- AEX programs can map and release guarded anonymous pages and link a C allocator with splitting, coalescing and shared-thread synchronization. See [Dynamic user memory](USER_MEMORY.md) for limits and tests.
+
 - User threads share their creator's address space and use separate guarded
   stacks. The kernel retains the address space until its last task is reaped.
   `make threads-qemu-test` verifies joining, shared data, stack faults,

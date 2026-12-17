@@ -80,6 +80,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-vm.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/user_memory.c" \
+    -o "$BUILD/kernel-user-memory.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/heap.c" \
     -o "$BUILD/kernel-heap.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -149,7 +153,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     -o "$BUILD/kernel.elf" "$BUILD/kernel-entry.o" "$BUILD/kernel-ap-trampoline.o" "$BUILD/kernel-interrupts.o" \
     "$BUILD/kernel-user-test.o" \
     "$BUILD/kernel-task-test.o" \
-    "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" \
+    "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" "$BUILD/kernel-user-memory.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
     "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
