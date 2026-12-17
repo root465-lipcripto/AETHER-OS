@@ -4,6 +4,9 @@
 static const uint8_t afs_type[16] = {
     0xea,0xea,0x26,0x21,0xd3,0x99,0x46,0x40,0x88,0xdb,0x6d,0x90,0x7e,0x4c,0x5c,0x6d
 };
+static const uint8_t esp_type[16] = {
+    0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b
+};
 static const uint8_t signature[8] = {'E','F','I',' ','P','A','R','T'};
 /* The kernel calls the selector under the storage lock. */
 static uint8_t page[4096];
@@ -60,9 +63,11 @@ static bool header_read(aether_gpt_read read, void *ctx, uint64_t lba,
     return h->entries>h->last && h->entries+table_blocks<=lba;
 }
 static bool table_read(aether_gpt_read read, void *ctx, const struct header *h,
-                       uint32_t unit, bool select, struct aether_volume *v) {
+                       uint32_t unit, bool select, const uint8_t *boot_esp,
+                       struct aether_volume *v) {
     uint32_t crc=~0u, remaining=h->count, index=0, used=0;
     bool found=false;
+    bool found_esp=!boot_esp;
     uint32_t per=unit*512u/128u;
     while (remaining) {
         uint32_t entries=remaining<per ? remaining : per;
@@ -79,6 +84,8 @@ static bool table_read(aether_gpt_read read, void *ctx, const struct header *h,
                     equal(p+16,ranges[j].id,16)) return false;
             ranges[used].first=first; ranges[used].last=last;
             copy(ranges[used++].id,p+16,16);
+            if (boot_esp && equal(p,esp_type,16) && equal(p+16,boot_esp,16))
+                found_esp=true;
             if (equal(p,afs_type,16)) {
                 if (found || first>UINT64_MAX/unit || last-first+1>UINT64_MAX/unit)
                     return false;
@@ -89,10 +96,10 @@ static bool table_read(aether_gpt_read read, void *ctx, const struct header *h,
         }
         remaining-=entries; index+=entries;
     }
-    return ~crc==h->crc && (!select || found);
+    return ~crc==h->crc && (!select || (found && found_esp));
 }
 bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
-                       uint32_t logical, struct aether_volume *v) {
+                       uint32_t logical, const uint8_t *boot_esp, struct aether_volume *v) {
     if (!read || !v || (logical!=512 && logical!=4096)) return false;
     uint32_t unit=logical/512;
     if (sectors<2u*unit || sectors%unit || !read(ctx,0,page,unit)) return false;
@@ -107,7 +114,7 @@ bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
     if (!read(ctx,unit,page,unit)) return false;
     bool magic=equal(page,signature,8);
     if (!mbr || !protective) {
-        if (magic || (mbr && (other || protective))) return false;
+        if (boot_esp || magic || (mbr && (other || protective))) return false;
         v->start=0; v->sectors=sectors; v->gpt=false;
         for (unsigned i=0; i<16; ++i) v->disk_id[i]=v->partition_id[i]=0;
         return true;
@@ -120,8 +127,8 @@ bool aether_gpt_select(aether_gpt_read read, void *ctx, uint64_t sectors,
         primary.first!=backup.first || primary.last!=backup.last ||
         primary.count!=backup.count || primary.crc!=backup.crc ||
         !equal(primary.id,backup.id,16)) return false;
-    if (!table_read(read,ctx,&primary,unit,true,v) ||
-        !table_read(read,ctx,&backup,unit,false,v)) return false;
+    if (!table_read(read,ctx,&primary,unit,true,boot_esp,v) ||
+        !table_read(read,ctx,&backup,unit,false,0,v)) return false;
     v->gpt=true; copy(v->disk_id,primary.id,16);
     return true;
 }

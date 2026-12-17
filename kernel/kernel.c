@@ -1079,6 +1079,14 @@ void kernel_main(struct aether_boot_info *boot_info) {
         serial_puts("\n");
     }
     if (!boot_info) boot_info = prepare_bios_boot_info();
+    if (boot_info && boot_info->magic == AETHER_BOOT_INFO_MAGIC &&
+        boot_info->version == AETHER_BOOT_INFO_VERSION &&
+        boot_info->size >= sizeof(*boot_info) &&
+        boot_info->firmware_type == AETHER_FIRMWARE_UEFI &&
+        (boot_info->boot_device_flags & AETHER_BOOT_HAS_ESP)) {
+        aether_block_set_boot_esp(boot_info->boot_esp_guid);
+        serial_puts("AETHER UEFI boot ESP identity bound\n");
+    }
     aether_install_exceptions();
 
     serial_puts("AETHER OS BOOT OK\n");

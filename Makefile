@@ -403,3 +403,11 @@ gpt-test:
 
 gpt-qemu-test: uefi-build gpt-test
 	python3 scripts/test-gpt-qemu.py
+
+.PHONY: system-disk system-disk-qemu-test
+system-disk: desktop-image
+	python3 tools/system_disk.py build/AETHER-UEFI.img build/AETHER-desktop.afs build/AETHER-system.raw --replace
+
+system-disk-qemu-test: system-disk
+	python3 scripts/test-system-disk-qemu.py
+	python3 scripts/test-desktop-image-qemu.py --system-disk

@@ -20,13 +20,13 @@ class Volume(c.Structure):
 
 Read = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint64, c.c_void_p, c.c_size_t)
 lib = c.CDLL(str(ROOT / "build/libaether-gpt-test.so"))
-lib.aether_gpt_select.argtypes = [Read, c.c_void_p, c.c_uint64, c.c_uint32, c.POINTER(Volume)]
+lib.aether_gpt_select.argtypes = [Read, c.c_void_p, c.c_uint64, c.c_uint32, c.c_void_p, c.POINTER(Volume)]
 lib.aether_gpt_select.restype = c.c_bool
 lib.aether_gpt_same.argtypes = [c.POINTER(Volume), c.POINTER(Volume)]
 lib.aether_gpt_same.restype = c.c_bool
 
 
-def select(data, logical):
+def select(data, logical, boot_esp=None):
     @Read
     def read(_, sector, target, count):
         begin, end = sector * 512, (sector + count) * 512
@@ -35,7 +35,7 @@ def select(data, logical):
         c.memmove(target, bytes(data[begin:end]), end - begin)
         return True
     volume = Volume()
-    ok = lib.aether_gpt_select(read, None, len(data) // 512, logical, c.byref(volume))
+    ok = lib.aether_gpt_select(read, None, len(data) // 512, logical, boot_esp, c.byref(volume))
     return volume if ok else None
 
 
@@ -62,6 +62,7 @@ class GPTTests(unittest.TestCase):
             raw = select(source.read_bytes(), 512)
             self.assertFalse(raw.gpt)
             self.assertEqual(raw.sectors, 4096)
+            self.assertIsNone(select(source.read_bytes(), 512, bytes(16)))
             for logical in (512, 4096):
                 output = root / str(logical)
                 gpt.create_image(source, output, logical, other)
@@ -98,6 +99,20 @@ class GPTTests(unittest.TestCase):
                 second = select(changed, logical)
                 self.assertIsNotNone(second)
                 self.assertFalse(lib.aether_gpt_same(c.byref(volume), c.byref(second)))
+
+    def test_boot_esp_binding(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            root = Path(tmp)
+            volume, esp, disk = root / "afs", root / "esp", root / "disk"
+            afs.format_image(volume, 2 * 1024 * 1024)
+            esp.write_bytes(bytes(1024 * 1024))
+            gpt.create_partitioned_image(disk, 512, [(gpt.ESP_TYPE, "EFI", esp),
+                                                    (gpt.AFS_TYPE, "AFS", volume)])
+            data = disk.read_bytes()
+            guid = data[2 * 512 + 16:2 * 512 + 32]
+            self.assertIsNotNone(select(data, 512, guid))
+            self.assertIsNone(select(data, 512, bytes(16)))
+            self.assertIsNone(select(data, 512, data[2 * 512 + 144:2 * 512 + 160]))
 
 
 if __name__ == "__main__":

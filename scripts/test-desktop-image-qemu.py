@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Launch the desktop applications from the actual development volume."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--system-disk", action="store_true",
+                        help="boot the GPT system disk instead of separate development images")
+    args = parser.parse_args()
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     code = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
     variables = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
@@ -25,10 +30,15 @@ def main():
                    "-smp", "1", "-m", "256M", "-display", "none", "-monitor", "none",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp},server=on,wait=off",
                    "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
-                   "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}",
-                   "-drive", f"format=raw,snapshot=on,file={ROOT / 'build/AETHER-UEFI.img'},if=ide",
-                   "-drive", f"if=none,id=afs0,format=raw,snapshot=on,file={ROOT / 'build/AETHER-desktop.afs'}",
-                   "-device", "virtio-blk-pci,drive=afs0,disable-modern=on", "-no-reboot", "-no-shutdown"]
+                   "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}"]
+        if args.system_disk:
+            command += ["-drive", f"if=none,id=system,format=raw,snapshot=on,file={ROOT / 'build/AETHER-system.raw'}",
+                        "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
+        else:
+            command += ["-drive", f"format=raw,snapshot=on,file={ROOT / 'build/AETHER-UEFI.img'},if=ide",
+                        "-drive", f"if=none,id=afs0,format=raw,snapshot=on,file={ROOT / 'build/AETHER-desktop.afs'}",
+                        "-device", "virtio-blk-pci,drive=afs0,disable-modern=on"]
+        command += ["-no-reboot", "-no-shutdown"]
         with (work / "errors").open("wb") as errors:
             process = subprocess.Popen(command, stdout=errors, stderr=errors)
             try:

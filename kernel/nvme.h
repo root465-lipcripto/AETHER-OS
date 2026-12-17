@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 bool aether_nvme_init(void);
+bool aether_nvme_init_next(uint32_t *cursor);
+bool aether_nvme_discard_probe(void);
 bool aether_nvme_recover(void);
 uint64_t aether_nvme_sector_count(void);
 uint32_t aether_nvme_lba_size(void);

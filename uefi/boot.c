@@ -21,6 +21,9 @@ static struct efi_guid simple_fs_guid = {
 static struct efi_guid file_info_guid = {
     0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
 };
+static struct efi_guid device_path_guid = {
+    0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
+};
 static struct efi_guid graphics_output_guid = {
     0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}
 };
@@ -34,6 +37,41 @@ static int guid_equal(const struct efi_guid *a, const struct efi_guid *b) {
     if (a->data1 != b->data1 || a->data2 != b->data2 || a->data3 != b->data3) return 0;
     for (unsigned i = 0; i < 8; ++i) if (a->data4[i] != b->data4[i]) return 0;
     return 1;
+}
+/* A GPT hard-drive device-path node contains the partition's unique GUID.
+   The kernel uses it to avoid mounting an unrelated disk's AFS volume. */
+static int capture_boot_partition(struct efi_system_table *st, efi_handle image,
+                                  struct aether_boot_info *info) {
+    struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
+    efi_handle_protocol_fn handle = (efi_handle_protocol_fn)bs->slots[EFI_BS_HANDLE_PROTOCOL];
+    struct efi_loaded_image_protocol *loaded = 0;
+    uint8_t *path = 0;
+    if ((handle(image, &loaded_image_guid, (void **)&loaded) & EFI_ERROR_BIT) ||
+        !loaded || (handle(loaded->device_handle, &device_path_guid, (void **)&path) & EFI_ERROR_BIT) ||
+        !path) return -1;
+    unsigned offset = 0;
+    while (offset <= 4096u - 4u) {
+        uint8_t *node = path + offset;
+        unsigned length = node[2] | (unsigned)node[3] << 8;
+        if (length < 4 || length > 4096u - offset) return -1;
+        if (node[0] == 0x7f && node[1] == 0xff) return 0;
+        if (node[0] == 4 && node[1] == 1) {
+            if (length != 42) return -1;
+            if (node[40] == 2 && node[41] == 2) {
+                unsigned nonzero = 0;
+                for (unsigned i = 0; i < 16; ++i) {
+                    info->boot_esp_guid[i] = node[24 + i];
+                    nonzero |= node[24 + i];
+                }
+                if (!nonzero) return -1;
+                info->boot_device_flags = AETHER_BOOT_HAS_ESP;
+                return 1;
+            }
+            return -1;
+        }
+        offset += length;
+    }
+    return -1;
 }
 static uint64_t find_acpi_rsdp(const struct efi_system_table *st) {
     uint64_t fallback = 0;
@@ -195,22 +233,25 @@ cleanup:
 
 static efi_status capture_memory_map(struct efi_boot_services *bs,
                                      void **map_buffer, efi_uintn *map_size,
+                                     efi_uintn *map_capacity,
                                      efi_uintn *map_key, efi_uintn *descriptor_size,
                                      uint32_t *descriptor_version) {
     efi_get_memory_map_fn get_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
     efi_allocate_pool_fn allocate_pool = (efi_allocate_pool_fn)bs->slots[EFI_BS_ALLOCATE_POOL];
     efi_uintn needed = 0;
     efi_status status = get_map(&needed, 0, map_key, descriptor_size, descriptor_version);
-    if (status != EFI_BUFFER_TOO_SMALL || *descriptor_size == 0) return EFI_ERROR_BIT | 2u;
+    if (status != EFI_BUFFER_TOO_SMALL || *descriptor_size == 0 ||
+        *descriptor_size > 4096u || needed > 1024u * 1024u - *descriptor_size * 32u)
+        return EFI_ERROR_BIT | 2u;
 
     for (unsigned attempt = 0; attempt < 4; ++attempt) {
-        efi_uintn capacity = needed + (*descriptor_size * 8u);
+        efi_uintn capacity = needed + (*descriptor_size * 32u);
         if (*map_buffer) ((efi_status (EFIAPI *)(void *))bs->slots[6])(*map_buffer);
         status = allocate_pool(EFI_LOADER_DATA, capacity, map_buffer);
         if (status & EFI_ERROR_BIT) return status;
         *map_size = capacity;
         status = get_map(map_size, *map_buffer, map_key, descriptor_size, descriptor_version);
-        if (status == EFI_SUCCESS) return status;
+        if (status == EFI_SUCCESS) { *map_capacity = capacity; return status; }
         if (status != EFI_BUFFER_TOO_SMALL) return status;
         needed = *map_size;
     }
@@ -255,7 +296,7 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     efi_get_memory_map_fn get_memory_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
     efi_exit_boot_services_fn exit_boot_services = (efi_exit_boot_services_fn)bs->slots[EFI_BS_EXIT_BOOT_SERVICES];
     void *kernel_file = 0, *memory_map = 0;
-    efi_uintn kernel_file_size = 0, map_size = 0, map_key = 0, descriptor_size = 0;
+    efi_uintn kernel_file_size = 0, map_size = 0, map_capacity = 0, map_key = 0, descriptor_size = 0;
     uint32_t descriptor_version = 0;
     uint64_t kernel_address = 0, boot_info_address = 0;
     efi_status status;
@@ -298,6 +339,11 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     info->kernel_file_size = kernel_file_size;
     info->kernel_memory_size = kernel_memory_size;
     info->acpi_rsdp_address = find_acpi_rsdp(st);
+    if (capture_boot_partition(st, image, info) < 0) {
+        debug_puts("Boot device path unavailable or invalid\r\n");
+        boot_failure(st, AETHER_BOOT_FIRMWARE_IO);
+        return EFI_ERROR_BIT | 2u;
+    }
     /* Reserve the SIPI trampoline and its mailbox before ExitBootServices.
        Failure leaves the machine usable with one processor. */
     uint64_t ap_startup = UINT64_C(0x9ffff);
@@ -307,7 +353,7 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     capture_framebuffer(bs, info);
 
     (void)output(st, handoff_message);
-    status = capture_memory_map(bs, &memory_map, &map_size, &map_key,
+    status = capture_memory_map(bs, &memory_map, &map_size, &map_capacity, &map_key,
                                &descriptor_size, &descriptor_version);
     if (status & EFI_ERROR_BIT) { debug_puts("Memory map stage failed"); debug_hex(status); boot_failure(st, AETHER_BOOT_MEMORY_MAP); return status; }
     debug_puts("Memory map captured\r\n");
@@ -321,9 +367,26 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
         status = exit_boot_services(image, map_key);
         if (status == EFI_SUCCESS) break;
         if (attempt == 3) { debug_puts("ExitBootServices failed"); debug_hex(status); boot_failure(0, AETHER_BOOT_EXIT); boot_stop(); }
+        map_size = map_capacity;
         status = get_memory_map(&map_size, memory_map, &map_key,
                                 &descriptor_size, &descriptor_version);
+        if (status == EFI_BUFFER_TOO_SMALL && descriptor_size && descriptor_size <= 4096u &&
+            map_size <= 1024u * 1024u - descriptor_size * 32u) {
+            efi_uintn new_capacity = map_size + descriptor_size * 32u;
+            void *new_map = 0;
+            efi_allocate_pool_fn allocate_pool = (efi_allocate_pool_fn)bs->slots[EFI_BS_ALLOCATE_POOL];
+            status = allocate_pool(EFI_LOADER_DATA, new_capacity, &new_map);
+            if (!(status & EFI_ERROR_BIT)) {
+                ((efi_status (EFIAPI *)(void *))bs->slots[6])(memory_map);
+                memory_map = new_map;
+                map_capacity = new_capacity;
+                map_size = map_capacity;
+                status = get_memory_map(&map_size, memory_map, &map_key,
+                                        &descriptor_size, &descriptor_version);
+            }
+        }
         if (status & EFI_ERROR_BIT) { boot_failure(0, AETHER_BOOT_MEMORY_MAP); boot_stop(); }
+        info->memory_map_address = (uint64_t)(uintptr_t)memory_map;
         info->memory_map_size = map_size;
         info->memory_descriptor_size = descriptor_size;
         info->memory_descriptor_version = descriptor_version;

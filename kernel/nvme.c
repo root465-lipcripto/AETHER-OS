@@ -247,11 +247,13 @@ static bool start_controller(void) {
     return true;
 }
 
-bool aether_nvme_init(void) {
+bool aether_nvme_init_next(uint32_t *cursor) {
+    if (!cursor) return false;
     if (ready) return true;
     if (quarantined) return false;
     error = bound ? "bound controller unavailable" : 0;
-    for (uint32_t i = 0; i < aether_pci_count(); ++i) {
+    for (uint32_t i = *cursor; i < aether_pci_count(); ++i) {
+        *cursor = i + 1u;
         struct aether_pci_device dev;
         if (!aether_pci_get(i, &dev) || dev.class_code != 1 || dev.subclass != 8 ||
             dev.programming_interface != 2) continue;
@@ -276,6 +278,18 @@ bool aether_nvme_init(void) {
         regs = 0;
     }
     return false;
+}
+bool aether_nvme_init(void) {
+    uint32_t cursor = 0;
+    return aether_nvme_init_next(&cursor);
+}
+bool aether_nvme_discard_probe(void) {
+    if (quarantined || !disable()) return false;
+    release();
+    regs = 0;
+    bound = false;
+    error = 0;
+    return true;
 }
 
 bool aether_nvme_recover(void) {

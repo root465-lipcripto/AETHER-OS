@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 bool aether_virtio_blk_init(void);
+bool aether_virtio_blk_init_next(uint32_t *cursor);
+bool aether_virtio_blk_discard_probe(void);
 /* Restart after a failed request. Remount the filesystem before further writes. */
 bool aether_virtio_blk_recover(void);
 bool aether_virtio_blk_modern(void);

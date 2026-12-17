@@ -1,5 +1,6 @@
 #include "block.h"
 #include "gpt.h"
+#include "pci.h"
 #include "nvme.h"
 #include "virtio_blk.h"
 
@@ -8,6 +9,15 @@ static enum backend selected;
 static struct aether_volume volume;
 static uint64_t physical_sectors;
 static bool layout_valid;
+static bool probe_rejected;
+static bool require_boot_esp;
+static uint8_t boot_esp[16];
+
+void aether_block_set_boot_esp(const uint8_t guid[16]) {
+    if (selected != NONE || !guid) return;
+    for (unsigned i=0; i<16; ++i) boot_esp[i]=guid[i];
+    require_boot_esp=true;
+}
 
 static uint64_t raw_count(void) {
     return selected == VIRTIO ? aether_virtio_blk_sector_count() :
@@ -24,7 +34,7 @@ static bool select_volume(bool recovering) {
     uint32_t logical = selected == NVME ? aether_nvme_lba_size() : 512u;
     layout_valid = false;
     if (!count || (recovering && count != physical_sectors) ||
-        !aether_gpt_select(raw_read, 0, count, logical, &candidate) ||
+        !aether_gpt_select(raw_read, 0, count, logical, require_boot_esp ? boot_esp : 0, &candidate) ||
         (recovering && !aether_gpt_same(&volume, &candidate))) return false;
     volume = candidate;
     physical_sectors = count;
@@ -40,6 +50,42 @@ static bool translate(uint64_t *sector, size_t count) {
 
 bool aether_block_init(void) {
     if (selected != NONE) return layout_valid && raw_count() == physical_sectors;
+    if (require_boot_esp) {
+        /* Only reads are permitted while probing. Reset rejected devices
+           before trying the next PCI function. Cloned ESP GUIDs are
+           ambiguous, so inspect every supported controller before binding. */
+        unsigned matches = 0, matching_kind = NONE;
+        uint32_t matching_index = 0;
+        for (unsigned kind = VIRTIO; kind <= NVME; ++kind) {
+            uint32_t cursor = 0;
+            while (cursor < aether_pci_count()) {
+                uint32_t previous = cursor;
+                bool ready = kind == VIRTIO ? aether_virtio_blk_init_next(&cursor) :
+                                              aether_nvme_init_next(&cursor);
+                if (!ready) {
+                    if (cursor <= previous) break;
+                    continue;
+                }
+                selected = (enum backend)kind;
+                if (select_volume(false)) {
+                    ++matches;
+                    matching_kind = kind;
+                    matching_index = cursor - 1u;
+                } else probe_rejected = true;
+                bool stopped = kind == VIRTIO ? aether_virtio_blk_discard_probe() :
+                                               aether_nvme_discard_probe();
+                selected = NONE;
+                if (!stopped) return false;
+            }
+        }
+        if (matches != 1) { probe_rejected = true; layout_valid = false; return false; }
+        uint32_t cursor = matching_index;
+        bool ready = matching_kind == VIRTIO ? aether_virtio_blk_init_next(&cursor) :
+                                               aether_nvme_init_next(&cursor);
+        if (!ready || cursor != matching_index + 1u) return false;
+        selected = (enum backend)matching_kind;
+        return select_volume(false);
+    }
     if (aether_virtio_blk_init()) selected = VIRTIO;
     else if (aether_nvme_init()) selected = NVME;
     else return false;
@@ -56,7 +102,9 @@ bool aether_block_recover(void) {
 const char *aether_block_name(void) {
     return selected == VIRTIO ? "VirtIO" : selected == NVME ? "NVMe" : "none";
 }
-bool aether_block_layout_rejected(void) { return selected != NONE && !layout_valid; }
+bool aether_block_layout_rejected(void) {
+    return probe_rejected || (selected != NONE && !layout_valid);
+}
 uint64_t aether_block_sector_count(void) {
     return layout_valid && raw_count() == physical_sectors ? volume.sectors : 0;
 }

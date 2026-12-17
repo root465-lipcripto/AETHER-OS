@@ -626,3 +626,12 @@ bounds all I/O to that partition. Recovery revalidates the selected layout
 and IDs. Raw AFS images remain supported. Host tests cover malformed tables
 and QEMU tests cover BIOS and UEFI with VirtIO and NVMe. See
 [GPT volumes](GPT.md) for supported layouts and remaining limitations.
+
+
+## 2026-12-17 — UEFI system disk
+
+A GPT image now combines the EFI system partition and the desktop AFS volume.
+The UEFI loader passes the ESP identity to the kernel, which probes supported
+storage controllers and rejects ambiguous matches. QEMU tests boot the desktop
+from the same disk and check writes, remounts, unrelated disks and damaged boot
+files. See [System disk](SYSTEM_DISK.md) for limits and build instructions.

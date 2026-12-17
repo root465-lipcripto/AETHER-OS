@@ -35,6 +35,8 @@ static bool flush_supported;
 static bool modern;
 /* A failed reset leaves device DMA ownership unknown. Never reuse its memory. */
 static bool quarantined;
+static bool bound;
+static struct aether_pci_device bound_device;
 static struct aether_virtio_pci transport;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
@@ -240,40 +242,55 @@ failed:
     return false;
 }
 
-bool aether_virtio_blk_init(void) {
+bool aether_virtio_blk_init_next(uint32_t *cursor) {
+    if (!cursor) return false;
     if (ready) return true;
     if (quarantined) return false;
     modern = false;
     io_base = 0;
     struct aether_pci_device dev;
-    for (uint32_t i = 0; i < aether_pci_count(); ++i) {
+    for (uint32_t i = *cursor; i < aether_pci_count(); ++i) {
+        *cursor = i + 1u;
         if (!aether_pci_get(i, &dev) || dev.vendor_id != VIRTIO_VENDOR ||
             (dev.device_id != VIRTIO_BLK_LEGACY && dev.device_id != VIRTIO_BLK_MODERN)) continue;
+        if (bound && (dev.bus != bound_device.bus || dev.device != bound_device.device ||
+                      dev.function != bound_device.function ||
+                      dev.vendor_id != bound_device.vendor_id || dev.device_id != bound_device.device_id))
+            continue;
         enum aether_virtio_pci_result result = aether_virtio_pci_discover(&dev, &transport);
         if (result == AETHER_VIRTIO_PCI_FOUND) {
             modern = true;
             transport.msix_device = dev;
-            if (modern_init()) return true;
+            if (modern_init()) { bound_device = dev; bound = true; return true; }
             if (stop_device() && msix_unavailable) {
                 if (modern_init()) {
 #if AETHER_TEST_VIRTIO_BLK == 4
                     extern void aether_blk_test_fallback(void);
                     aether_blk_test_fallback();
 #endif
-                    return true;
+                    bound_device = dev; bound = true; return true;
                 }
                 (void)stop_device();
             }
             return false;
         }
         if (result == AETHER_VIRTIO_PCI_ABSENT && dev.device_id == VIRTIO_BLK_LEGACY) {
-            if (legacy_init(&dev)) return true;
+            if (legacy_init(&dev)) { bound_device = dev; bound = true; return true; }
             (void)stop_device();
             return false;
         }
         return false;
     }
     return false;
+}
+bool aether_virtio_blk_init(void) {
+    uint32_t cursor = 0;
+    return aether_virtio_blk_init_next(&cursor);
+}
+bool aether_virtio_blk_discard_probe(void) {
+    if (quarantined || !stop_device()) return false;
+    bound = false;
+    return true;
 }
 
 static void notify_queue(void) {

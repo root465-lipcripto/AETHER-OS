@@ -12,6 +12,7 @@ import afs
 
 AFS_TYPE = uuid.UUID("2126eaea-99d3-4046-88db-6d907e4c5c6d")
 DATA_TYPE = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
+ESP_TYPE = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
 ENTRIES = 128
 ENTRY_SIZE = 128
 
@@ -40,16 +41,27 @@ def create_image(source: Path, output: Path, logical=512, other=None):
         raise ValueError("AFS size must be a multiple of 4096")
     if other is not None and (not other.is_file() or not other.stat().st_size):
         raise ValueError("other partition must be a nonempty regular file")
+    contents = [(AFS_TYPE, "AETHER AFS", source)]
+    if other is not None:
+        contents.append((DATA_TYPE, "Data", other))
+    create_partitioned_image(output, logical, contents)
+
+
+def create_partitioned_image(output: Path, logical: int, contents):
+    """Write a new GPT image from regular files, aligned to 1 MiB."""
+    if logical not in (512, 4096) or not 1 <= len(contents) <= ENTRIES:
+        raise ValueError("unsupported logical size or partition count")
     table_blocks = ENTRIES * ENTRY_SIZE // logical
     first = 2 + table_blocks
-    start = 1024 * 1024 // logical
-    end = start + size // logical - 1
-    partitions = [(AFS_TYPE, start, end, "AETHER AFS", source)]
-    if other is not None:
-        other_start = ((end + 1 + start - 1) // start) * start
-        other_end = other_start + (other.stat().st_size + logical - 1) // logical - 1
-        partitions.append((DATA_TYPE, other_start, other_end, "Data", other))
-        end = other_end
+    alignment = 1024 * 1024 // logical
+    start = alignment
+    partitions = []
+    for kind, name, path in contents:
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError("partition source must be a nonempty regular file")
+        end = start + (path.stat().st_size + logical - 1) // logical - 1
+        partitions.append((kind, start, end, name, path))
+        start = ((end + 1 + alignment - 1) // alignment) * alignment
     backup_table = end + 1
     last_lba = backup_table + table_blocks
     table = bytearray(ENTRIES * ENTRY_SIZE)

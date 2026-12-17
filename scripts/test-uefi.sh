@@ -55,7 +55,7 @@ if ! rg -q '^AETHER GOP framebuffer handoff: PASS [1-9][0-9]{2,}x[1-9][0-9]{2,} 
     echo "UEFI GOP framebuffer was not validated and used by the kernel; log: $log" >&2
     exit 1
 fi
-if ! rg -q '^AETHER AFS user session skipped: no VirtIO block device\r?$' "$log"; then
+if ! rg -q '^AETHER AFS user session skipped: no supported block device\r?$' "$log"; then
     cat "$log" >&2
     echo "UEFI boot did not report the missing optional AFS device; log: $log" >&2
     exit 1

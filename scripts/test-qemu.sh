@@ -31,7 +31,7 @@ if ! rg -q '^AETHER OS BOOT OK\r?$' "$log"; then
     echo "kernel boot marker was not observed; log: $log" >&2
     exit 1
 fi
-if ! rg -q '^AETHER AFS user session skipped: no VirtIO block device\r?$' "$log"; then
+if ! rg -q '^AETHER AFS user session skipped: no supported block device\r?$' "$log"; then
     cat "$log" >&2
     echo "normal BIOS boot did not cleanly report the missing optional AFS device; log: $log" >&2
     exit 1
