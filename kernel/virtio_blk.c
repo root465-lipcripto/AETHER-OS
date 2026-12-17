@@ -32,9 +32,16 @@ static bool ready;
 static bool read_only;
 static bool flush_supported;
 static bool modern;
+/* A failed reset leaves device DMA ownership unknown. Never reuse its memory. */
+static bool quarantined;
 static struct aether_virtio_pci transport;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
+/* The device never receives a pointer into a caller's stack or buffer. */
+static uint8_t request_data[512] __attribute__((aligned(16)));
+#if AETHER_TEST_VIRTIO_BLK == 2
+static bool inject_timeout, inject_reset_failure;
+#endif
 
 static inline void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -77,6 +84,35 @@ static volatile uint16_t *used_index(void) {
 }
 static volatile struct virtq_used_elem *used_ring(void) {
     return (volatile struct virtq_used_elem *)((uintptr_t)used_index() + 2u);
+}
+
+/* Called under the kernel lock. Reclaim queues only after reset is acknowledged. */
+static bool stop_device(void) {
+    ready = false;
+    bool stopped = false;
+#if AETHER_TEST_VIRTIO_BLK == 2
+    if (inject_reset_failure) {
+        quarantined = true;
+        return false;
+    }
+#endif
+    if (modern) stopped = aether_virtio_pci_reset(&transport);
+    else if (io_base) {
+        outb(io_base + 0x12u, 0);
+        for (uint32_t i = 0; i < VIRTIO_TIMEOUT && inb(io_base + 0x12u); ++i) { }
+        stopped = inb(io_base + 0x12u) == 0;
+    }
+    if (!stopped) {
+        quarantined = true;
+        return false;
+    }
+    if (queue_physical)
+        for (uint32_t i = 0; i < queue_pages; ++i)
+            (void)aether_page_free(queue_physical + (uint64_t)i * AETHER_PAGE_SIZE);
+    queue_physical = 0;
+    queue_pages = queue_size = last_used = 0;
+    capacity_sectors = 0;
+    return true;
 }
 
 static bool legacy_init(const struct aether_pci_device *device) {
@@ -145,10 +181,6 @@ static bool modern_init(void) {
     if (!aether_virtio_pci_queue_enable(&transport, 0, queue_size, queue_physical,
             queue_physical + descriptors, queue_physical + used) ||
         !aether_virtio_pci_ready(&transport)) {
-        if (!aether_virtio_pci_reset(&transport)) return false;
-        for (uint32_t i = 0; i < queue_pages; ++i)
-            (void)aether_page_free(queue_physical + (uint64_t)i * AETHER_PAGE_SIZE);
-        queue_physical = 0;
         return false;
     }
     last_used = 0;
@@ -161,15 +193,25 @@ failed:
 
 bool aether_virtio_blk_init(void) {
     if (ready) return true;
+    if (quarantined) return false;
     modern = false;
+    io_base = 0;
     struct aether_pci_device dev;
     for (uint32_t i = 0; i < aether_pci_count(); ++i) {
         if (!aether_pci_get(i, &dev) || dev.vendor_id != VIRTIO_VENDOR ||
             (dev.device_id != VIRTIO_BLK_LEGACY && dev.device_id != VIRTIO_BLK_MODERN)) continue;
         enum aether_virtio_pci_result result = aether_virtio_pci_discover(&dev, &transport);
-        if (result == AETHER_VIRTIO_PCI_FOUND) return modern_init();
-        if (result == AETHER_VIRTIO_PCI_ABSENT && dev.device_id == VIRTIO_BLK_LEGACY)
-            return legacy_init(&dev);
+        if (result == AETHER_VIRTIO_PCI_FOUND) {
+            modern = true;
+            if (modern_init()) return true;
+            (void)stop_device();
+            return false;
+        }
+        if (result == AETHER_VIRTIO_PCI_ABSENT && dev.device_id == VIRTIO_BLK_LEGACY) {
+            if (legacy_init(&dev)) return true;
+            (void)stop_device();
+            return false;
+        }
         return false;
     }
     return false;
@@ -184,6 +226,39 @@ uint64_t aether_virtio_blk_sector_count(void) { return ready ? capacity_sectors 
 bool aether_virtio_blk_modern(void) { return ready && modern; }
 bool aether_virtio_blk_high_mmio(void) { return ready && modern && transport.high_mmio; }
 
+/* A failed write may already have reached the disk. The caller must remount
+   and recover its journal before issuing further writes. No request is retried. */
+bool aether_virtio_blk_recover(void) {
+    if (ready || quarantined) return false;
+    return aether_virtio_blk_init();
+}
+
+static bool submit(uint32_t minimum_length) {
+    uint16_t before = last_used;
+    notify_queue();
+#if AETHER_TEST_VIRTIO_BLK == 2
+    if (inject_timeout) {
+        inject_timeout = false;
+        (void)stop_device();
+        return false;
+    }
+#endif
+    for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
+        uint16_t current = *used_index();
+        if (current != before) {
+            if ((uint16_t)(current - before) != 1u) break;
+            __asm__ volatile("lfence" ::: "memory");
+            volatile struct virtq_used_elem *used = used_ring();
+            struct virtq_used_elem result = used[before % queue_size];
+            if (result.id != 0 || result.length < minimum_length) break;
+            ++last_used;
+            return true;
+        }
+    }
+    (void)stop_device();
+    return false;
+}
+
 static bool transfer(uint64_t sector, void *data, bool write) {
     if (!ready || !data || sector >= capacity_sectors || (write && read_only))
         return false;
@@ -193,7 +268,9 @@ static bool transfer(uint64_t sector, void *data, bool write) {
     request_header.sector = sector;
     request_status = 0xffu;
     descs[0] = (struct virtq_desc){(uintptr_t)&request_header, sizeof(request_header), DESC_NEXT, 1};
-    descs[1] = (struct virtq_desc){(uintptr_t)data, 512u,
+    if (write)
+        for (unsigned i = 0; i < 512u; ++i) request_data[i] = ((const uint8_t *)data)[i];
+    descs[1] = (struct virtq_desc){(uintptr_t)request_data, 512u,
         (uint16_t)(DESC_NEXT | (write ? 0u : DESC_WRITE)), 2};
     descs[2] = (struct virtq_desc){(uintptr_t)&request_status, 1u, DESC_WRITE, 0};
     uint16_t avail = *avail_index();
@@ -201,16 +278,10 @@ static bool transfer(uint64_t sector, void *data, bool write) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    notify_queue();
-    for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
-        if (*used_index() != last_used) break;
-        if (spin + 1u == VIRTIO_TIMEOUT) return false;
-    }
-    __asm__ volatile("lfence" ::: "memory");
-    volatile struct virtq_used_elem *used = used_ring();
-    struct virtq_used_elem result = used[last_used % queue_size];
-    ++last_used;
-    return result.id == 0 && result.length >= (write ? 1u : 513u) && request_status == 0;
+    if (!submit(write ? 1u : 513u) || request_status != 0) return false;
+    if (!write)
+        for (unsigned i = 0; i < 512u; ++i) ((uint8_t *)data)[i] = request_data[i];
+    return true;
 }
 
 bool aether_virtio_blk_read_sector(uint64_t sector, void *buffer) {
@@ -239,17 +310,26 @@ bool aether_virtio_blk_flush(void) {
     __asm__ volatile("sfence" ::: "memory");
     *avail_index() = (uint16_t)(avail + 1u);
     __asm__ volatile("sfence" ::: "memory");
-    notify_queue();
-    for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
-        if (*used_index() != last_used) break;
-        if (spin + 1u == VIRTIO_TIMEOUT) return false;
-    }
-    __asm__ volatile("lfence" ::: "memory");
-    volatile struct virtq_used_elem *used = used_ring();
-    struct virtq_used_elem result = used[last_used % queue_size];
-    ++last_used;
-    return result.id == 0 && result.length >= 1u && request_status == 0;
+    return submit(1) && request_status == 0;
 }
+
+#if AETHER_TEST_VIRTIO_BLK == 2
+bool aether_virtio_blk_recovery_test(void) {
+    uint8_t data[512];
+    if (!aether_virtio_blk_read_sector(7, data)) return false;
+    inject_timeout = true;
+    if (aether_virtio_blk_read_sector(7, data) || ready ||
+        !aether_virtio_blk_recover() || !aether_virtio_blk_read_sector(7, data))
+        return false;
+    for (unsigned i = 0; i < sizeof(data); ++i)
+        if (data[i] != (uint8_t)(i ^ 0xa5u)) return false;
+    uint64_t retained_queue = queue_physical;
+    inject_timeout = inject_reset_failure = true;
+    return !aether_virtio_blk_read_sector(7, data) && !ready && quarantined &&
+           queue_physical == retained_queue && retained_queue &&
+           !aether_virtio_blk_recover() && !aether_virtio_blk_init();
+}
+#endif
 
 bool aether_virtio_blk_test(void) {
     uint8_t expected[512];

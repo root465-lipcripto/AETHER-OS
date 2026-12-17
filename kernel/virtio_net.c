@@ -33,6 +33,10 @@ static uint16_t rx_available;
 static uint16_t tx_last_used;
 static uint16_t tx_available;
 static bool ready, modern;
+static bool quarantined, faulted;
+#if AETHER_TEST_VIRTIO_NET == 2
+static bool inject_timeout, inject_reset_failure;
+#endif
 static unsigned header_size;
 static struct aether_virtio_pci transport;
 static uint8_t device_mac[6];
@@ -156,6 +160,32 @@ static void release_queues(void) {
     rx_queue_size = tx_queue_size = 0;
 }
 
+/* Stop DMA before releasing queues or reusing the static packet buffers. */
+static void stop_device(void) {
+    ready = false;
+    bool stopped = false;
+#if AETHER_TEST_VIRTIO_NET == 2
+    if (inject_reset_failure) {
+        quarantined = true;
+        faulted = false;
+        return;
+    }
+#endif
+    if (modern) stopped = aether_virtio_pci_reset(&transport);
+    else if (io_base) {
+        outb(io_base + 0x12u, 0);
+        for (unsigned i = 0; i < VIRTIO_TIMEOUT && inb(io_base + 0x12u); ++i) { }
+        stopped = inb(io_base + 0x12u) == 0;
+    }
+    if (!stopped) {
+        quarantined = true;
+        faulted = false;
+        return;
+    }
+    release_queues();
+    faulted = true;
+}
+
 static bool read_mac_consistent(void) {
     uint8_t first[6], second[6];
     for (uint32_t attempt = 0; attempt < 8u; ++attempt) {
@@ -176,7 +206,10 @@ static bool read_mac_consistent(void) {
 
 bool aether_virtio_net_init(void) {
     if (ready) return true;
+    if (quarantined) return false;
     ready = false;
+    faulted = false;
+    io_base = 0;
     rx_queue_size = tx_queue_size = 0;
     rx_last_used = rx_available = tx_last_used = tx_available = 0;
     struct aether_pci_device device;
@@ -240,18 +273,18 @@ bool aether_virtio_net_init(void) {
     else outw(io_base + 0x10u, 0);
     return true;
 failed:
-    if (modern) {
-        if (!aether_virtio_pci_reset(&transport)) return false;
-    } else {
-        outb(io_base + 0x12u, 0);
-        for (unsigned i = 0; i < VIRTIO_TIMEOUT && inb(io_base + 0x12u); ++i) { }
-        if (inb(io_base + 0x12u)) return false;
-    }
-    release_queues();
+    stop_device();
     return false;
 }
 
 bool aether_virtio_net_ready(void) { return ready; }
+
+bool aether_virtio_net_recover(void) {
+    if (!faulted || quarantined || ready) return false;
+    bool recovered = aether_virtio_net_init();
+    if (!recovered) faulted = false;
+    return recovered;
+}
 
 bool aether_virtio_net_mac(uint8_t mac_out[6]) {
     if (!ready || !mac_out) return false;
@@ -265,7 +298,7 @@ bool aether_virtio_net_transmit(const void *frame, size_t frame_length) {
     volatile uint16_t *used_index = queue_used_index(tx_queue_physical,
                                                     tx_queue_size);
     if (*used_index != tx_last_used) {
-        ready = false;
+        stop_device();
         return false;
     }
 
@@ -286,23 +319,30 @@ bool aether_virtio_net_transmit(const void *frame, size_t frame_length) {
     *queue_available_index(tx_queue_physical, tx_queue_size) = tx_available;
     if (modern) aether_virtio_pci_notify(&transport, 1);
     else outw(io_base + 0x10u, 1);
+#if AETHER_TEST_VIRTIO_NET == 2
+    if (inject_timeout) {
+        inject_timeout = false;
+        stop_device();
+        return false;
+    }
+#endif
     for (uint32_t spin = 0; spin < VIRTIO_TIMEOUT; ++spin) {
         if (*used_index != tx_last_used) {
             if ((uint16_t)(*used_index - tx_last_used) != 1u) {
-                ready = false;
+                stop_device();
                 return false;
             }
             volatile struct virtq_used_elem *used = queue_used_ring(
                 tx_queue_physical, tx_queue_size);
             if (used[tx_last_used % tx_queue_size].id != 0) {
-                ready = false;
+                stop_device();
                 return false;
             }
             ++tx_last_used;
             return true;
         }
     }
-    ready = false;
+    stop_device();
     return false;
 }
 
@@ -316,13 +356,13 @@ bool aether_virtio_net_receive(void *frame_out, size_t frame_capacity,
         volatile struct virtq_used_elem *used = queue_used_ring(rx_queue_physical,
                                                                 rx_queue_size);
         if ((uint16_t)(*used_index - rx_last_used) > rx_queue_size) {
-            ready = false;
+            stop_device();
             return false;
         }
         struct virtq_used_elem completed = used[rx_last_used % rx_queue_size];
         ++rx_last_used;
         if (completed.id >= rx_queue_size || completed.length > VIRTIO_NET_BUFFER_SIZE) {
-            ready = false;
+            stop_device();
             return false;
         }
         uint16_t id = (uint16_t)completed.id;
@@ -356,6 +396,26 @@ bool aether_virtio_net_receive(void *frame_out, size_t frame_capacity,
     }
     return false;
 }
+
+#if AETHER_TEST_VIRTIO_NET == 2
+bool aether_virtio_net_recovery_test(void) {
+    uint8_t frame[60] = {0};
+    for (unsigned i = 0; i < 6; ++i) frame[i] = 0xff;
+    for (unsigned i = 0; i < 6; ++i) frame[6 + i] = device_mac[i];
+    frame[12] = 0x88;
+    frame[13] = 0xb5;
+    inject_timeout = true;
+    if (aether_virtio_net_transmit(frame, sizeof(frame)) || ready ||
+        !aether_virtio_net_recover()) return false;
+    if (!aether_virtio_net_transmit(frame, sizeof(frame))) return false;
+    uint64_t retained_rx = rx_queue_physical, retained_tx = tx_queue_physical;
+    inject_timeout = inject_reset_failure = true;
+    return !aether_virtio_net_transmit(frame, sizeof(frame)) && !ready && quarantined &&
+           retained_rx && retained_tx && rx_queue_physical == retained_rx &&
+           tx_queue_physical == retained_tx && !aether_virtio_net_recover() &&
+           !aether_virtio_net_init();
+}
+#endif
 
 bool aether_virtio_net_test(void) {
     uint8_t tx_frame[] = {

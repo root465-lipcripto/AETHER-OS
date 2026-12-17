@@ -47,8 +47,11 @@ if [[ "$TEST_BIOS_PADDING" == 1 ]]; then
 elif [[ "$TEST_BIOS_PADDING" != 0 ]]; then
     echo "AETHER_TEST_BIOS_PADDING must be 0 or 1" >&2; exit 1
 fi
-if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 ]]; then
-    echo "AETHER_TEST_VIRTIO_BLK must be 0 or 1" >&2; exit 1
+if [[ "$TEST_VIRTIO_BLK" != 0 && "$TEST_VIRTIO_BLK" != 1 && "$TEST_VIRTIO_BLK" != 2 ]]; then
+    echo "AETHER_TEST_VIRTIO_BLK must be 0, 1 or 2" >&2; exit 1
+fi
+if [[ "$TEST_VIRTIO_NET" != 0 && "$TEST_VIRTIO_NET" != 1 && "$TEST_VIRTIO_NET" != 2 ]]; then
+    echo "AETHER_TEST_VIRTIO_NET must be 0, 1 or 2" >&2; exit 1
 fi
 if [[ "$TEST_AFS_MOUNT" != 0 && "$TEST_AFS_MOUNT" != 1 && "$TEST_AFS_MOUNT" != 2 ]]; then
     echo "AETHER_TEST_AFS_MOUNT must be 0, 1, or 2" >&2; exit 1
@@ -133,11 +136,11 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-virtio-pci.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/virtio_blk.c" \
+    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_BLK="$TEST_VIRTIO_BLK" -c "$ROOT/kernel/virtio_blk.c" \
     -o "$BUILD/kernel-virtio-blk.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/virtio_net.c" \
+    -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_VIRTIO_NET="$TEST_VIRTIO_NET" -c "$ROOT/kernel/virtio_net.c" \
     -o "$BUILD/kernel-virtio-net.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \

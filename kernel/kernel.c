@@ -1119,7 +1119,13 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("IPv6 packet validation self-test: PASS\n");
-#if AETHER_TEST_VIRTIO_NET == 1
+#if AETHER_TEST_VIRTIO_NET == 2
+            if (!aether_virtio_net_init() || !aether_virtio_net_recovery_test()) {
+                serial_puts("AETHER VIRTIO NET RECOVERY FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AETHER VIRTIO NET RECOVERY PASS\n");
+#elif AETHER_TEST_VIRTIO_NET == 1
             if (!aether_virtio_net_init()) {
                 serial_puts("AETHER VIRTIO NET INIT FAILED\n");
                 kernel_halt();
@@ -1208,7 +1214,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
             serial_puts("AFS corrupt-image rejection: PASS\n");
 #endif
 #endif
-#if AETHER_TEST_VIRTIO_BLK == 1
+#if AETHER_TEST_VIRTIO_BLK == 1 || AETHER_TEST_VIRTIO_BLK == 2
             if (!aether_virtio_blk_init()) {
                 serial_puts("AETHER VIRTIO BLK INIT FAILED\n");
                 kernel_halt();
@@ -1221,6 +1227,13 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 kernel_halt();
             }
             serial_puts("VirtIO block sector read/write self-test: PASS\n");
+#if AETHER_TEST_VIRTIO_BLK == 2
+            if (!aether_virtio_blk_recovery_test()) {
+                serial_puts("AETHER VIRTIO BLOCK RECOVERY FAILED\n");
+                kernel_halt();
+            }
+            serial_puts("AETHER VIRTIO BLOCK RECOVERY PASS\n");
+#endif
 #endif
 #if AETHER_TEST_AFS_MOUNT == 0 && AETHER_TEST_VIRTIO_BLK == 0
             bool block_ready = aether_virtio_blk_init();

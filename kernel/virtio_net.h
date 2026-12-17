@@ -9,6 +9,10 @@
 
 bool aether_virtio_net_init(void);
 bool aether_virtio_net_ready(void);
+bool aether_virtio_net_recover(void);
+#if AETHER_TEST_VIRTIO_NET == 2
+bool aether_virtio_net_recovery_test(void);
+#endif
 bool aether_virtio_net_mac(uint8_t mac_out[6]);
 bool aether_virtio_net_transmit(const void *frame, size_t frame_length);
 bool aether_virtio_net_receive(void *frame_out, size_t frame_capacity,

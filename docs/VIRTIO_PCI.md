@@ -30,8 +30,19 @@ features are negotiated. AFS writes require FLUSH. Network uses one RX/TX
 queue pair and negotiates the MAC address. The modern 12-byte network header
 and legacy 10-byte header are handled separately. Mergeable buffers, offloads,
 multiple queue pairs, MSI-X and interrupt-driven operation are not enabled.
-The drivers poll completions. Device reset recovery after a runtime failure
-and physical-device validation remain open.
+The drivers poll completions. On a timeout or an invalid completion they
+reset the device before reclaiming queue memory. If reset is not acknowledged,
+the device and its DMA buffers remain quarantined for the rest of the boot.
+Block requests use a permanent kernel buffer, so a failed request cannot
+leave the device pointing at a caller's stack.
+
+Network syscalls attempt one reinitialization after a successfully stopped
+device. The failed packet is not retransmitted. Storage requests are never
+automatically retried because a write may already have reached the disk.
+An explicit AFS mount reinitializes the block device when necessary and
+revalidates the volume and journal before accepting further writes.
+
+Interrupt-driven operation and physical-device validation remain open.
 
 ## Verification
 
@@ -46,3 +57,12 @@ checks network TX/RX and an IPv6 HTTP exchange against the independent
 socket peer in BIOS and UEFI. The `legacy` and `transitional` interface
 options exercise the other paths. The default is `legacy`. The test uses
 disposable images and a local socket backend.
+
+`make virtio-recovery-qemu-test` injects an unobserved completion after
+submission, then checks reset and reinitialization for block and network
+devices in BIOS and UEFI across all three interfaces. It verifies subsequent
+disk writes on the host and successful network transmission. The injection
+also simulates a reset refusal and checks that queue addresses are retained
+and reinitialization is denied. These test-only injections exercise driver
+decisions on QEMU. They do not reproduce a physical device that refuses to
+reset or a power interruption.

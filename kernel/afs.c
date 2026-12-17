@@ -416,6 +416,10 @@ bool aether_afs_mount(void) {
     mounted = false;
     mounted_blocks = 0;
     mounted_bitmap_blocks = 0;
+    /* A new mount revalidates the journal after a device reset. Never retry
+       an interrupted filesystem write in place. */
+    if (!aether_virtio_blk_sector_count() && !aether_virtio_blk_recover())
+        return false;
     uint64_t device_sectors = aether_virtio_blk_sector_count();
     if (device_sectors < 256u * AFS_SECTORS_PER_BLOCK ||
         device_sectors % AFS_SECTORS_PER_BLOCK != 0) return false;

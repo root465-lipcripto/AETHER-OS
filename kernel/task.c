@@ -1519,7 +1519,7 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_NET_GET_MAC: {
         if (!current->network_right) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
-        } else if (!aether_virtio_net_ready()) {
+        } else if (!aether_virtio_net_ready() && !aether_virtio_net_recover()) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
         } else if (!user_range(current, frame->rdi, 6u, true)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
@@ -1539,7 +1539,7 @@ struct aether_exception_frame *aether_task_dispatch(
         uint64_t length = frame->rsi;
         if (!current->network_right) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
-        } else if (!aether_virtio_net_ready()) {
+        } else if (!aether_virtio_net_ready() && !aether_virtio_net_recover()) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
         } else if (length < AETHER_ETHERNET_HEADER_SIZE) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
@@ -1559,7 +1559,7 @@ struct aether_exception_frame *aether_task_dispatch(
         uint64_t capacity = frame->rsi;
         if (!current->network_right) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
-        } else if (!aether_virtio_net_ready()) {
+        } else if (!aether_virtio_net_ready() && !aether_virtio_net_recover()) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
         } else if (capacity > AETHER_SYSCALL_MAX_NET_FRAME) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;

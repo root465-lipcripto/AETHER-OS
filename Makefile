@@ -20,6 +20,10 @@ desktop-image: uefi-build
 virtio-pci-qemu-test: uefi-build
 	python3 scripts/test-virtio-pci-qemu.py
 
+.PHONY: virtio-recovery-qemu-test
+virtio-recovery-qemu-test:
+	python3 scripts/test-virtio-recovery.py
+
 .PHONY: virtio-pci-net-qemu-test
 virtio-pci-net-qemu-test:
 	python3 scripts/test-virtio-net.py --interface legacy --http --firmware both
