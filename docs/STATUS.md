@@ -541,3 +541,12 @@ wakeups, polling fallback, independent task execution, competing readers,
 write invalidation and cancellation. Metadata lookups, writes, flushes
 and kernel-only reads still hold the kernel lock while waiting. Physical
 devices remain untested.
+
+## 2026-12-17 — Boot failure records
+
+BIOS and UEFI loaders now emit stable hexadecimal failure codes to the
+console and QEMU debug port. BIOS disk, CPU, header and checksum failures and
+UEFI header, checksum, empty and missing files were checked in QEMU. The
+UEFI build also corrects signed section relocation addends when converting
+ELF objects to PE. Allocation, memory-map and exit failure codes have not been
+tested with injected firmware failures. See [Boot failure records](BOOT_FAILURES.md).

@@ -81,8 +81,13 @@ for (offset, target), (relocation, raw_ptr) in zip(elf_relocations, coff_relocat
     for section in section_symbols:
         if target.startswith(section):
             symbol_index = section_symbols[section]
-            addend_match = re.search(r"\+0x([0-9a-f]+)", target)
-            addend = (int(addend_match.group(1), 16) if addend_match else 0) + 4
+            addend_match = re.search(r"([+-])0x([0-9a-f]+)", target)
+            elf_addend = 0
+            if addend_match:
+                elf_addend = int(addend_match.group(2), 16)
+                if addend_match.group(1) == "-":
+                    elf_addend = -elf_addend
+            addend = elf_addend + 4
             struct.pack_into("<I", b, relocation + 4, symbol_index)
             struct.pack_into("<i", b, raw_ptr + offset, addend)
             matched_section = True

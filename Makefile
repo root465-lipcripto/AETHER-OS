@@ -59,6 +59,10 @@ qemu-test: build
 	./scripts/test-e820-truncation.sh
 	python3 ./scripts/test-bios-large-kernel.py
 
+.PHONY: boot-failure-test
+boot-failure-test:
+	python3 ./scripts/test-boot-failures.py
+
 e820-test:
 	./scripts/test-e820-truncation.sh
 

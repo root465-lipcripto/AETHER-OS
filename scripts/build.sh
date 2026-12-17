@@ -29,7 +29,8 @@ for tool in as ld objcopy; do
 done
 command -v gcc >/dev/null 2>&1 || { echo "missing required tool: gcc" >&2; exit 1; }
 
-as --32 --defsym PAYLOAD_SECTORS="$PAYLOAD_SECTORS" -o "$BUILD/boot.o" "$ROOT/boot/boot.S"
+gcc -E -P -x assembler-with-cpp "$ROOT/boot/boot.S" -o "$BUILD/boot.s"
+as --32 --defsym PAYLOAD_SECTORS="$PAYLOAD_SECTORS" -o "$BUILD/boot.o" "$BUILD/boot.s"
 ld -m elf_i386 -T "$ROOT/boot/boot.ld" --oformat binary -o "$BUILD/boot.bin" "$BUILD/boot.o"
 boot_size=$(stat -c %s "$BUILD/boot.bin")
 if [[ "$boot_size" -ne 512 ]]; then
@@ -204,6 +205,7 @@ stage2_test_symbols=()
 if [[ "$TEST_E820_TRUNCATED" == 1 ]]; then
     stage2_test_symbols+=(--defsym AETHER_TEST_E820_TRUNCATED=1)
 fi
+gcc -E -P -x assembler-with-cpp "$ROOT/boot/stage2.S" -o "$BUILD/stage2.s"
 as --32 "${stage2_test_symbols[@]}" --defsym KERNEL_SIZE="$kernel_size" \
     --defsym KERNEL_PAYLOAD_PHYS="$((0x8000 + KERNEL_PAYLOAD_OFFSET))" \
     --defsym KERNEL_PAYLOAD_SEGMENT="$((0x800 + KERNEL_PAYLOAD_OFFSET / 16))" \
@@ -211,7 +213,7 @@ as --32 "${stage2_test_symbols[@]}" --defsym KERNEL_SIZE="$kernel_size" \
     --defsym KERNEL_HEADER_OFFSET="$((kernel_header_offset % 16))" \
     --defsym KERNEL_HEADER_FILE_OFFSET="$kernel_header_offset" \
     --defsym KERNEL_MEMORY_SIZE="$kernel_memory_size" \
-    -o "$BUILD/stage2.o" "$ROOT/boot/stage2.S"
+    -o "$BUILD/stage2.o" "$BUILD/stage2.s"
 ld -m elf_i386 -T "$ROOT/boot/stage2.ld" --oformat binary -o "$BUILD/stage2.raw" "$BUILD/stage2.o"
 stage2_size=$(stat -c %s "$BUILD/stage2.raw")
 if [[ "$stage2_size" -gt "$STAGE2_CAPACITY" ]]; then

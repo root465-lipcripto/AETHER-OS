@@ -1,4 +1,5 @@
 /* AetherBoot stage 2: establish long mode and transfer to the embedded kernel. */
+#include "failure_codes.h"
 .code16
 .section .text
 .global _start
@@ -14,29 +15,31 @@ _start:
     movw $KERNEL_HEADER_SEGMENT, %ax
     movw %ax, %es
     cmpl $0x48544541, %es:KERNEL_HEADER_OFFSET
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0x4e52454b, %es:(KERNEL_HEADER_OFFSET + 4)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $1, %es:(KERNEL_HEADER_OFFSET + 8)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $56, %es:(KERNEL_HEADER_OFFSET + 12)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $1, %es:(KERNEL_HEADER_OFFSET + 16)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0, %es:(KERNEL_HEADER_OFFSET + 20)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $KERNEL_SIZE, %es:(KERNEL_HEADER_OFFSET + 24)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0, %es:(KERNEL_HEADER_OFFSET + 28)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $KERNEL_MEMORY_SIZE, %es:(KERNEL_HEADER_OFFSET + 32)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0, %es:(KERNEL_HEADER_OFFSET + 36)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0, %es:(KERNEL_HEADER_OFFSET + 40)
-    jne bad_kernel_data
+    jne bad_kernel_header
     cmpl $0, %es:(KERNEL_HEADER_OFFSET + 44)
-    jne bad_kernel_data
+    jne bad_kernel_header
+    cmpl $0, %es:(KERNEL_HEADER_OFFSET + 52)
+    jne bad_kernel_header
 
     /* FNV-1a catches accidental payload damage; the hash field is treated as zero. */
     movl $0x811c9dc5, %eax
@@ -68,7 +71,7 @@ hash_kernel_advance:
     movw $KERNEL_HEADER_SEGMENT, %bx
     movw %bx, %es
     cmpl %es:(KERNEL_HEADER_OFFSET + 48), %eax
-    jne bad_kernel_data
+    jne bad_kernel_checksum
 
     /* Collect a bounded E820 map in low memory for the kernel. */
     xorw %ax, %ax
@@ -178,8 +181,11 @@ map_loop:
 unsupported_cpu:
     movw $cpu_error_text, %si
     jmp print_error
-bad_kernel_data:
+bad_kernel_header:
     movw $kernel_error_text, %si
+    jmp print_error
+bad_kernel_checksum:
+    movw $checksum_error_text, %si
 print_error:
     lodsb
     testb %al, %al
@@ -228,5 +234,12 @@ gdt_end:
 gdt_descriptor:
     .word gdt_end - gdt - 1
     .long gdt
-kernel_error_text: .asciz "AetherBoot: kernel image invalid or damaged"
-cpu_error_text: .asciz "AetherBoot: CPU lacks long mode, PAE, or 2 MiB pages"
+kernel_error_text:
+    .ascii "AetherBoot: kernel image invalid or damaged\r\nAETHER BOOT ERROR code="
+    .asciz AETHER_BOOT_STRINGIFY(AETHER_BOOT_HEADER)
+checksum_error_text:
+    .ascii "AetherBoot: kernel image invalid or damaged\r\nAETHER BOOT ERROR code="
+    .asciz AETHER_BOOT_STRINGIFY(AETHER_BOOT_CHECKSUM)
+cpu_error_text:
+    .ascii "AetherBoot: CPU lacks long mode, PAE, or 2 MiB pages\r\nAETHER BOOT ERROR code="
+    .asciz AETHER_BOOT_STRINGIFY(AETHER_BOOT_CPU)

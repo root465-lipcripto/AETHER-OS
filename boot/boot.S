@@ -1,4 +1,5 @@
 /* AetherBoot stage 1: BIOS-compatible disk bootstrap. */
+#include "failure_codes.h"
 .code16
 .section .text
 .global _start
@@ -43,6 +44,7 @@ print_error:
     lodsb
     testb %al, %al
     jz halt
+    outb %al, $0xe9
     movb $0x0e, %ah
     int $0x10
     jmp print_error
@@ -60,7 +62,9 @@ dap:
  dap_lba: .quad 0
 boot_drive: .byte 0
 remaining_chunks: .word 0
-error_text: .asciz "AetherBoot: stage2 read failed"
+error_text:
+    .ascii "AetherBoot: stage2 read failed\r\nAETHER BOOT ERROR code="
+    .asciz AETHER_BOOT_STRINGIFY(AETHER_BOOT_DISK)
 
 .org 510
 .word 0xaa55

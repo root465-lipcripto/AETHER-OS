@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Check stable boot failure records with disposable QEMU images."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build/boot-failures"
+QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
+CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
+CODE = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
+VARS = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
+
+
+def observe(work, name, image, code, uefi=False, cpu=None):
+    debug = work / (name + ".debug")
+    serial = work / (name + ".serial")
+    debug.touch()
+    command = [QEMU, "-machine", "q35" if uefi else "pc", "-cpu", cpu or CPU,
+               "-m", "256M", "-display", "none", "-serial", "stdio", "-monitor", "none",
+               "-debugcon", f"file:{debug}", "-global", "isa-debugcon.iobase=0xe9",
+               "-no-reboot", "-no-shutdown"]
+    if uefi:
+        variable = work / (name + ".vars")
+        variable.write_bytes(Path(VARS).read_bytes())
+        command += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={CODE}",
+                    "-drive", f"if=pflash,unit=1,format=raw,file={variable}"]
+    command += ["-drive", f"if=ide,format=raw,file={image}"]
+    with serial.open("wb") as log:
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 15
+            expected = f"AETHER BOOT ERROR code=0x{code:02x}".encode()
+            while time.monotonic() < deadline and process.poll() is None:
+                if expected in debug.read_bytes():
+                    if b"AETHER OS BOOT OK" in serial.read_bytes():
+                        raise AssertionError(f"{name}: entered kernel after failure")
+                    print(f"{name}: {expected.decode()}", flush=True)
+                    return
+                time.sleep(0.05)
+            raise AssertionError(f"{name}: missing {expected!r}; debug={debug.read_bytes()[-1000:]!r}, "
+                                 f"serial={serial.read_bytes()[-1000:]!r}")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def main():
+    BUILD.mkdir(parents=True, exist_ok=True)
+    subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True,
+                   env=dict(os.environ, AETHER_BUILD_DIR=str(BUILD)), stdout=subprocess.DEVNULL)
+    header = int((BUILD / "kernel-layout.txt").read_text().split()[0])
+    payload = int((BUILD / "kernel-payload-offset.txt").read_text())
+    kernel = (BUILD / "kernel.bin").read_bytes()
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp)
+        original = (BUILD / "AETHER.img").read_bytes()
+        for name, offset, code in (("header", header, 3), ("checksum", header + 56, 4)):
+            disk = work / ("bios-" + name + ".img")
+            data = bytearray(original)
+            data[512 + payload + offset] ^= 1
+            disk.write_bytes(data)
+            observe(work, "bios-" + name, disk, code)
+        truncated = work / "bios-disk.img"
+        truncated.write_bytes(original[:512])
+        observe(work, "bios-disk", truncated, 1)
+        observe(work, "bios-cpu", BUILD / "AETHER.img", 2, cpu="qemu64,-lm")
+        for name, offset, code in (("header", header, 3), ("checksum", header + 56, 4)):
+            disk = work / ("uefi-" + name + ".img")
+            disk.write_bytes((BUILD / "AETHER-UEFI.img").read_bytes())
+            source = work / "kernel.bin"
+            data = bytearray(kernel)
+            data[offset] ^= 1
+            source.write_bytes(data)
+            subprocess.run(["mcopy", "-o", "-i", disk, source, "::/AETHER/KERNEL.BIN"], check=True)
+            observe(work, "uefi-" + name, disk, code, uefi=True)
+        disk = work / "uefi-empty.img"
+        disk.write_bytes((BUILD / "AETHER-UEFI.img").read_bytes())
+        source = work / "empty.bin"
+        source.touch()
+        subprocess.run(["mcopy", "-o", "-i", disk, source, "::/AETHER/KERNEL.BIN"], check=True)
+        observe(work, "uefi-empty", disk, 3, uefi=True)
+        subprocess.run(["mdel", "-i", disk, "::/AETHER/KERNEL.BIN"], check=True)
+        observe(work, "uefi-missing", disk, 8, uefi=True)
+
+
+if __name__ == "__main__":
+    main()

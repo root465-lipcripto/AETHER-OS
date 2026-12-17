@@ -25,7 +25,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Pass a versioned boot-information structure.
 - [x] Obtain, preserve, validate, and report conventional-memory descriptors from the UEFI memory map.
 - [x] Report firmware mode and CPU vendor over serial.
-- [ ] Define stable machine-readable boot failure codes.
+- [x] Define stable machine-readable boot failure codes. See [Boot failure records](BOOT_FAILURES.md) for tested cases and remaining coverage.
 - [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
 - Keep a BIOS image only if it remains useful for compatibility and testing.
 
