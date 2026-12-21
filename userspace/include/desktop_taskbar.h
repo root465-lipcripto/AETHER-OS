@@ -47,7 +47,7 @@ static inline uint32_t aether_bar_text_pixel(int x, int y, int left, int top,
         ? UINT32_C(0xffe6f1fa) : 0;
 }
 static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
-                                       unsigned active_mask, unsigned focused,
+                                       unsigned active_mask, unsigned minimized_mask, unsigned focused,
                                        const char titles[4][17], const char clock[6]) {
     if (menu && aether_menu_contains(x, y)) {
         if (x == AETHER_MENU_LEFT || x == AETHER_MENU_RIGHT - 1 ||
@@ -85,7 +85,10 @@ static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
     if (slot >= 0 && (active_mask & (1u << slot))) {
         int left = AETHER_BAR_BUTTON_LEFT + slot * AETHER_BAR_BUTTON_WIDTH;
         if (y >= 375 && y < 396) {
-            color = focused == (unsigned)slot ? 0xff245574u : 0xff1a3549u;
+            color = focused == (unsigned)slot ? 0xff245574u :
+                    (minimized_mask & (1u << slot)) ? 0xff152a3bu : 0xff1a3549u;
+            if ((minimized_mask & (1u << slot)) && y == 395 && x >= left + 6 && x < left + 18)
+                return 0xff7893a8u;
             if (focused == (unsigned)slot && y == 395) return 0xff80d6f4u;
             uint32_t text = aether_bar_text_pixel(x, y, left + 6, 380, titles[slot], 2);
             if (text) return text;

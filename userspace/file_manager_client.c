@@ -422,13 +422,15 @@ int64_t aether_main(void) {
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 3;
-        if (event.type == AETHER_WINDOW_EVENT_KEY) {
-            uint32_t key = event.code;
-            if (deleting) {
+        if (event.type == AETHER_WINDOW_EVENT_KEY ||
+            event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) {
+            bool close_requested = event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST;
+            uint32_t key = close_requested ? 'q' : event.code;
+            if (deleting && !close_requested) {
                 if (!delete_key(key)) return 13;
                 continue;
             }
-            if (renaming) {
+            if (renaming && !close_requested) {
                 if (!rename_key(key)) return 12;
                 continue;
             }

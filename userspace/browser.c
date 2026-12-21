@@ -345,9 +345,11 @@ int64_t aether_main(void) {
             width=event.code&0xffffu; height=event.code>>16;
             if (!width || !height || width>W || height>H || !relayout()) return 4;
             redraw=true;
-        } else if (event.type==AETHER_WINDOW_EVENT_KEY) {
-            uint32_t key=event.code;
-            if (editing) {
+        } else if (event.type==AETHER_WINDOW_EVENT_KEY ||
+                   event.type==AETHER_WINDOW_EVENT_CLOSE_REQUEST) {
+            bool close_requested=event.type==AETHER_WINDOW_EVENT_CLOSE_REQUEST;
+            uint32_t key=close_requested ? 'q' : event.code;
+            if (editing && !close_requested) {
                 if (key==27) { editing=false; status_line="Address cancelled"; }
                 else if (key=='\r' || key=='\n') { editing=false; (void)navigate(address_input,true); }
                 else if ((key==8 || key==127) && input_length) address_input[--input_length]=0;

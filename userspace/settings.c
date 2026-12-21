@@ -69,7 +69,8 @@ int64_t aether_main(void) {
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 4;
-        if (event.type != AETHER_WINDOW_EVENT_KEY) continue;
+        if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) event.code = 'q';
+        else if (event.type != AETHER_WINDOW_EVENT_KEY) continue;
         if (event.code >= '1' && event.code <= '3') {
             selected = event.code - '1';
             if (!draw(selected == saved && motion == saved_motion ? "CURRENT SETTINGS" : "S SAVE Q CLOSE")) return 5;

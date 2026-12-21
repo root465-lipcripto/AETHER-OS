@@ -38,6 +38,10 @@ int64_t aether_main(void) {
     while (!mouse_move_received || !mouse_click_received || !key_received) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 5;
+        if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) {
+            (void)aether_window_client_close(&client, window, &reply);
+            return 0;
+        }
         if (event.type == AETHER_WINDOW_EVENT_FOCUS &&
             event.code == AETHER_WINDOW_FOCUS_GAINED) {
             currently_focused = true;

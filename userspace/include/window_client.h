@@ -23,7 +23,8 @@ static inline bool aether_window_client_event_type(uint32_t type) {
     return type == AETHER_WINDOW_EVENT_KEY ||
            type == AETHER_WINDOW_EVENT_MOUSE ||
            type == AETHER_WINDOW_EVENT_FOCUS ||
-           type == AETHER_WINDOW_EVENT_RESIZE;
+           type == AETHER_WINDOW_EVENT_RESIZE ||
+           type == AETHER_WINDOW_EVENT_CLOSE_REQUEST;
 }
 
 static inline bool aether_window_client_queue_event(

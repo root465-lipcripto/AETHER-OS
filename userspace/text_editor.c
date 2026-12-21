@@ -161,6 +161,19 @@ int aether_main(void) {
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 5;
+        if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) {
+            if (buffer.dirty && !confirm_quit) {
+                navigation = true;
+                confirm_quit = true;
+                if (!footer("Q DISCARD CHANGES")) return 6;
+                aether_write("AETHER EDITOR CLOSE CONFIRMATION REQUIRED\n",
+                    sizeof("AETHER EDITOR CLOSE CONFIRMATION REQUIRED\n") - 1);
+                continue;
+            }
+            if (!aether_window_client_close(&client, window, &reply)) return 7;
+            aether_write("AETHER EDITOR CLOSED\n", sizeof("AETHER EDITOR CLOSED\n") - 1);
+            return 0;
+        }
         if (event.type != AETHER_WINDOW_EVENT_KEY) continue;
         uint32_t key = event.code;
         if (key == '\t') {

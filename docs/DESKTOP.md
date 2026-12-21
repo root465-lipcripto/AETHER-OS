@@ -12,7 +12,10 @@ center-cropped to the logical aspect ratio and indexed to 256 colors.
 The bottom bar contains the AETHER launcher, a button for each open
 window and a UTC clock. Click AETHER to open the launcher, then select
 Files, Settings or Editor. Click a window button to bring that window
-forward. Click outside the launcher to dismiss it. The bar reserves
+forward. Click the focused window’s button again to minimize it. Click a
+minimized button to restore the window. The dash at the right of a window
+title bar also minimizes it. The adjacent X sends a close request to
+the application. Click outside the launcher to dismiss it. The bar reserves
 space below the window work area.
 
 ![Launcher open in QEMU](assets/aether-launcher.png)
@@ -23,7 +26,15 @@ Files opens the [file manager](FILE_MANAGER.md), Settings opens desktop
 settings, and Editor opens `notes.txt`. The F1, F2 and F3 shortcuts
 remain available. Applications can set a short window title. The
 compositor checks window ownership before accepting a title change.
-The current bar supports four window slots. The clock uses the kernel
+The editor asks for confirmation before discarding unsaved changes.
+Press Q after the prompt to discard them, or save with the usual editor
+commands. The application decides when to close its window.
+
+Minimized windows retain their content and continue running. They do not
+receive keyboard or pointer input. Focus moves to the topmost visible window
+when a window is minimized. The bar supports four window slots, including
+minimized windows. Title-bar controls appear on windows at least 32 pixels
+wide for minimize and 48 pixels wide for close. The clock uses the kernel
 RTC in UTC and displays dashes when the RTC is unavailable.
 
 ## Icons and settings
@@ -73,7 +84,8 @@ Normal system builds use the checked-in assets and need no image tools.
 `make desktop-test` checks settings, icon behavior, taskbar hit testing,
 and the native wallpaper decoder against every indexed pixel.
 `make desktop-image-qemu-test` checks actual wallpaper pixels, icon
-hover and launches, the launcher and taskbar window switching in OVMF.
+hover and launches, the launcher, taskbar switching, minimize and restore, title-bar close,
+and the editor’s unsaved-change confirmation in OVMF. The system-disk variant also exercises BIOS/VBE.
 `make uefi-compositor-service-test` exercises window composition,
 focus, input, application behavior and saved settings across reboot.
 `make desktop-art-qemu-test` checks imported transparent animated art.

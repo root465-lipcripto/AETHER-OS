@@ -190,13 +190,49 @@ def main():
                         wait_color(200, 376, (36, 85, 116))
                         wait_color(315, 376, (26, 53, 73))
                         save_capture("aether-taskbar-windows")
-                        key("q")
+                        # Clicking the focused task minimizes it and restores focus
+                        # to the next visible window. Clicking again restores it.
+                        click()
+                        wait_color(200, 376, (21, 42, 59))
+                        wait_color(315, 376, (36, 85, 116))
+                        wait_color(45, 42, (40, 90, 156))
+                        save_capture("aether-taskbar-minimized")
+                        click()
+                        wait_color(200, 376, (36, 85, 116))
+                        wait_color(115, 82, (40, 90, 156))
+                        # The title-bar control also minimizes the window.
+                        for dx, dy in ((98, -100), (0, -100), (0, -94)):
+                            move(dx, dy)
+                        click()
+                        wait_color(200, 376, (21, 42, 59))
+                        wait_color(45, 42, (40, 90, 156))
+                        for dx, dy in ((-98, 100), (0, 100), (0, 94)):
+                            move(dx, dy)
+                        click()
+                        wait_color(200, 376, (36, 85, 116))
+                        # Close Settings through its title-bar control.
+                        for dx, dy in ((114, -100), (0, -100), (0, -94)):
+                            move(dx, dy)
+                        click()
                         wait_for(b"AETHER SETTINGS CLOSED", 4)
+                        wait_color(45, 42, (40, 90, 156))
                         key("q")
                         wait_for(b"AETHER FILE MANAGER CLOSED", 4)
+                        # Unsaved editor content requires confirmation before closing.
+                        key("f3")
+                        wait_for(b"AETHER EDITOR READY", 3)
+                        key("a")
+                        time.sleep(0.3)
+                        # Editor frame begins at (80, 60), close button near (194, 70).
+                        for dx, dy in ((-30, -21), (0, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_for(b"AETHER EDITOR CLOSE CONFIRMATION REQUIRED")
+                        key("q")
+                        wait_for(b"AETHER EDITOR CLOSED", 3)
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
-                print(f"{firmware}: icon hover, mouse and keyboard launches verified from the {source}")
+                print(f"{firmware}: icon hover, launches, taskbar and window controls verified from the {source}")
             finally:
                 process.terminate()
                 try:

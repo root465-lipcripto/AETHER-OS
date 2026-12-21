@@ -68,6 +68,8 @@ struct user_window {
     bool bitmap_dirty;
     uint64_t z_order;
     bool focused;
+    bool minimized;
+    bool close_requested;
     bool focus_dirty;
     uint32_t active;
     char title[AETHER_WINDOW_TITLE_MAX + 1u];
@@ -214,7 +216,7 @@ static int hit_test(int32_t x, int32_t y) {
     uint64_t highest = 0;
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
         const struct user_window *window = &windows[slot];
-        if (!window->active || x < window->x || y < window->y ||
+        if (!window->active || window->minimized || x < window->x || y < window->y ||
             x >= window->x + (int32_t)frame_width(window) ||
             y >= window->y + (int32_t)frame_height(window)) continue;
         if (found < 0 || window->z_order > highest) {
@@ -229,13 +231,65 @@ static uint32_t topmost_window(void) {
     uint32_t found = NO_WINDOW;
     uint64_t highest = 0;
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
-        if (windows[slot].active &&
+        if (windows[slot].active && !windows[slot].minimized &&
             (found == NO_WINDOW || windows[slot].z_order > highest)) {
             found = slot;
             highest = windows[slot].z_order;
         }
     }
     return found;
+}
+
+/* The title-bar control is omitted on very narrow client windows. */
+static bool in_close_button(const struct user_window *window, int32_t x, int32_t y) {
+    return window->width >= 48u && in_titlebar(window, x, y) &&
+           x >= window->x + (int32_t)frame_width(window) - 16 &&
+           x < window->x + (int32_t)frame_width(window) - 1;
+}
+
+static bool in_minimize_button(const struct user_window *window, int32_t x, int32_t y) {
+    int32_t right = window->x + (int32_t)frame_width(window);
+    int32_t inset = window->width >= 48u ? 32 : 16;
+    return window->width >= 32u && in_titlebar(window, x, y) &&
+           x >= right - inset && x < right - inset + 15;
+}
+
+static struct repaint_rect window_damage(const struct user_window *window) {
+    return (struct repaint_rect){window->x, window->y,
+        (int64_t)window->x + frame_width(window),
+        (int64_t)window->y + frame_height(window)};
+}
+
+static void minimize_window(uint32_t slot) {
+    struct user_window *window = &windows[slot];
+    if (!window->active || window->minimized) return;
+    window->minimized = true;
+    bar_dirty = true;
+    if (drag_window == slot) drag_window = NO_WINDOW;
+    if (resize_window == slot) resize_window = NO_WINDOW;
+    struct repaint_rect damage[2] = {window_damage(window)};
+    size_t count = 1;
+    if (focused_window == slot) {
+        set_focus(topmost_window());
+        if (focused_window < AETHER_WINDOW_MAX_COUNT)
+            damage[count++] = window_damage(&windows[focused_window]);
+    }
+    (void)repaint_regions(damage, count);
+}
+
+static void activate_window(uint32_t slot) {
+    struct user_window *window = &windows[slot];
+    if (!window->active) return;
+    uint32_t previous = focused_window;
+    window->minimized = false;
+    window->z_order = ++next_z_order;
+    set_focus(slot);
+    bar_dirty = true;
+    struct repaint_rect damage[2] = {window_damage(window)};
+    size_t count = 1;
+    if (previous < AETHER_WINDOW_MAX_COUNT && previous != slot && windows[previous].active)
+        damage[count++] = window_damage(&windows[previous]);
+    (void)repaint_regions(damage, count);
 }
 
 static bool queue_event(uint64_t receiver,
@@ -298,7 +352,20 @@ static void close_exited_clients(void) {
 static void flush_events(void) {
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
         struct user_window *window = &windows[slot];
-        if (!window->active || !window->focus_dirty) continue;
+        if (!window->active) continue;
+        if (window->close_requested) {
+            struct aether_window_event close = {
+                .type = AETHER_WINDOW_EVENT_CLOSE_REQUEST,
+                .version = AETHER_WINDOW_PROTOCOL_VERSION,
+                .window = slot,
+            };
+            int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, window->owner,
+                (uintptr_t)&close, sizeof(close));
+            if (sent == (int64_t)sizeof(close)) window->close_requested = false;
+            else if (sent == -(int64_t)AETHER_EAGAIN) return;
+            else { close_owner_windows(window->owner); return; }
+        }
+        if (!window->focus_dirty) continue;
         struct aether_window_event event = {
             .type = AETHER_WINDOW_EVENT_FOCUS,
             .version = AETHER_WINDOW_PROTOCOL_VERSION,
@@ -403,16 +470,10 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
             } else if (over_bar) {
                 int slot = aether_bar_window_at(pointer_x, pointer_y);
                 if (slot >= 0 && windows[slot].active) {
-                    uint32_t previous = focused_window;
-                    set_focus((uint32_t)slot);
-                    windows[slot].z_order = ++next_z_order;
-                    if (previous < AETHER_WINDOW_MAX_COUNT && windows[previous].active)
-                        (void)repaint(windows[previous].x, windows[previous].y,
-                            (int64_t)windows[previous].x + frame_width(&windows[previous]),
-                            (int64_t)windows[previous].y + frame_height(&windows[previous]));
-                    (void)repaint(windows[slot].x, windows[slot].y,
-                        (int64_t)windows[slot].x + frame_width(&windows[slot]),
-                        (int64_t)windows[slot].y + frame_height(&windows[slot]));
+                    if (focused_window == (uint32_t)slot && !windows[slot].minimized)
+                        minimize_window((uint32_t)slot);
+                    else
+                        activate_window((uint32_t)slot);
                 }
                 if (menu_open) { menu_open = false; bar_dirty = true; }
             } else if (menu_open && !over_menu) {
@@ -431,6 +492,30 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
     if (left_pressed && target < 0 && controller && pending_launch < 0) {
         int icon = aether_desktop_icon_at(pointer_x, pointer_y);
         if (icon >= 0) pending_launch = icon;
+    }
+    if (left_pressed && target >= 0 &&
+        in_close_button(&windows[target], pointer_x, pointer_y)) {
+        activate_window((uint32_t)target);
+        windows[target].close_requested = true;
+        bar_capture = true;
+        damage[damage_count++] = (struct repaint_rect){old_x, old_y,
+            (int64_t)old_x + CURSOR_WIDTH, (int64_t)old_y + CURSOR_HEIGHT};
+        damage[damage_count++] = (struct repaint_rect){pointer_x, pointer_y,
+            (int64_t)pointer_x + CURSOR_WIDTH, (int64_t)pointer_y + CURSOR_HEIGHT};
+        (void)repaint_regions(damage, damage_count);
+        return;
+    }
+    if (left_pressed && target >= 0 &&
+        in_minimize_button(&windows[target], pointer_x, pointer_y)) {
+        minimize_window((uint32_t)target);
+        /* Consume the matching release so it cannot reach another client. */
+        bar_capture = true;
+        damage[damage_count++] = (struct repaint_rect){old_x, old_y,
+            (int64_t)old_x + CURSOR_WIDTH, (int64_t)old_y + CURSOR_HEIGHT};
+        damage[damage_count++] = (struct repaint_rect){pointer_x, pointer_y,
+            (int64_t)pointer_x + CURSOR_WIDTH, (int64_t)pointer_y + CURSOR_HEIGHT};
+        (void)repaint_regions(damage, damage_count);
+        return;
     }
     if (left_pressed && target >= 0) {
         uint32_t previous_focus = focused_window;
@@ -630,8 +715,22 @@ static bool repaint_region(struct repaint_rect region,
                                (int32_t)AETHER_WINDOW_TITLEBAR_HEIGHT) {
                         pixel = window->focused ? UINT32_C(0xff285a9c) :
                                                   UINT32_C(0xff424b57);
-                        uint32_t text = aether_bar_text_pixel((int)x, (int)y,
-                            window->x + 8, window->y + 3, window->title, 2);
+                        uint32_t text = 0;
+                        if (window->width < 32u ||
+                            x < (int64_t)window->x + frame_width(window) - (window->width >= 48u ? 32 : 16))
+                            text = aether_bar_text_pixel((int)x, (int)y,
+                                window->x + 8, window->y + 3, window->title, 2);
+                        if (window->width >= 32u) {
+                            int64_t bx = x - ((int64_t)window->x + frame_width(window) - (window->width >= 48u ? 29 : 13));
+                            int64_t by = y - window->y;
+                            if (bx >= 0 && bx < 8 && by == 11) text = UINT32_C(0xffe6f1fa);
+                            if (window->width >= 48u) {
+                                int64_t cx = x - ((int64_t)window->x + frame_width(window) - 13);
+                                int64_t cy = by - 5;
+                                if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8 &&
+                                    (cx == cy || cx + cy == 7)) text = UINT32_C(0xffe6f1fa);
+                            }
+                        }
                         if (text) pixel = text;
                     } else {
                         uint32_t client_x = (uint32_t)(x - window->x) -
@@ -652,11 +751,13 @@ static bool repaint_region(struct repaint_rect region,
                     }
                 }
                 if (y >= AETHER_MENU_TOP) {
-                    uint32_t active_mask = 0;
-                    for (unsigned slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot)
+                    uint32_t active_mask = 0, minimized_mask = 0;
+                    for (unsigned slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
                         if (windows[slot].active) active_mask |= 1u << slot;
+                        if (windows[slot].active && windows[slot].minimized) minimized_mask |= 1u << slot;
+                    }
                     uint32_t bar = aether_bar_pixel((int)x, (int)y, menu_open, menu_hover,
-                        active_mask, focused_window, titles, bar_clock);
+                        active_mask, minimized_mask, focused_window, titles, bar_clock);
                     if (bar) pixel = bar;
                 }
                 int64_t cursor_column = x - pointer_x;
@@ -730,7 +831,7 @@ static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
     uint32_t layers[AETHER_WINDOW_MAX_COUNT];
     uint32_t layer_count = 0;
     for (uint32_t slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot) {
-        if (!windows[slot].active) continue;
+        if (!windows[slot].active || windows[slot].minimized) continue;
         uint32_t position = layer_count;
         while (position > 0 &&
                windows[layers[position - 1u]].z_order > windows[slot].z_order) {
@@ -854,6 +955,8 @@ static int64_t handle_request(uint64_t sender,
             window->height = request->height;
             window->z_order = ++next_z_order;
             window->focused = false;
+            window->minimized = false;
+            window->close_requested = false;
             window->focus_dirty = false;
             window->active = 1;
             if (!window->large_pixels)
