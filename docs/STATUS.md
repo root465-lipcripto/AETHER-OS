@@ -674,3 +674,11 @@ UEFI/GOP on the GPT disk. Browser and file rename/delete regressions
 also passed. Screenshots in [Desktop](DESKTOP.md) come from QEMU.
 Physical display and input compatibility remain unverified. The supplied
 wallpaper's redistribution rights have not been verified.
+
+
+## 2026-12-21 — Web desktop entry
+
+A fourth original icon opens AETHER Web from the desktop and launcher.
+F4 opens the same application. The launcher continues to delegate through
+the shell's fixed browser launch path. The wallpaper importer can reproduce
+the checked-in crop from the supplied source image.

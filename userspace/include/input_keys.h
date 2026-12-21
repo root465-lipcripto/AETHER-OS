@@ -5,5 +5,6 @@
 #define AETHER_KEY_F1 0x81u
 #define AETHER_KEY_F2 0x82u
 #define AETHER_KEY_F3 0x83u
+#define AETHER_KEY_F4 0x84u
 
 #endif

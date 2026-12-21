@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile a 640x400 RGB PNG into AETHER's 256-color wallpaper."""
+"""Compile or import an image as AETHER's 256-color wallpaper."""
 import argparse
 from pathlib import Path
 
@@ -20,10 +20,24 @@ def compile_wallpaper(image):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--source", type=Path, help="import an image with a centered crop")
     args = parser.parse_args()
-    from PIL import Image
-    with Image.open(ROOT / "assets/desktop/iceberg.png") as image:
-        data = compile_wallpaper(image)
+    from PIL import Image, ImageOps
+    preview = ROOT / "assets/desktop/iceberg.png"
+    if args.source:
+        with Image.open(args.source) as source:
+            image = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"),
+                                 (WIDTH, HEIGHT), method=Image.Resampling.LANCZOS)
+        if args.check:
+            with Image.open(preview) as existing:
+                if existing.convert("RGB").tobytes() != image.tobytes():
+                    raise SystemExit("wallpaper source is out of date")
+        else:
+            image.save(preview)
+    else:
+        with Image.open(preview) as source:
+            image = source.convert("RGB")
+    data = compile_wallpaper(image)
     target = ROOT / "assets/desktop/iceberg.awp"
     if args.check:
         if target.read_bytes() != data:

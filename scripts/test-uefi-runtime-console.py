@@ -326,7 +326,7 @@ def main() -> int:
             serial.sendall(b"help\n" * help_count)
             expected_help_lines = help_count
             deadline = time.monotonic() + 10.0
-            help_marker = b"help version ls cat FILE run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit"
+            help_marker = b"help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse stage-update status reap wait N stop N exit"
             while output.count(help_marker) < expected_help_lines and time.monotonic() < deadline:
                 serial.settimeout(0.2)
                 try:

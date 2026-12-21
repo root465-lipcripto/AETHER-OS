@@ -11,7 +11,7 @@ center-cropped to the logical aspect ratio and indexed to 256 colors.
 
 The bottom bar contains the AETHER launcher, a button for each open
 window and a UTC clock. Click AETHER to open the launcher, then select
-Files, Settings or Editor. Click a window button to bring that window
+Files, Settings, Editor or Web. Click a window button to bring that window
 forward. Click the focused window’s button again to minimize it. Click a
 minimized button to restore the window. The dash at the right of a window
 title bar also minimizes it. The square maximizes the window to the
@@ -23,9 +23,13 @@ space below the window work area.
 
 ![Files and Settings with taskbar buttons](assets/aether-taskbar-windows.png)
 
+![A minimized window on the taskbar](assets/aether-taskbar-minimized.png)
+
+![Files maximized within the work area](assets/aether-files-maximized.png)
+
 Files opens the [file manager](FILE_MANAGER.md), Settings opens desktop
-settings, and Editor opens `notes.txt`. The F1, F2 and F3 shortcuts
-remain available. Applications can set a short window title. The
+settings, and Editor opens `notes.txt`. Web opens [AETHER Web](BROWSER.md). The F1 through F4 shortcuts
+remain available in the same order. Applications can set a short window title. The
 compositor checks window ownership before accepting a title change.
 The editor asks for confirmation before discarding unsaved changes.
 Press Q after the prompt to discard them, or save with the usual editor
@@ -45,7 +49,7 @@ RTC in UTC and displays dashes when the RTC is unavailable.
 
 ## Icons and settings
 
-The three original illustrations use a small shared palette and four
+The four original illustrations use a small shared palette and four
 frames each. Only the hovered icon animates. The resting image returns
 when the pointer leaves. A window covering an icon prevents activation
 through that window.
@@ -71,7 +75,11 @@ python3 tools/build-wallpaper.py
 python3 tools/build-wallpaper.py --check
 ```
 
-The editable icon frames are in `assets/desktop/{files,settings,editor}.txt`.
+To import another image, pass its path with `--source`. The importer applies
+EXIF orientation and a centered Lanczos crop, then rebuilds the PNG and AWP2
+files. Combine `--source` with `--check` to compare without writing.
+
+The editable icon frames are in `assets/desktop/{files,settings,editor,web}.txt`.
 Each frame has 24×20 palette symbols. Regenerate the drawings and C atlas
 with
 
@@ -81,7 +89,7 @@ python3 tools/build-desktop-icons.py
 ```
 
 The atlas compiler also accepts a `files.png`, `settings.png` or
-`editor.png` override, including animated PNG/GIF frames at 24×20.
+`editor.png` or `web.png` override, including animated PNG/GIF frames at 24×20.
 See `tools/desktop_icon_images.py` for timing and format limits.
 Normal system builds use the checked-in assets and need no image tools.
 

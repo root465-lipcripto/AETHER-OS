@@ -112,6 +112,14 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lexit
+    movq $12, %rdx
+    movabsq $0x0000000100050000 + (cmd_stage_update - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jz .Lcheck_other_commands
+    movl $8, %r12d
+    jmp .Lstart
+.Lcheck_other_commands:
     movabsq $0x0000000100050000 + (cmd_cat_prefix - data_start), %rsi
     call .Lstarts_with_cat
     testq %rax, %rax
@@ -267,7 +275,7 @@ _start:
     cmpl $3, 4(%rdi)
     jne .Lread_shell
     movq 8(%rdi), %rax
-    cmpq $2, %rax
+    cmpq $3, %rax
     ja .Lread_shell
     incl %eax
     movabsq $0x0000000100050000 + (desktop_pending - data_start), %rdi
@@ -285,9 +293,16 @@ _start:
     je .Ldesktop_files
     cmpl $2, %eax
     je .Ldesktop_settings
+    cmpl $4, %eax
+    je .Ldesktop_web
     movabsq $0x0000000100050000 + (desktop_edit_command - data_start), %rsi
     movq $(desktop_edit_end - desktop_edit_command), %rcx
     movl $3, %r12d
+    jmp .Ldesktop_command
+.Ldesktop_web:
+    movabsq $0x0000000100050000 + (cmd_browse - data_start), %rsi
+    movq $6, %rcx
+    movl $6, %r12d
     jmp .Ldesktop_command
 .Ldesktop_files:
     movabsq $0x0000000100050000 + (desktop_files_command - data_start), %rsi
@@ -519,6 +534,8 @@ _start:
     je .Lstart_browser
     cmpl $7, %r12d
     je .Lstart_files
+    cmpl $8, %r12d
+    je .Lstart_update_stage
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -572,6 +589,16 @@ _start:
     movq $49, %rdx
     int $0x80
     jmp .Lstart_created
+.Lstart_update_stage:
+    /* Explicit staging grants access only to the input and candidate files. */
+    movq $14, %rax
+    movabsq $0x0000000100050000 + (update_stage_name - data_start), %rdi
+    movq $12, %rsi
+    xorq %rdx, %rdx
+    movabsq $0x0000000100050000 + (update_stage_caps - data_start), %r10
+    movq $8, %r8
+    int $0x80
+    jmp .Lstart_created
 .Lstart_supervisor:
     movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
     cmpq $0, (%rdi)
@@ -610,6 +637,8 @@ _start:
     testq %rax, %rax
     jle .Lstart_failed
     movq %rax, %r15
+    cmpl $8, %r12d
+    je .Lstart_record_child
     cmpl $5, %r12d
     jne .Lstart_connect_compositor
     movabsq $0x0000000100050000 + (supervisor_handle - data_start), %rdi
@@ -1352,7 +1381,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse status reap wait N stop N exit\n"
+.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse stage-update status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -1362,6 +1391,8 @@ cmd_start_net_prefix:
 .ascii "start-net "
 cmd_edit_prefix:
 .ascii "edit "
+cmd_stage_update:
+.ascii "stage-update"
 cmd_settings:
 .ascii "settings"
 cmd_browse:
@@ -1460,6 +1491,35 @@ editor_name:
 .balign 8
 editor_path_length:
 .quad 0
+.balign 8
+update_stage_name:
+.ascii "update-stage"
+.balign 8
+update_stage_caps:
+.ascii "update.pkg"
+.space 46
+.long 10, 1
+.ascii "candidate.pkg"
+.space 43
+.long 13, 3
+.ascii "candidate.0"
+.space 45
+.long 11, 3
+.ascii "candidate.1"
+.space 45
+.long 11, 3
+.ascii "candidate.2"
+.space 45
+.long 11, 3
+.ascii "candidate.3"
+.space 45
+.long 11, 3
+.ascii "candidate.4"
+.space 45
+.long 11, 3
+.ascii "candidate.5"
+.space 45
+.long 11, 3
 .balign 8
 settings_name:
 .ascii "settings"

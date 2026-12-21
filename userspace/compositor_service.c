@@ -492,7 +492,7 @@ static void deliver_key(uint8_t key) {
         bar_dirty = true;
         return;
     }
-    if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F3) {
+    if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F4) {
         if (menu_open) { menu_open = false; bar_dirty = true; }
         if (controller && pending_launch < 0)
             pending_launch = (int)(key - AETHER_KEY_F1);

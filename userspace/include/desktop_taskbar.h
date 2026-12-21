@@ -8,10 +8,10 @@
 #define AETHER_BAR_BUTTON_LEFT 92
 #define AETHER_BAR_BUTTON_WIDTH 115
 #define AETHER_MENU_LEFT 5
-#define AETHER_MENU_TOP 267
+#define AETHER_MENU_TOP 242
 #define AETHER_MENU_RIGHT 166
 #define AETHER_MENU_BOTTOM 365
-#define AETHER_MENU_ITEM_TOP 286
+#define AETHER_MENU_ITEM_TOP 261
 #define AETHER_MENU_ITEM_HEIGHT 25
 
 /* All rectangles use exclusive right and bottom edges. */
@@ -24,7 +24,7 @@ static inline int aether_bar_window_at(int x, int y) {
 }
 static inline int aether_menu_app_at(int x, int y) {
     if (x < AETHER_MENU_LEFT + 4 || x >= AETHER_MENU_RIGHT - 4 ||
-        y < AETHER_MENU_ITEM_TOP || y >= AETHER_MENU_ITEM_TOP + 3 * AETHER_MENU_ITEM_HEIGHT)
+        y < AETHER_MENU_ITEM_TOP || y >= AETHER_MENU_ITEM_TOP + AETHER_DESKTOP_ICON_COUNT * AETHER_MENU_ITEM_HEIGHT)
         return -1;
     return (y - AETHER_MENU_ITEM_TOP) / AETHER_MENU_ITEM_HEIGHT;
 }
@@ -59,11 +59,11 @@ static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
             int iy = AETHER_MENU_ITEM_TOP + app * AETHER_MENU_ITEM_HEIGHT;
             uint32_t art = aether_desktop_icon_art(app, x - 13, y - iy - 3, 0);
             if (art) return art;
-            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR"};
+            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR", "WEB"};
             uint32_t text = aether_bar_text_pixel(x, y, 45, iy + 8, labels[app], 2);
             if (text) return text;
         } else {
-            uint32_t text = aether_bar_text_pixel(x, y, 13, 274, "AETHER", 1);
+            uint32_t text = aether_bar_text_pixel(x, y, 13, 249, "AETHER", 1);
             if (text) return text;
         }
         return color;

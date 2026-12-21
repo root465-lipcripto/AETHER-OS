@@ -207,7 +207,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
   transport and verify a live HTTPS exchange in QEMU.
 - Extend certificate algorithm and path support and review the cryptography
   independently before general-purpose use.
-- Define signed update metadata, rollback handling, and recovery before enabling automatic updates.
+- [x] Define signed update metadata and verify packages in Ring 3 with a supplied rollback floor. Stage verified candidates in AFS and read them back. See [Signed update packages](UPDATES.md).
+- Implement trusted boot verification, persistent rollback state, trial boot confirmation and recovery before enabling automatic updates.
 
 **Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP and TLS conformance, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
@@ -245,3 +246,21 @@ maximized drawing requests until restoration is acknowledged.
 BIOS and UEFI QEMU desktop tests exercise maximize and restore for
 Files, Editor and Settings. The browser test exercises document reflow
 and restoration after an ordinary resize.
+
+## 2026-12-21 — Signed update verification and staging
+
+The native AEX verifier checks RSA-PSS signatures, architecture, target,
+sequence and streaming payload digests. The explicit staging command
+writes only a verified package to AFS candidate files and checks
+readback. QEMU tests cover BIOS and UEFI verification, invalid packages,
+capability denial, staging limits and preservation of the previous
+candidate on rejection. Boot activation and durable rollback protection
+remain open. See [Signed update packages](UPDATES.md).
+
+
+## 2026-12-21 — Web desktop entry
+
+The desktop and launcher now open AETHER Web with a fourth original
+hover-animated icon. F4 opens the browser through the same fixed shell
+launch path. QEMU desktop checks exercise the icon, launcher entry and
+shortcut alongside taskbar and window controls.

@@ -38,7 +38,7 @@ static inline uint32_t aether_desktop_icon_pixel(int x, int y, int hovered, unsi
     unsigned frame = icon == hovered ? phase : 0;
     uint32_t art = aether_desktop_icon_art(icon, lx - 8, ly - 4, frame);
     if (art) return art;
-    static const char *const names[] = {"FILES", "SETTINGS", "EDITOR"};
+    static const char *const names[] = {"FILES", "SETTINGS", "EDITOR", "WEB"};
     const char *name = names[icon];
     int count = 0;
     while (name[count]) ++count;

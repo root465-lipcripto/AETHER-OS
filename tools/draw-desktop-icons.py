@@ -39,6 +39,16 @@ def draw_icon(name, frame):
         d.ellipse((8, 6, 16, 13), fill=c["K"])
         d.ellipse((10, 8, 14, 12), fill=c["L"])
         d.point((11, 8), fill=c["W"])
+    elif name == "web":
+        d.ellipse((3, 1, 21, 19), fill=c["K"])
+        d.ellipse((4, 2, 20, 18), fill=c["D"])
+        d.ellipse((5, 3, 19, 17), fill=c["B"])
+        d.ellipse((8, 2, 16, 18), outline=c["L"])
+        d.line([(5, 10), (19, 10)], fill=c["L"])
+        d.arc((5, 4, 19, 10), 0, 180, fill=c["L"])
+        d.arc((5, 10, 19, 16), 180, 360, fill=c["L"])
+        glint = (7, 10, 14, 17)[frame]
+        d.point((glint, 6), fill=c["W"])
     else:
         d.polygon([(5, 2), (15, 2), (20, 7), (20, 17), (18, 19), (5, 19),
                    (3, 17), (3, 4)], fill=c["K"])
@@ -55,6 +65,6 @@ def draw_icon(name, frame):
 
 
 if __name__ == "__main__":
-    for name in ("files", "settings", "editor"):
+    for name in ("files", "settings", "editor", "web"):
         frames = ["\n".join(draw_icon(name, frame)) for frame in range(4)]
         (ROOT / f"assets/desktop/{name}.txt").write_text("\n\n".join(frames) + "\n", encoding="ascii")

@@ -158,8 +158,15 @@ def main():
                                 time.sleep(0.15)
                             key("q")
                             wait_for(b"AETHER " + application + b" CLOSED")
-                        move(100, 70)
+                        move(0, 54)
                         wait_border(16 + 2 * 54, False)
+                        wait_border(16 + 3 * 54, True)
+                        click()
+                        wait_for(b"AETHER BROWSER READY")
+                        key("q")
+                        wait_for(b"AETHER BROWSER CLOSED")
+                        move(100, 70)
+                        wait_border(16 + 3 * 54, False)
                         for index, application in enumerate((b"FILE MANAGER", b"SETTINGS", b"EDITOR")):
                             key(f"f{index + 1}")
                             wait_for(b"AETHER " + application + b" READY", 2)
@@ -176,19 +183,43 @@ def main():
                         wait_for(b"AETHER SETTINGS CLOSED", 3)
                         key("q")
                         wait_for(b"AETHER FILE MANAGER CLOSED", 3)
+                        # The fourth shortcut and launcher entry open the same browser.
+                        key("f4")
+                        wait_for(b"AETHER BROWSER READY", 2)
+                        key("q")
+                        wait_for(b"AETHER BROWSER CLOSED", 2)
                         # Open the launcher from the taskbar, then switch windows
                         # through their taskbar buttons.
                         move(-84, 80)
                         move(0, 95)
                         click()
-                        wait_color(5, 267, (66, 101, 125))
+                        wait_color(5, 242, (66, 101, 125))
                         save_capture("aether-launcher")
-                        move(30, -62)
+                        def hover_menu(index):
+                            # PS/2 motion can be split into multiple packets.
+                            # Observe the highlighted row before clicking.
+                            row_y = 261 + index * 25 + 1
+                            for attempt in range(18):
+                                if sample(10, row_y) == (36, 85, 116):
+                                    return
+                                move(0, -8)
+                            raise AssertionError(f"Could not hover launcher row {index}")
+                        hover_menu(3)
+                        click()
+                        wait_for(b"AETHER BROWSER READY", 3)
+                        key("q")
+                        wait_for(b"AETHER BROWSER CLOSED", 3)
+                        move(0, 100)
+                        click()
+                        hover_menu(1)
                         click()
                         wait_for(b"AETHER SETTINGS READY", 4)
                         key("f1")
                         wait_for(b"AETHER FILE MANAGER READY", 4)
-                        move(40, 62)
+                        move(70, 100)
+                        for _ in range(5):
+                            move(0, 20)
+                        move(0, -12)
                         click()
                         wait_color(200, 376, (36, 85, 116))
                         wait_color(315, 376, (26, 53, 73))

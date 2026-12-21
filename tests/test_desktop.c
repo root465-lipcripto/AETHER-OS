@@ -26,6 +26,7 @@ int main(void) {
     assert(aether_desktop_icon_at(8, 16) == 0 && aether_desktop_icon_at(47, 57) == 0);
     assert(aether_desktop_icon_at(48, 16) == -1 && aether_desktop_icon_at(8, 58) == -1);
     assert(aether_desktop_icon_at(12, 70) == 1 && aether_desktop_icon_at(12, 124) == 2);
+    assert(aether_desktop_icon_at(12, 178) == 3 && aether_desktop_icon_at(12, 220) == -1);
     uint32_t resting = aether_desktop_icon_pixel(22, 23, -1, 2);
     assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
     if (!aether_icon_art_custom(0)) {
@@ -68,9 +69,10 @@ int main(void) {
     assert(aether_bar_window_at(207, 375) == 1);
     assert(aether_bar_window_at(561, 375) == -1);
     assert(aether_bar_window_at(92, 369) == -1);
-    assert(aether_menu_app_at(13, 286) == 0);
-    assert(aether_menu_app_at(13, 311) == 1);
-    assert(aether_menu_app_at(13, 336) == 2);
+    assert(aether_menu_app_at(13, 261) == 0);
+    assert(aether_menu_app_at(13, 286) == 1);
+    assert(aether_menu_app_at(13, 311) == 2);
+    assert(aether_menu_app_at(13, 336) == 3);
     assert(aether_menu_app_at(13, 361) == -1);
     const char titles[4][17] = {"FILES", "SETTINGS", "EDITOR", "BROWSER"};
     assert(aether_bar_pixel(200, 370, false, -1, 0, 0, 0, titles, "12:34") == 0xff42657du);
