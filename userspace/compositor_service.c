@@ -8,6 +8,11 @@
 
 #define SCREEN_WIDTH 640u
 #define SCREEN_HEIGHT 400u
+_Static_assert(AETHER_WINDOW_MAXIMIZED_WIDTH + 2u * AETHER_WINDOW_FRAME_BORDER == SCREEN_WIDTH,
+               "maximized window must span the desktop");
+_Static_assert(AETHER_WINDOW_MAXIMIZED_HEIGHT + AETHER_WINDOW_TITLEBAR_HEIGHT +
+               2u * AETHER_WINDOW_FRAME_BORDER == AETHER_BAR_TOP,
+               "maximized window must leave the taskbar visible");
 #define REPAINT_CHUNK SCREEN_WIDTH
 #define EVENT_QUEUE_CAPACITY 16u
 #define DAMAGE_REGION_CAPACITY 8u
@@ -65,11 +70,16 @@ struct user_window {
     uint32_t height;
     uint32_t *pixels;
     uint32_t *large_pixels;
+    uint32_t *maximized_pixels;
+    int32_t saved_x, saved_y;
+    uint32_t saved_width, saved_height;
     bool bitmap_dirty;
     uint64_t z_order;
     bool focused;
     bool minimized;
     bool close_requested;
+    bool resize_dirty;
+    bool stale_maximized;
     bool focus_dirty;
     uint32_t active;
     char title[AETHER_WINDOW_TITLE_MAX + 1u];
@@ -124,18 +134,25 @@ static uint32_t frame_height(const struct user_window *window) {
 }
 
 static uint32_t window_stride(const struct user_window *window) {
-    return window->large_pixels ? AETHER_WINDOW_LARGE_WIDTH : AETHER_WINDOW_MAX_WIDTH;
+    return window->maximized_pixels ? AETHER_WINDOW_MAXIMIZED_WIDTH :
+           window->large_pixels ? AETHER_WINDOW_LARGE_WIDTH : AETHER_WINDOW_MAX_WIDTH;
 }
 
 static uint32_t *window_pixels(struct user_window *window) {
-    return window->large_pixels ? window->large_pixels : window->pixels;
+    return window->maximized_pixels ? window->maximized_pixels :
+           window->large_pixels ? window->large_pixels : window->pixels;
 }
 
 static const uint32_t *window_pixels_read(const struct user_window *window) {
-    return window->large_pixels ? window->large_pixels : window->pixels;
+    return window->maximized_pixels ? window->maximized_pixels :
+           window->large_pixels ? window->large_pixels : window->pixels;
 }
 
 static void release_window_pixels(struct user_window *window) {
+    if (window->maximized_pixels) {
+        (void)aether_memory_unmap(window->maximized_pixels);
+        window->maximized_pixels = 0;
+    }
     if (window->large_pixels) {
         (void)aether_memory_unmap(window->large_pixels);
         window->large_pixels = 0;
@@ -156,7 +173,7 @@ static bool in_titlebar(const struct user_window *window, int32_t x, int32_t y) 
 
 static bool in_resize_grip(const struct user_window *window,
                            int32_t x, int32_t y) {
-    return x >= window->x + (int32_t)frame_width(window) -
+    return !window->maximized_pixels && x >= window->x + (int32_t)frame_width(window) -
                      (int32_t)RESIZE_GRIP_SIZE &&
            x < window->x + (int32_t)frame_width(window) &&
            y >= window->y + (int32_t)frame_height(window) -
@@ -254,6 +271,12 @@ static bool in_minimize_button(const struct user_window *window, int32_t x, int3
            x >= right - inset && x < right - inset + 15;
 }
 
+static bool in_maximize_button(const struct user_window *window, int32_t x, int32_t y) {
+    int32_t right = window->x + (int32_t)frame_width(window);
+    return window->width >= 64u && in_titlebar(window, x, y) &&
+           x >= right - 48 && x < right - 33;
+}
+
 static struct repaint_rect window_damage(const struct user_window *window) {
     return (struct repaint_rect){window->x, window->y,
         (int64_t)window->x + frame_width(window),
@@ -290,6 +313,53 @@ static void activate_window(uint32_t slot) {
     if (previous < AETHER_WINDOW_MAX_COUNT && previous != slot && windows[previous].active)
         damage[count++] = window_damage(&windows[previous]);
     (void)repaint_regions(damage, count);
+}
+
+/* Keep the original allocation while maximized so restoration cannot fail. */
+static bool toggle_maximize(uint32_t slot) {
+    struct user_window *window = &windows[slot];
+    struct repaint_rect old = window_damage(window);
+    if (!window->maximized_pixels) {
+        size_t bytes = (size_t)AETHER_WINDOW_MAXIMIZED_WIDTH *
+                       AETHER_WINDOW_MAXIMIZED_HEIGHT * sizeof(uint32_t);
+        uint32_t *pixels = aether_memory_map((bytes + AETHER_PAGE_SIZE - 1u) / AETHER_PAGE_SIZE);
+        if (!pixels) return false;
+        uint32_t stride = window_stride(window);
+        const uint32_t *source = window_pixels_read(window);
+        for (uint32_t y = 0; y < AETHER_WINDOW_MAXIMIZED_HEIGHT; ++y)
+            for (uint32_t x = 0; x < AETHER_WINDOW_MAXIMIZED_WIDTH; ++x)
+                pixels[(size_t)y * AETHER_WINDOW_MAXIMIZED_WIDTH + x] =
+                    y < window->height && x < window->width ? source[(size_t)y * stride + x] : 0;
+        window->saved_x = window->x;
+        window->saved_y = window->y;
+        window->saved_width = window->width;
+        window->saved_height = window->height;
+        window->maximized_pixels = pixels;
+        window->stale_maximized = false;
+        window->x = 0;
+        window->y = 0;
+        window->width = AETHER_WINDOW_MAXIMIZED_WIDTH;
+        window->height = AETHER_WINDOW_MAXIMIZED_HEIGHT;
+    } else {
+        uint32_t *destination = window->large_pixels ? window->large_pixels : window->pixels;
+        uint32_t stride = window->large_pixels ? AETHER_WINDOW_LARGE_WIDTH : AETHER_WINDOW_MAX_WIDTH;
+        for (uint32_t y = 0; y < window->saved_height; ++y)
+            for (uint32_t x = 0; x < window->saved_width; ++x)
+                destination[(size_t)y * stride + x] =
+                    window->maximized_pixels[(size_t)y * AETHER_WINDOW_MAXIMIZED_WIDTH + x];
+        (void)aether_memory_unmap(window->maximized_pixels);
+        window->maximized_pixels = 0;
+        window->x = window->saved_x;
+        window->y = window->saved_y;
+        window->width = window->saved_width;
+        window->height = window->saved_height;
+        window->stale_maximized = true;
+    }
+    window->bitmap_dirty = false;
+    window->resize_dirty = true;
+    const struct repaint_rect damage[] = {old, window_damage(window)};
+    (void)repaint_regions(damage, sizeof(damage) / sizeof(damage[0]));
+    return true;
 }
 
 static bool queue_event(uint64_t receiver,
@@ -362,6 +432,17 @@ static void flush_events(void) {
             int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, window->owner,
                 (uintptr_t)&close, sizeof(close));
             if (sent == (int64_t)sizeof(close)) window->close_requested = false;
+            else if (sent == -(int64_t)AETHER_EAGAIN) return;
+            else { close_owner_windows(window->owner); return; }
+        }
+        if (window->resize_dirty) {
+            struct aether_window_event resized = {
+                .type = AETHER_WINDOW_EVENT_RESIZE, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+                .window = slot, .code = window->width | (window->height << 16)
+            };
+            int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, window->owner,
+                (uintptr_t)&resized, sizeof(resized));
+            if (sent == (int64_t)sizeof(resized)) window->resize_dirty = false;
             else if (sent == -(int64_t)AETHER_EAGAIN) return;
             else { close_owner_windows(window->owner); return; }
         }
@@ -494,6 +575,18 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         if (icon >= 0) pending_launch = icon;
     }
     if (left_pressed && target >= 0 &&
+        in_maximize_button(&windows[target], pointer_x, pointer_y)) {
+        activate_window((uint32_t)target);
+        (void)toggle_maximize((uint32_t)target);
+        bar_capture = true;
+        damage[damage_count++] = (struct repaint_rect){old_x, old_y,
+            (int64_t)old_x + CURSOR_WIDTH, (int64_t)old_y + CURSOR_HEIGHT};
+        damage[damage_count++] = (struct repaint_rect){pointer_x, pointer_y,
+            (int64_t)pointer_x + CURSOR_WIDTH, (int64_t)pointer_y + CURSOR_HEIGHT};
+        (void)repaint_regions(damage, damage_count);
+        return;
+    }
+    if (left_pressed && target >= 0 &&
         in_close_button(&windows[target], pointer_x, pointer_y)) {
         activate_window((uint32_t)target);
         windows[target].close_requested = true;
@@ -523,7 +616,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         windows[target].z_order = ++next_z_order;
         bool resize_grip = in_resize_grip(&windows[target], pointer_x, pointer_y);
         resize_window = resize_grip ? (uint32_t)target : NO_WINDOW;
-        drag_window = !resize_grip &&
+        drag_window = !resize_grip && !windows[target].maximized_pixels &&
                       in_titlebar(&windows[target], pointer_x, pointer_y) ?
                       (uint32_t)target : NO_WINDOW;
         if (previous_focus < AETHER_WINDOW_MAX_COUNT &&
@@ -623,14 +716,8 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         (int64_t)pointer_y + CURSOR_HEIGHT,
     };
     (void)repaint_regions(damage, damage_count);
-    if (left_released && resize_window < AETHER_WINDOW_MAX_COUNT && windows[resize_window].active) {
-        struct user_window *w = &windows[resize_window];
-        struct aether_window_event resized = {
-            .type = AETHER_WINDOW_EVENT_RESIZE, .version = AETHER_WINDOW_PROTOCOL_VERSION,
-            .window = resize_window, .code = w->width | (w->height << 16)
-        };
-        (void)queue_event(w->owner, &resized);
-    }
+    if (left_released && resize_window < AETHER_WINDOW_MAX_COUNT && windows[resize_window].active)
+        windows[resize_window].resize_dirty = true;
     if (target < 0) {
         if (left_released) {
             drag_window = NO_WINDOW;
@@ -717,13 +804,27 @@ static bool repaint_region(struct repaint_rect region,
                                                   UINT32_C(0xff424b57);
                         uint32_t text = 0;
                         if (window->width < 32u ||
-                            x < (int64_t)window->x + frame_width(window) - (window->width >= 48u ? 32 : 16))
+                            x < (int64_t)window->x + frame_width(window) -
+                                (window->width >= 64u ? 48 : window->width >= 48u ? 32 : 16))
                             text = aether_bar_text_pixel((int)x, (int)y,
                                 window->x + 8, window->y + 3, window->title, 2);
                         if (window->width >= 32u) {
                             int64_t bx = x - ((int64_t)window->x + frame_width(window) - (window->width >= 48u ? 29 : 13));
                             int64_t by = y - window->y;
                             if (bx >= 0 && bx < 8 && by == 11) text = UINT32_C(0xffe6f1fa);
+                            if (window->width >= 64u) {
+                                int64_t mx = x - ((int64_t)window->x + frame_width(window) - 45);
+                                int64_t my = by - 5;
+                                if (mx >= 0 && mx < 8 && my >= 0 && my < 8) {
+                                    bool outline = mx == 0 || mx == 7 || my == 0 || my == 7;
+                                    if (window->maximized_pixels)
+                                        outline = ((mx == 0 || mx == 5 || my == 2 || my == 7) &&
+                                                   mx <= 5 && my >= 2) ||
+                                                  ((mx == 2 || my == 0 || mx == 7 || my == 5) &&
+                                                   mx >= 2 && my <= 5);
+                                    if (outline) text = UINT32_C(0xffe6f1fa);
+                                }
+                            }
                             if (window->width >= 48u) {
                                 int64_t cx = x - ((int64_t)window->x + frame_width(window) - 13);
                                 int64_t cy = by - 5;
@@ -957,6 +1058,8 @@ static int64_t handle_request(uint64_t sender,
             window->focused = false;
             window->minimized = false;
             window->close_requested = false;
+            window->resize_dirty = false;
+            window->stale_maximized = false;
             window->focus_dirty = false;
             window->active = 1;
             if (!window->large_pixels)
@@ -999,6 +1102,12 @@ static int64_t handle_request(uint64_t sender,
     struct user_window *window = &windows[request->window];
     *window_result = request->window;
 
+    if (request->operation == AETHER_WINDOW_ACK_RESIZE) {
+        if (request->width == window->width && request->height == window->height)
+            window->stale_maximized = false;
+        return 0;
+    }
+
     if (request->operation == AETHER_WINDOW_PRESENT) {
         if (window->bitmap_dirty) {
             int64_t left = (int64_t)window->x + AETHER_WINDOW_FRAME_BORDER;
@@ -1011,17 +1120,22 @@ static int64_t handle_request(uint64_t sender,
 
     if (request->operation == AETHER_WINDOW_FILL_RECT ||
         request->operation == AETHER_WINDOW_BUFFER_FILL) {
+        uint32_t bound_width = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_WIDTH : window->width;
+        uint32_t bound_height = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_HEIGHT : window->height;
         if (request->width == 0 || request->height == 0 || request->x < 0 ||
-            request->y < 0 || (uint32_t)request->x > window->width ||
-            (uint32_t)request->y > window->height ||
-            request->width > window->width - (uint32_t)request->x ||
-            request->height > window->height - (uint32_t)request->y)
+            request->y < 0 || (uint32_t)request->x > bound_width ||
+            (uint32_t)request->y > bound_height ||
+            request->width > bound_width - (uint32_t)request->x ||
+            request->height > bound_height - (uint32_t)request->y)
             return -(int64_t)AETHER_EINVAL;
-        for (uint32_t row = 0; row < request->height; ++row) {
-            size_t start = (size_t)((uint32_t)request->y + row) *
-                           window_stride(window) +
-                           (uint32_t)request->x;
-            for (uint32_t column = 0; column < request->width; ++column)
+        uint32_t x = (uint32_t)request->x, y = (uint32_t)request->y;
+        uint32_t width = x < window->width ? window->width - x : 0;
+        uint32_t height = y < window->height ? window->height - y : 0;
+        if (width > request->width) width = request->width;
+        if (height > request->height) height = request->height;
+        for (uint32_t row = 0; row < height; ++row) {
+            size_t start = (size_t)(y + row) * window_stride(window) + x;
+            for (uint32_t column = 0; column < width; ++column)
                 window_pixels(window)[start + column] = request->color;
         }
         if (request->operation == AETHER_WINDOW_BUFFER_FILL) {
@@ -1032,7 +1146,8 @@ static int64_t handle_request(uint64_t sender,
                        request->x;
         int64_t top = (int64_t)window->y + AETHER_WINDOW_TITLEBAR_HEIGHT +
                       AETHER_WINDOW_FRAME_BORDER + request->y;
-        if (!repaint(left, top, left + request->width, top + request->height))
+        if (!width || !height) return 0;
+        if (!repaint(left, top, left + width, top + height))
             return -5;
         return 0;
     }
@@ -1052,6 +1167,7 @@ static int64_t handle_request(uint64_t sender,
     }
 
     if (request->operation == AETHER_WINDOW_MOVE) {
+        if (window->maximized_pixels) return -(int64_t)AETHER_EBUSY;
         if (request->x < 0 || request->y < 0 ||
             (uint64_t)(uint32_t)request->x + frame_width(window) > SCREEN_WIDTH ||
             (uint64_t)(uint32_t)request->y + frame_height(window) > AETHER_BAR_TOP)
@@ -1072,6 +1188,7 @@ static int64_t handle_request(uint64_t sender,
     }
 
     if (request->operation == AETHER_WINDOW_RESIZE) {
+        if (window->maximized_pixels) return -(int64_t)AETHER_EBUSY;
         if (request->width < MIN_WINDOW_WIDTH ||
             request->height < MIN_WINDOW_HEIGHT ||
             request->width > (window->large_pixels ? AETHER_WINDOW_LARGE_WIDTH : AETHER_WINDOW_MAX_WIDTH) ||
@@ -1139,14 +1256,16 @@ static int64_t handle_bitmap(uint64_t sender, const struct aether_window_bitmap 
         r->window >= AETHER_WINDOW_MAX_COUNT || !windows[r->window].active ||
         windows[r->window].owner != sender) return -(int64_t)AETHER_EACCES;
     struct user_window *window = &windows[r->window];
+    uint32_t bound_width = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_WIDTH : window->width;
+    uint32_t bound_height = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_HEIGHT : window->height;
     if (r->x < 0 || r->y < 0 || !r->width || !r->height ||
         r->width > AETHER_WINDOW_BITMAP_SIDE || r->height > AETHER_WINDOW_BITMAP_SIDE ||
-        (uint32_t)r->x > window->width || (uint32_t)r->y > window->height ||
-        r->width > window->width - (uint32_t)r->x ||
-        r->height > window->height - (uint32_t)r->y) return -(int64_t)AETHER_EINVAL;
+        (uint32_t)r->x > bound_width || (uint32_t)r->y > bound_height ||
+        r->width > bound_width - (uint32_t)r->x ||
+        r->height > bound_height - (uint32_t)r->y) return -(int64_t)AETHER_EINVAL;
     uint32_t *pixels = window_pixels(window), stride = window_stride(window);
-    for (uint32_t y = 0; y < r->height; ++y)
-        for (uint32_t x = 0; x < r->width; ++x)
+    for (uint32_t y = 0; y < r->height && (uint32_t)r->y + y < window->height; ++y)
+        for (uint32_t x = 0; x < r->width && (uint32_t)r->x + x < window->width; ++x)
             if (bitmap->rows[y] & (UINT16_C(0x8000) >> x))
                 pixels[((size_t)(uint32_t)r->y + y) * stride + (uint32_t)r->x + x] = r->color;
     window->bitmap_dirty = true;

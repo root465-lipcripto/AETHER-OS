@@ -14,8 +14,9 @@ window and a UTC clock. Click AETHER to open the launcher, then select
 Files, Settings or Editor. Click a window button to bring that window
 forward. Click the focused window’s button again to minimize it. Click a
 minimized button to restore the window. The dash at the right of a window
-title bar also minimizes it. The adjacent X sends a close request to
-the application. Click outside the launcher to dismiss it. The bar reserves
+title bar also minimizes it. The square maximizes the window to the
+desktop work area. Click it again to restore the previous position and
+size. The adjacent X sends a close request to the application. Click outside the launcher to dismiss it. The bar reserves
 space below the window work area.
 
 ![Launcher open in QEMU](assets/aether-launcher.png)
@@ -34,7 +35,12 @@ Minimized windows retain their content and continue running. They do not
 receive keyboard or pointer input. Focus moves to the topmost visible window
 when a window is minimized. The bar supports four window slots, including
 minimized windows. Title-bar controls appear on windows at least 32 pixels
-wide for minimize and 48 pixels wide for close. The clock uses the kernel
+wide for minimize, 48 pixels wide for close, and 64 pixels wide for
+maximize. A maximized window fills the 638×352 client area, with its
+title bar and border inside the 640×370 work area. The taskbar remains
+visible. The application receives a resize event and redraws at the new
+size. Files displays more rows, Editor expands its text viewport, and
+AETHER Web reflows the document. The clock uses the kernel
 RTC in UTC and displays dashes when the RTC is unavailable.
 
 ## Icons and settings
@@ -84,8 +90,9 @@ Normal system builds use the checked-in assets and need no image tools.
 `make desktop-test` checks settings, icon behavior, taskbar hit testing,
 and the native wallpaper decoder against every indexed pixel.
 `make desktop-image-qemu-test` checks actual wallpaper pixels, icon
-hover and launches, the launcher, taskbar switching, minimize and restore, title-bar close,
-and the editor’s unsaved-change confirmation in OVMF. The system-disk variant also exercises BIOS/VBE.
+hover and launches, the launcher, taskbar switching, minimize and restore, maximize and restore,
+title-bar close, and the editor’s unsaved-change confirmation in OVMF.
+The system-disk test also runs through BIOS/VBE. The system-disk variant also exercises BIOS/VBE.
 `make uefi-compositor-service-test` exercises window composition,
 focus, input, application behavior and saved settings across reboot.
 `make desktop-art-qemu-test` checks imported transparent animated art.
@@ -134,3 +141,18 @@ policies. The production threshold remains 0% because the observed timing
 differences are limited to an emulated workload and do not establish a
 general improvement. TSC deltas include scheduling and syscall time and
 cannot be treated as physical AMD measurements.
+
+## Window resizing
+
+Maximization keeps the original geometry and pixel allocation while a
+separate bounded surface is active. Restoration copies the original
+client rectangle back and releases the maximized surface. Allocation
+failure leaves the window unchanged. Moving and resizing a maximized
+window through client requests returns EBUSY.
+
+The compositor sends resize events after a title-bar toggle or a completed
+grip drag. The client helper acknowledges a resize when the event is
+consumed. After a maximized window is restored, drawing requests from the
+old viewport are clipped to the current buffer until the matching
+acknowledgement arrives. Clients using the wire protocol directly should
+send AETHER_WINDOW_ACK_RESIZE with the event's width and height.

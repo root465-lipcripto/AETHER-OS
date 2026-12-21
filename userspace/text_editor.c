@@ -2,8 +2,8 @@
 #include "include/window_ui.h"
 #include "editor_buffer.h"
 
-#define ROWS 9u
-#define COLS 27u
+#define ROWS 38u
+#define COLS 156u
 #define BG UINT32_C(0xff101923)
 #define BAR UINT32_C(0xff20344d)
 #define INK UINT32_C(0xffd8e3ef)
@@ -15,7 +15,8 @@ static struct aether_window_reply reply;
 static uint8_t input[AETHER_EDITOR_CAPACITY * 2 + 1], output[AETHER_EDITOR_CAPACITY * 2];
 static char filename[AETHER_AFS_PATH_MAX + 1u];
 static size_t name_length, top, left, old_row = SIZE_MAX;
-static uint32_t window;
+static uint32_t window, window_width = 120, window_height = 120;
+static const char *footer_message = "TAB COMMAND";
 static bool navigation, confirm_quit, drawn;
 static uint8_t cells[ROWS][COLS];
 
@@ -76,33 +77,39 @@ static bool label(int32_t x, int32_t y, const char *text, uint32_t color) {
     return true;
 }
 static bool footer(const char *message) {
-    return fill(0, 104, 120, 16, BAR) && label(6, 109, message, INK);
+    footer_message = message;
+    return fill(0, window_height - 16, window_width, 16, BAR) &&
+           label(6, (int32_t)window_height - 11, message, INK);
 }
 static bool draw(void) {
+    size_t rows = (window_height - 41u) / 8u;
+    size_t cols = (window_width - 12u) / 4u;
+    if (rows > ROWS) rows = ROWS;
+    if (cols > COLS) cols = COLS;
     size_t line, col;
     aether_editor_position(&buffer, &line, &col);
     size_t prev_top = top, prev_left = left;
     if (line < top) top = line;
-    if (line >= top + ROWS) top = line - ROWS + 1;
+    if (line >= top + rows) top = line - rows + 1;
     if (col < left) left = col;
-    if (col >= left + COLS) left = col - COLS + 1;
+    if (col >= left + cols) left = col - cols + 1;
     size_t row_cursor = line - top, col_cursor = col - left;
     bool moved_view = !drawn || top != prev_top || left != prev_left;
-    for (size_t row = 0; row < ROWS; ++row) {
+    for (size_t row = 0; row < rows; ++row) {
         uint8_t next[COLS];
-        for (size_t c = 0; c < COLS; ++c) next[c] = ' ';
+        for (size_t c = 0; c < cols; ++c) next[c] = ' ';
         size_t at = aether_editor_line_start(&buffer, top + row), skip = left;
         while (at < buffer.length && buffer.data[at] != '\n' && skip) { ++at; --skip; }
         if (!skip) {
-            for (size_t c = 0; c < COLS && at < buffer.length && buffer.data[at] != '\n'; ++c)
+            for (size_t c = 0; c < cols && at < buffer.length && buffer.data[at] != '\n'; ++c)
                 next[c] = buffer.data[at++];
         }
         bool changed = moved_view || row == old_row || row == row_cursor;
-        for (size_t c = 0; c < COLS; ++c) if (cells[row][c] != next[c]) changed = true;
+        for (size_t c = 0; c < cols; ++c) if (cells[row][c] != next[c]) changed = true;
         if (changed) {
             int32_t y = 25 + (int32_t)row * 8;
-            if (!fill(4, y, 112, 8, BG)) return false;
-            for (size_t c = 0; c < COLS; ++c) {
+            if (!fill(4, y, window_width - 8u, 8, BG)) return false;
+            for (size_t c = 0; c < cols; ++c) {
                 cells[row][c] = next[c];
                 if (next[c] != ' ' && !glyph(6 + (int32_t)c * 4, y + 1, next[c], INK)) return false;
             }
@@ -161,6 +168,26 @@ int aether_main(void) {
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 5;
+        if (event.type == AETHER_WINDOW_EVENT_RESIZE) {
+            window_width = event.code & 0xffffu;
+            window_height = event.code >> 16;
+            if (window_width < 120 || window_height < 120) {
+                if (!aether_window_client_move(&client, window, 0, 0, &reply) ||
+                    !aether_window_client_resize(&client, window, 120, 120, &reply) ||
+                    !aether_window_client_move(&client, window, 80, 60, &reply)) return 8;
+                window_width = window_height = 120;
+            }
+            if (!fill(0, 0, window_width, window_height, BG) ||
+                !fill(0, 0, window_width, 20, BAR) ||
+                !label(6, 3, "AETHER EDIT", INK)) return 6;
+            char title[28];
+            size_t shown = name_length < 27 ? name_length : 27;
+            for (size_t i = 0; i < shown; ++i) title[i] = filename[i];
+            title[shown] = 0;
+            drawn = false;
+            if (!label(6, 12, title, CURSOR) || !draw() || !footer(footer_message)) return 6;
+            continue;
+        }
         if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) {
             if (buffer.dirty && !confirm_quit) {
                 navigation = true;

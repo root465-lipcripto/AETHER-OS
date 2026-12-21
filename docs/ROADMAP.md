@@ -160,6 +160,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Launch Files, Settings, and Editor from desktop icons through init with scoped application permissions.
 - [x] Minimize windows from their title bars or taskbar buttons and restore them through the taskbar, with focus and input routed to visible windows.
 - [x] Send cooperative close requests from title bars and preserve unsaved editor changes until the user confirms.
+- [x] Maximize and restore windows to the desktop work area, with responsive client redraws and resize acknowledgements.
 
 **Acceptance so far:** `make test` verifies ordered ARGB surface composition, alpha blending, edge clipping, stride padding, and invalid-layer rejection. `make runtime-console-test` creates multiple AEX surfaces, checks composition and focus ownership, verifies keyboard delivery and no reassignment of queued events, then injects QMP relative mouse movement and a left click and checks the event data in ring 3. Stopping the overlay restores the lower surface. `make uefi-compositor-service-test` boots the ordinary `init.aex`, starts `compositor` through `services.cfg`, launches overlapping clients with the shell `start` command, verifies IPC bootstrap, cursor and window edge pixels, cursor movement and old-position restoration, focused/unfocused title-bar pixels, QMP dragging with preserved content and exposed old position, bottom-right grip resizing with preserved overlap, cleared pixels after shrink/regrow, invalid IPC resize rejection without mutation, valid IPC resize and redraw, focus loss/gain delivery, mouse/key routing, and five abrupt client exits with screenshot-checked repaint plus a fifth launch proving capacity is reclaimed. It also checks that `start` has no AFS rights, `start-read` grants listing/read access but denies writes, and the file manager renders, navigates and reads an AFS file. Repainting sends old/new window and cursor rectangles separately, orders active layers once per damage batch, and presents once. The service uses one kernel-buffered surface and blends windows in user space. Physical-display evidence remains open. BIOS has no GOP support, the console caret is static, and color support is limited to basic SGR foreground/background and reset.
 
@@ -231,3 +232,16 @@ The close control sends an IPC event to the window owner. Files, Settings,
 Editor and Browser handle it through their normal close paths. The editor
 prompts before discarding unsaved changes. QEMU tests exercise both the
 close control and the editor confirmation.
+
+## 2026-12-21 — Maximized windows
+
+The compositor can maximize a window to the work area and restore its
+previous geometry. It retains the original pixel allocation and uses a
+separate bounded mapping while maximized. Resize events let Files,
+Settings, Editor and AETHER Web redraw at the new dimensions. The client
+helper acknowledges resize events, and the compositor clips old
+maximized drawing requests until restoration is acknowledged.
+
+BIOS and UEFI QEMU desktop tests exercise maximize and restore for
+Files, Editor and Settings. The browser test exercises document reflow
+and restoration after an ordinary resize.

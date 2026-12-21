@@ -4,7 +4,7 @@
 
 static struct aether_window_client client;
 static struct aether_window_reply reply;
-static uint32_t window;
+static uint32_t window, window_width = 120, window_height = 120;
 static unsigned selected, saved;
 static bool motion = true, saved_motion = true;
 static const char *const labels[] = {"1 SLATE", "2 FOREST", "3 AMBER"};
@@ -18,7 +18,7 @@ static bool label(unsigned x, unsigned y, const char *s, uint32_t color) {
                                 s, color, 1, &reply);
 }
 static bool draw(const char *message) {
-    if (!fill(0, 0, 120, 120, 0xff101923u) || !fill(0, 0, 120, 20, 0xff20344du) ||
+    if (!fill(0, 0, window_width, window_height, 0xff101923u) || !fill(0, 0, window_width, 20, 0xff20344du) ||
         !label(6, 7, "DESKTOP SETTINGS", 0xffd8e3efu) ||
         !label(6, 26, "THEME", 0xffd8e3efu) ||
         !label(54, 26, motion ? "M ON" : "M OFF", 0xff64b5ffu)) return false;
@@ -28,7 +28,8 @@ static bool draw(const char *message) {
             !fill(8, y + 4, 12, 9, aether_desktop_theme_color(i)) ||
             !label(25, y + 6, labels[i], 0xffd8e3efu)) return false;
     }
-    return fill(0, 104, 120, 16, 0xff20344du) && label(6, 109, message, 0xffd8e3efu);
+    return fill(0, window_height - 16, window_width, 16, 0xff20344du) &&
+        label(6, window_height - 11, message, 0xffd8e3efu);
 }
 static bool save_theme(void) {
     uint8_t data[AETHER_DESKTOP_CONFIG_MAX];
@@ -69,6 +70,18 @@ int64_t aether_main(void) {
     for (;;) {
         struct aether_window_event event;
         if (!aether_window_client_event(&client, &event)) return 4;
+        if (event.type == AETHER_WINDOW_EVENT_RESIZE) {
+            window_width = event.code & 0xffffu;
+            window_height = event.code >> 16;
+            if (window_width < 120 || window_height < 120) {
+                if (!aether_window_client_move(&client, window, 0, 0, &reply) ||
+                    !aether_window_client_resize(&client, window, 120, 120, &reply) ||
+                    !aether_window_client_move(&client, window, 110, 80, &reply)) return 7;
+                window_width = window_height = 120;
+            }
+            if (!draw("S SAVE Q CLOSE")) return 5;
+            continue;
+        }
         if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) event.code = 'q';
         else if (event.type != AETHER_WINDOW_EVENT_KEY) continue;
         if (event.code >= '1' && event.code <= '3') {

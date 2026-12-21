@@ -6,8 +6,8 @@
 #include "dns.h"
 #include "http.h"
 
-#define W AETHER_WINDOW_LARGE_WIDTH
-#define H AETHER_WINDOW_LARGE_HEIGHT
+#define W AETHER_WINDOW_MAXIMIZED_WIDTH
+#define H AETHER_WINDOW_MAXIMIZED_HEIGHT
 #define CELL_W 6u
 #define CELL_H 9u
 #define HISTORY 16u

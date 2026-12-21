@@ -121,6 +121,18 @@ static inline bool aether_window_client_present(struct aether_window_client *cli
     return aether_window_client_request(client, &request, reply) && reply->status == 0;
 }
 
+/* Acknowledge a delivered resize after earlier drawing requests have completed. */
+static inline bool aether_window_client_ack_event(
+    struct aether_window_client *client, const struct aether_window_event *event) {
+    if (event->type != AETHER_WINDOW_EVENT_RESIZE) return true;
+    struct aether_window_request request = {
+        .operation = AETHER_WINDOW_ACK_RESIZE, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = event->window, .width = event->code & 0xffffu, .height = event->code >> 16
+    };
+    struct aether_window_reply reply;
+    return aether_window_client_request(client, &request, &reply) && reply.status == 0;
+}
+
 static inline bool aether_window_client_event(
     struct aether_window_client *client,
     struct aether_window_event *event) {
@@ -130,7 +142,7 @@ static inline bool aether_window_client_event(
         client->event_head = (client->event_head + 1u) %
                              AETHER_WINDOW_CLIENT_EVENT_CAPACITY;
         --client->event_count;
-        return true;
+        return aether_window_client_ack_event(client, event);
     }
     union aether_window_client_message message;
     uint64_t sender = 0;
@@ -141,7 +153,7 @@ static inline bool aether_window_client_event(
         message.event.version != AETHER_WINDOW_PROTOCOL_VERSION ||
         !aether_window_client_event_type(message.event.type)) return false;
     *event = message.event;
-    return true;
+    return aether_window_client_ack_event(client, event);
 }
 
 static inline bool aether_window_client_open(

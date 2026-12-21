@@ -9,7 +9,7 @@
 #define FILE_MANAGER_MAX_FILES 64u
 #define FILE_MANAGER_NAME_SIZE 57u
 #define FILE_MANAGER_ROW_HEIGHT 16u
-#define FILE_MANAGER_VISIBLE_ROWS 4u
+#define FILE_MANAGER_VISIBLE_ROWS visible_rows()
 #define FILE_MANAGER_LIST_TOP 39u
 #define PREVIEW_HISTORY 128u
 #define FILE_MANAGER_PATH_SIZE 913u
@@ -29,6 +29,10 @@ static char rename_name[FILE_MANAGER_NAME_SIZE];
 static size_t rename_length;
 static const char *dialog_error;
 static uint32_t file_count, selected_file, first_visible, window_slot;
+static uint32_t window_width = FILE_MANAGER_WINDOW_WIDTH, window_height = FILE_MANAGER_WINDOW_HEIGHT;
+static uint32_t visible_rows(void) {
+    return (window_height - FILE_MANAGER_LIST_TOP - 15u) / FILE_MANAGER_ROW_HEIGHT;
+}
 static struct aether_window_client client;
 static struct aether_window_reply reply;
 static bool navigate_directory(bool up);
@@ -96,8 +100,8 @@ static bool draw_offset(void) {
 }
 
 static bool draw_frame(void) {
-    if (!fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, FILE_MANAGER_WINDOW_HEIGHT, UINT32_C(0xff101923)) ||
-        !fill(0, 0, FILE_MANAGER_WINDOW_WIDTH, 20, UINT32_C(0xff20344d)) ||
+    if (!fill(0, 0, window_width, window_height, UINT32_C(0xff101923)) ||
+        !fill(0, 0, window_width, 20, UINT32_C(0xff20344d)) ||
         !text(6, 6, "AETHER FILES", UINT32_C(0xffffffff)) ||
         !text(136, 6, deleting ? "DELETE FILE" : renaming ? "RENAME FILE" :
               (preview_open ? (preview_binary ? "HEX PREVIEW" : "TEXT PREVIEW") : "PREVIEW"),
@@ -106,7 +110,7 @@ static bool draw_frame(void) {
         !text(136, 26, deleting ? "CONFIRM DELETE" : renaming ? "TYPE NEW NAME" :
               (preview_error ? "READ FAILED - RET TO RETRY" : "N NEXT  P PREV"),
               UINT32_C(0xff8fa3b8)) ||
-        !fill(128, 20, 1, 85, UINT32_C(0xff20344d))) return false;
+        !fill(128, 20, 1, window_height - 35u, UINT32_C(0xff20344d))) return false;
     for (uint32_t row = 0; row < FILE_MANAGER_VISIBLE_ROWS; ++row) {
         uint32_t index = first_visible + row;
         int32_t y = (int32_t)(FILE_MANAGER_LIST_TOP + row * FILE_MANAGER_ROW_HEIGHT);
@@ -160,10 +164,11 @@ static bool draw_frame(void) {
         if (!text(136, 39, shown, UINT32_C(0xffdce7ef)) ||
             !text(136, 51, "ENTER OPEN  BKSP UP", UINT32_C(0xff8fa3b8))) return false;
     }
-    return fill(0, 105, FILE_MANAGER_WINDOW_WIDTH, 15, UINT32_C(0xff20344d)) &&
-        text(6, 109, (renaming || deleting) ? "ESC CANCEL" : "Q CLOSE", UINT32_C(0xffffffff)) &&
-        text(136, 109, deleting ? "ENTER DELETE" : renaming ? "ENTER SAVE" : "P PREV", UINT32_C(0xffffffff)) &&
-        text(200, 109, (renaming || deleting) ? "" : "N NEXT", UINT32_C(0xffffffff)) &&
+    int32_t footer_y = (int32_t)window_height - 15;
+    return fill(0, footer_y, window_width, 15, UINT32_C(0xff20344d)) &&
+        text(6, footer_y + 4, (renaming || deleting) ? "ESC CANCEL" : "Q CLOSE", UINT32_C(0xffffffff)) &&
+        text(136, footer_y + 4, deleting ? "ENTER DELETE" : renaming ? "ENTER SAVE" : "P PREV", UINT32_C(0xffffffff)) &&
+        text(200, footer_y + 4, (renaming || deleting) ? "" : "N NEXT", UINT32_C(0xffffffff)) &&
         aether_window_client_present(&client, window_slot, &reply);
 }
 
@@ -458,11 +463,19 @@ int64_t aether_main(void) {
         } else if (event.type == AETHER_WINDOW_EVENT_RESIZE) {
             uint32_t width = event.code & 0xffffu, height = event.code >> 16;
             if (width < FILE_MANAGER_WINDOW_WIDTH || height < FILE_MANAGER_WINDOW_HEIGHT) {
-                if (!aether_window_client_move(&client, window_slot, FILE_MANAGER_WINDOW_X,
-                        FILE_MANAGER_WINDOW_Y, &reply) ||
+                if (!aether_window_client_move(&client, window_slot, 0, 0, &reply) ||
                     !aether_window_client_resize(&client, window_slot, FILE_MANAGER_WINDOW_WIDTH,
-                        FILE_MANAGER_WINDOW_HEIGHT, &reply) || !draw_frame()) return 11;
+                        FILE_MANAGER_WINDOW_HEIGHT, &reply) ||
+                    !aether_window_client_move(&client, window_slot, FILE_MANAGER_WINDOW_X,
+                        FILE_MANAGER_WINDOW_Y, &reply)) return 11;
+                width = FILE_MANAGER_WINDOW_WIDTH;
+                height = FILE_MANAGER_WINDOW_HEIGHT;
             }
+            window_width = width;
+            window_height = height;
+            if (selected_file >= first_visible + visible_rows())
+                first_visible = selected_file - visible_rows() + 1u;
+            if (!draw_frame()) return 11;
         } else if (event.type == AETHER_WINDOW_EVENT_MOUSE) {
             bool pressed = (event.buttons & 1u) && !left_down;
             left_down = (event.buttons & 1u) != 0;
@@ -470,17 +483,17 @@ int64_t aether_main(void) {
             int32_t local_x = (int16_t)(event.code & 0xffffu);
             int32_t local_y = (int16_t)(event.code >> 16);
             if (renaming || deleting) {
-                if (local_y >= 105 && local_y < 120 && local_x < 128) {
+                if (local_y >= (int32_t)window_height - 15 && local_y < (int32_t)window_height && local_x < 128) {
                     renaming = deleting = false;
                     if (!draw_frame()) return 12;
-                } else if (local_y >= 105 && local_y < 120 && local_x >= 136 && local_x < 196) {
+                } else if (local_y >= (int32_t)window_height - 15 && local_y < (int32_t)window_height && local_x >= 136 && local_x < 196) {
                     if (!(deleting ? confirm_delete() : save_rename())) return 12;
                 }
                 continue;
             }
-            if (local_y >= 105 && local_y < 120 && local_x >= 136 && local_x < 184) {
+            if (local_y >= (int32_t)window_height - 15 && local_y < (int32_t)window_height && local_x >= 136 && local_x < 184) {
                 if (!page_preview(false)) return 10;
-            } else if (local_y >= 105 && local_y < 120 && local_x >= 200 && local_x < 248) {
+            } else if (local_y >= (int32_t)window_height - 15 && local_y < (int32_t)window_height && local_x >= 200 && local_x < 248) {
                 if (!page_preview(true)) return 10;
             } else if (local_x >= 4 && local_x < 116 &&
                 local_y >= (int32_t)FILE_MANAGER_LIST_TOP &&

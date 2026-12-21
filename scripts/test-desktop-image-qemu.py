@@ -124,7 +124,10 @@ def main():
                                 if sample(x, y) == color:
                                     return
                                 time.sleep(0.1)
-                            raise AssertionError(f"Pixel {(x, y)} did not become {color}")
+                            if os.environ.get("AETHER_DESKTOP_DEBUG"):
+                                shutil.copyfile(capture(), ROOT / "build/desktop-debug.ppm")
+                                print("Serial tail:", serial.read_bytes()[-2500:], flush=True)
+                            raise AssertionError(f"Pixel {(x, y)} did not become {color}, got {sample(x, y)}")
 
                         def wait_border(y, highlighted):
                             deadline = time.monotonic() + 8
@@ -230,6 +233,54 @@ def main():
                         wait_for(b"AETHER EDITOR CLOSE CONFIRMATION REQUIRED")
                         key("q")
                         wait_for(b"AETHER EDITOR CLOSED", 3)
+                        # Maximize Files, verify the expanded content, then restore
+                        # its original frame using the same title-bar control.
+                        key("f1")
+                        wait_for(b"AETHER FILE MANAGER READY", 5)
+                        move(100, -20)
+                        click()
+                        wait_color(500, 250, (16, 25, 35))
+                        wait_color(10, 2, (40, 90, 156))
+                        save_capture("aether-files-maximized")
+                        for dx, dy in ((100, -40), (100, 0), (100, 0), (4, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_color(45, 42, (40, 90, 156))
+                        from desktop_reference import wallpaper_pixel
+                        wait_color(500, 250, wallpaper_pixel(500, 250))
+                        key("q")
+                        wait_for(b"AETHER FILE MANAGER CLOSED", 5)
+                        # An editor uses the expanded viewport and retains edits
+                        # when restored to its original size.
+                        key("f3")
+                        wait_for(b"AETHER EDITOR READY", 4)
+                        for dx, dy in ((-100, 60), (-100, 0), (-100, 0), (-100, 0), (-36, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_color(500, 360, (32, 52, 77))
+                        key("a")
+                        time.sleep(0.3)
+                        for dx, dy in ((100, -60), (100, 0), (100, 0), (100, 0), (36, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_color(85, 62, (40, 90, 156))
+                        for dx, dy in ((-100, 60), (-100, 0), (-100, 0), (-100, 0), (-4, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_for(b"AETHER EDITOR CLOSE CONFIRMATION REQUIRED", 2)
+                        key("q")
+                        wait_for(b"AETHER EDITOR CLOSED", 4)
+                        key("f2")
+                        wait_for(b"AETHER SETTINGS READY", 5)
+                        move(0, 20)
+                        click()
+                        wait_color(500, 360, (32, 52, 77))
+                        for dx, dy in ((100, -80), (100, 0), (100, 0), (100, 0), (4, 0)):
+                            move(dx, dy)
+                        click()
+                        wait_color(115, 82, (40, 90, 156))
+                        key("q")
+                        wait_for(b"AETHER SETTINGS CLOSED", 5)
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
                 print(f"{firmware}: icon hover, launches, taskbar and window controls verified from the {source}")

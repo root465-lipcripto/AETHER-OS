@@ -184,10 +184,26 @@ def main():
                                 if time.monotonic()>deadline: raise AssertionError("browser resize failed")
                                 time.sleep(.15)
                             require(color_present((192,32,48)),"document lost after resize")
+                            # Maximize and restore the live document after resizing.
+                            for dx,dy in ((-38,-70),(0,-70),(0,-70),(0,-36)): move(dx,dy)
+                            click()
+                            deadline=time.monotonic()+45
+                            while pixels_at([(500,360)])[0]!=(32,52,77):
+                                if time.monotonic()>deadline:
+                                    raise AssertionError("browser maximize failed")
+                                time.sleep(.2)
+                            for dx,dy in ((100,-40),(36,0)): move(dx,dy)
+                            click()
+                            deadline=time.monotonic()+30
+                            while pixels_at([(85,42)])[0]!=(40,90,156):
+                                if time.monotonic()>deadline:
+                                    raise AssertionError("browser restore failed")
+                                time.sleep(.2)
+                            require(color_present((192,32,48)),"document lost after restore")
                             action("send-key",{"keys":[{"type":"qcode","data":"q"}],"hold-time":80})
                             wait(b"AETHER BROWSER CLOSED")
                             protocol="HTTPS" if args.https else "HTTP"
-                            print(f"UEFI: browser links, history, IPv6 DNS/{protocol}, rendering, resize and shutdown verified")
+                            print(f"UEFI: browser links, history, IPv6 DNS/{protocol}, rendering, resize, maximize, restore and shutdown verified")
                 finally:
                     proc.terminate()
                     try: proc.wait(timeout=3)
