@@ -10,6 +10,17 @@ static void require(bool condition, const char *message) {
 }
 
 int main(void) {
+    {
+        const uint32_t source[] = {0xff112233u, 0xff445566u, 0xff778899u, 0xffaabbccu};
+        uint32_t out[5 * 5];
+        for (unsigned i = 0; i < 25; ++i) out[i] = 0xdeadbeefu;
+        if (!aether_compositor_scale(out, 4, 4, 5, source, 2, 2, 2) ||
+            out[0] != 0x112233u || out[1] != 0x112233u ||
+            out[2] != 0x445566u || out[10] != 0x778899u ||
+            out[18] != 0xaabbccu || out[4] != 0xdeadbeefu ||
+            aether_compositor_scale(out, 0, 4, 5, source, 2, 2, 2)) return 99;
+    }
+
     require(aether_compositor_selftest() == 0,
             "clipping, alpha blend, and validation self-test");
 

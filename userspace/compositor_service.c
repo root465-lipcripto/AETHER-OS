@@ -2,6 +2,8 @@
 #include "include/window_protocol.h"
 #include "include/desktop_settings.h"
 #include "include/desktop_icons.h"
+#include "include/desktop_wallpaper.h"
+#include "include/desktop_taskbar.h"
 #include "include/input_keys.h"
 
 #define SCREEN_WIDTH 640u
@@ -61,13 +63,14 @@ struct user_window {
     int32_t y;
     uint32_t width;
     uint32_t height;
-    uint32_t pixels[AETHER_WINDOW_MAX_WIDTH * AETHER_WINDOW_MAX_HEIGHT];
+    uint32_t *pixels;
     uint32_t *large_pixels;
     bool bitmap_dirty;
     uint64_t z_order;
     bool focused;
     bool focus_dirty;
     uint32_t active;
+    char title[AETHER_WINDOW_TITLE_MAX + 1u];
 };
 
 struct pending_event {
@@ -92,6 +95,10 @@ static struct aether_desktop_config desktop_config = {0, true};
 static int hovered_icon = -1;
 static unsigned icon_phase;
 static uint64_t hover_started;
+static bool menu_open, bar_capture, bar_dirty;
+static int menu_hover = -1;
+static char bar_clock[6] = "--:--";
+static uint64_t clock_second = UINT64_MAX;
 static uint64_t next_z_order;
 static uint32_t focused_window = NO_WINDOW;
 static uint32_t event_head;
@@ -105,11 +112,6 @@ static const char cursor_shape[CURSOR_HEIGHT][CURSOR_WIDTH + 1u] = {
     "#.......", "##......", "#+#.....", "#++#....", "#+++#...",
     "#++++#..", "#+++++#.", "#++++++#", "#+++##..", "#++#.#..",
 };
-static const uint8_t title_glyphs[6][5] = {
-    {2, 5, 7, 5, 5}, {7, 4, 6, 4, 7}, {7, 2, 2, 2, 2},
-    {5, 5, 7, 5, 5}, {7, 4, 6, 4, 7}, {6, 5, 6, 5, 5},
-};
-
 static uint32_t frame_width(const struct user_window *window) {
     return window->width + 2u * AETHER_WINDOW_FRAME_BORDER;
 }
@@ -135,6 +137,10 @@ static void release_window_pixels(struct user_window *window) {
     if (window->large_pixels) {
         (void)aether_memory_unmap(window->large_pixels);
         window->large_pixels = 0;
+    }
+    if (window->pixels) {
+        (void)aether_memory_unmap(window->pixels);
+        window->pixels = 0;
     }
     window->bitmap_dirty = false;
 }
@@ -195,6 +201,7 @@ static void set_focus(uint32_t slot) {
         windows[focused_window].focus_dirty = true;
     }
     focused_window = slot;
+    bar_dirty = true;
     if (focused_window < AETHER_WINDOW_MAX_COUNT &&
         windows[focused_window].active) {
         windows[focused_window].focused = true;
@@ -253,6 +260,7 @@ static void close_owner_windows(uint64_t owner) {
         if (drag_window == slot) drag_window = NO_WINDOW;
         if (resize_window == slot) resize_window = NO_WINDOW;
         window->active = 0;
+        bar_dirty = true;
         release_window_pixels(window);
         window->owner = 0;
         window->z_order = 0;
@@ -330,7 +338,14 @@ static void flush_events(void) {
 }
 
 static void deliver_key(uint8_t key) {
+    if (key == 27u && menu_open) {
+        menu_open = false;
+        menu_hover = -1;
+        bar_dirty = true;
+        return;
+    }
     if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F3) {
+        if (menu_open) { menu_open = false; bar_dirty = true; }
         if (controller && pending_launch < 0)
             pending_launch = (int)(key - AETHER_KEY_F1);
         return;
@@ -366,6 +381,53 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
     bool left_released = (mouse->buttons & 1u) == 0 &&
                          (pointer_buttons & 1u) != 0;
     pointer_buttons = mouse->buttons;
+    bool over_bar = pointer_y >= AETHER_BAR_TOP;
+    bool over_menu = menu_open && aether_menu_contains(pointer_x, pointer_y);
+    if (!over_menu && menu_hover >= 0) {
+        menu_hover = -1;
+        bar_dirty = true;
+    }
+    if (bar_capture || (drag_window == NO_WINDOW && resize_window == NO_WINDOW &&
+        (over_bar || over_menu || (menu_open && left_pressed)))) {
+        int app = over_menu ? aether_menu_app_at(pointer_x, pointer_y) : -1;
+        if (menu_hover != app) { menu_hover = app; bar_dirty = true; }
+        if (left_pressed) {
+            bar_capture = true;
+            if (over_bar && pointer_x < AETHER_BAR_LAUNCH_WIDTH) {
+                menu_open = !menu_open;
+                bar_dirty = true;
+            } else if (over_menu && app >= 0) {
+                if (controller && pending_launch < 0) pending_launch = app;
+                menu_open = false;
+                bar_dirty = true;
+            } else if (over_bar) {
+                int slot = aether_bar_window_at(pointer_x, pointer_y);
+                if (slot >= 0 && windows[slot].active) {
+                    uint32_t previous = focused_window;
+                    set_focus((uint32_t)slot);
+                    windows[slot].z_order = ++next_z_order;
+                    if (previous < AETHER_WINDOW_MAX_COUNT && windows[previous].active)
+                        (void)repaint(windows[previous].x, windows[previous].y,
+                            (int64_t)windows[previous].x + frame_width(&windows[previous]),
+                            (int64_t)windows[previous].y + frame_height(&windows[previous]));
+                    (void)repaint(windows[slot].x, windows[slot].y,
+                        (int64_t)windows[slot].x + frame_width(&windows[slot]),
+                        (int64_t)windows[slot].y + frame_height(&windows[slot]));
+                }
+                if (menu_open) { menu_open = false; bar_dirty = true; }
+            } else if (menu_open && !over_menu) {
+                menu_open = false;
+                bar_dirty = true;
+            }
+        }
+        if (left_released) bar_capture = false;
+        damage[damage_count++] = (struct repaint_rect){old_x, old_y,
+            (int64_t)old_x + CURSOR_WIDTH, (int64_t)old_y + CURSOR_HEIGHT};
+        damage[damage_count++] = (struct repaint_rect){pointer_x, pointer_y,
+            (int64_t)pointer_x + CURSOR_WIDTH, (int64_t)pointer_y + CURSOR_HEIGHT};
+        (void)repaint_regions(damage, damage_count);
+        return;
+    }
     if (left_pressed && target < 0 && controller && pending_launch < 0) {
         int icon = aether_desktop_icon_at(pointer_x, pointer_y);
         if (icon >= 0) pending_launch = icon;
@@ -403,7 +465,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         uint32_t old_height = window->height;
         int32_t max_width = (int32_t)(SCREEN_WIDTH -
             (uint32_t)window->x - 2u * AETHER_WINDOW_FRAME_BORDER);
-        int32_t max_height = (int32_t)(SCREEN_HEIGHT -
+        int32_t max_height = (int32_t)(AETHER_BAR_TOP -
             (uint32_t)window->y - AETHER_WINDOW_TITLEBAR_HEIGHT -
             2u * AETHER_WINDOW_FRAME_BORDER);
         int32_t min_width = (int32_t)MIN_WINDOW_WIDTH;
@@ -444,7 +506,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         int32_t old_window_x = window->x;
         int32_t old_window_y = window->y;
         int32_t max_x = (int32_t)(SCREEN_WIDTH - frame_width(window));
-        int32_t max_y = (int32_t)(SCREEN_HEIGHT - frame_height(window));
+        int32_t max_y = (int32_t)(AETHER_BAR_TOP - frame_height(window));
         window->x += mouse->delta_x;
         window->y += mouse->delta_y;
         if (window->x < 0) window->x = 0;
@@ -535,13 +597,21 @@ static bool repaint_region(struct repaint_rect region,
     if (bottom > SCREEN_HEIGHT) bottom = SCREEN_HEIGHT;
     if (left >= right || top >= bottom) return true;
 
+    char titles[4][17] = {{0}};
+    if (bottom > AETHER_MENU_TOP) {
+        for (unsigned slot = 0; slot < 4; ++slot)
+            for (unsigned c = 0; c <= AETHER_WINDOW_TITLE_MAX; ++c)
+                titles[slot][c] = windows[slot].title[c];
+    }
     for (int64_t y = top; y < bottom; ++y) {
         for (int64_t chunk_x = left; chunk_x < right;) {
             uint32_t count = (uint32_t)(right - chunk_x);
             if (count > REPAINT_CHUNK) count = REPAINT_CHUNK;
             for (uint32_t column = 0; column < count; ++column) {
                 int64_t x = chunk_x + column;
-                uint32_t pixel = aether_desktop_theme_color(desktop_config.theme);
+                uint32_t pixel = desktop_config.theme == 0
+                    ? aether_wallpaper_pixel((unsigned)x, (unsigned)y)
+                    : aether_desktop_theme_color(desktop_config.theme);
                 uint32_t icon = aether_desktop_icon_pixel((int)x, (int)y, hovered_icon, icon_phase);
                 if (icon) pixel = blend(icon, pixel);
                 for (uint32_t layer = 0; layer < layer_count; ++layer) {
@@ -560,17 +630,9 @@ static bool repaint_region(struct repaint_rect region,
                                (int32_t)AETHER_WINDOW_TITLEBAR_HEIGHT) {
                         pixel = window->focused ? UINT32_C(0xff285a9c) :
                                                   UINT32_C(0xff424b57);
-                        int64_t glyph_x = x - ((int64_t)window->x + 22);
-                        int64_t glyph_y = y - ((int64_t)window->y + 6);
-                        if (glyph_x >= 0 && glyph_x < 24 &&
-                            glyph_y >= 0 && glyph_y < 5) {
-                            uint32_t character = (uint32_t)glyph_x / 4u;
-                            uint32_t column_in_glyph = (uint32_t)glyph_x % 4u;
-                            if (column_in_glyph < 3u &&
-                                (title_glyphs[character][glyph_y] &
-                                 (1u << (2u - column_in_glyph))) != 0)
-                                pixel = UINT32_C(0xfff2f5f9);
-                        }
+                        uint32_t text = aether_bar_text_pixel((int)x, (int)y,
+                            window->x + 8, window->y + 3, window->title, 2);
+                        if (text) pixel = text;
                     } else {
                         uint32_t client_x = (uint32_t)(x - window->x) -
                                             AETHER_WINDOW_FRAME_BORDER;
@@ -588,6 +650,14 @@ static bool repaint_region(struct repaint_rect region,
                              grip_y == grip_x + 3u))
                             pixel = UINT32_C(0xffb7c2d0);
                     }
+                }
+                if (y >= AETHER_MENU_TOP) {
+                    uint32_t active_mask = 0;
+                    for (unsigned slot = 0; slot < AETHER_WINDOW_MAX_COUNT; ++slot)
+                        if (windows[slot].active) active_mask |= 1u << slot;
+                    uint32_t bar = aether_bar_pixel((int)x, (int)y, menu_open, menu_hover,
+                        active_mask, focused_window, titles, bar_clock);
+                    if (bar) pixel = bar;
                 }
                 int64_t cursor_column = x - pointer_x;
                 int64_t cursor_row = y - pointer_y;
@@ -684,8 +754,9 @@ static bool repaint_regions(const struct repaint_rect *regions, size_t count) {
 }
 
 static void update_icon_hover(void) {
-    int next = hit_test(pointer_x, pointer_y) < 0 ?
-        aether_desktop_icon_at(pointer_x, pointer_y) : -1;
+    int next = pointer_y < AETHER_BAR_TOP &&
+        !(menu_open && aether_menu_contains(pointer_x, pointer_y)) &&
+        hit_test(pointer_x, pointer_y) < 0 ? aether_desktop_icon_at(pointer_x, pointer_y) : -1;
     uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
     int previous = hovered_icon;
     unsigned phase = icon_phase;
@@ -765,10 +836,20 @@ static int64_t handle_request(uint64_t sender,
                 size_t bytes = AETHER_WINDOW_LARGE_WIDTH * AETHER_WINDOW_LARGE_HEIGHT * sizeof(uint32_t);
                 window->large_pixels = aether_memory_map((bytes + AETHER_PAGE_SIZE - 1u) / AETHER_PAGE_SIZE);
                 if (!window->large_pixels) return -12;
+            } else {
+                size_t bytes = AETHER_WINDOW_MAX_WIDTH * AETHER_WINDOW_MAX_HEIGHT * sizeof(uint32_t);
+                window->pixels = aether_memory_map((bytes + AETHER_PAGE_SIZE - 1u) / AETHER_PAGE_SIZE);
+                if (!window->pixels) return -12;
             }
             window->owner = sender;
             window->x = request->x;
             window->y = request->y;
+            int32_t max_y = AETHER_BAR_TOP - (int32_t)(request->height +
+                AETHER_WINDOW_TITLEBAR_HEIGHT + 2u * AETHER_WINDOW_FRAME_BORDER);
+            if (window->y > max_y) window->y = max_y;
+            window->title[0] = 'W'; window->title[1] = 'I'; window->title[2] = 'N';
+            window->title[3] = ' '; window->title[4] = (char)('1' + slot);
+            window->title[5] = 0;
             window->width = request->width;
             window->height = request->height;
             window->z_order = ++next_z_order;
@@ -853,10 +934,24 @@ static int64_t handle_request(uint64_t sender,
         return 0;
     }
 
+    if (request->operation == AETHER_WINDOW_SET_TITLE) {
+        const uint8_t *bytes = (const uint8_t *)request + offsetof(struct aether_window_request, x);
+        unsigned length = 0;
+        while (length < AETHER_WINDOW_TITLE_MAX && bytes[length]) {
+            if (bytes[length] < 32 || bytes[length] > 126) return -(int64_t)AETHER_EINVAL;
+            ++length;
+        }
+        if (!length) return -(int64_t)AETHER_EINVAL;
+        for (unsigned i = 0; i < length; ++i) window->title[i] = (char)bytes[i];
+        window->title[length] = 0;
+        bar_dirty = true;
+        return 0;
+    }
+
     if (request->operation == AETHER_WINDOW_MOVE) {
         if (request->x < 0 || request->y < 0 ||
             (uint64_t)(uint32_t)request->x + frame_width(window) > SCREEN_WIDTH ||
-            (uint64_t)(uint32_t)request->y + frame_height(window) > SCREEN_HEIGHT)
+            (uint64_t)(uint32_t)request->y + frame_height(window) > AETHER_BAR_TOP)
             return -(int64_t)AETHER_EINVAL;
         int32_t old_x = window->x;
         int32_t old_y = window->y;
@@ -882,7 +977,7 @@ static int64_t handle_request(uint64_t sender,
                 2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_WIDTH ||
             (uint64_t)(uint32_t)window->y + request->height +
                 AETHER_WINDOW_TITLEBAR_HEIGHT +
-                2u * AETHER_WINDOW_FRAME_BORDER > SCREEN_HEIGHT)
+                2u * AETHER_WINDOW_FRAME_BORDER > AETHER_BAR_TOP)
             return -(int64_t)AETHER_EINVAL;
         uint32_t old_frame_width = frame_width(window);
         uint32_t old_frame_height = frame_height(window);
@@ -905,6 +1000,7 @@ static int64_t handle_request(uint64_t sender,
         uint32_t width = window->width;
         uint32_t height = window->height;
         window->active = 0;
+        bar_dirty = true;
         release_window_pixels(window);
         window->owner = 0;
         window->z_order = 0;
@@ -974,6 +1070,11 @@ int64_t aether_main(void) {
         return 1;
     }
     surface_handle = (uint64_t)created;
+    if (aether_call2(AETHER_SYS_SURFACE_FULLSCREEN, surface_handle, 1) != 0) {
+        aether_write("AETHER USER COMPOSITOR FULLSCREEN FAILED\n",
+                     sizeof("AETHER USER COMPOSITOR FULLSCREEN FAILED\n") - 1u);
+        return 1;
+    }
     if (aether_call3(AETHER_SYS_SURFACE_PRESENT, surface_handle, 0, 0) != 0) {
         aether_write("AETHER USER COMPOSITOR PRESENT FAILED\n",
                      sizeof("AETHER USER COMPOSITOR PRESENT FAILED\n") - 1u);
@@ -1025,6 +1126,29 @@ int64_t aether_main(void) {
             deliver_mouse(&mouse);
 
         update_icon_hover();
+        uint64_t second = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) / 100u;
+        if (second != clock_second) {
+            clock_second = second;
+            uint64_t utc = (uint64_t)aether_call0(AETHER_SYS_CLOCK_UTC);
+            char next[5] = {'-', '-', ':', '-', '-'};
+            if (utc) {
+                unsigned hh = (unsigned)(utc / 10000u % 100u);
+                unsigned mm = (unsigned)(utc / 100u % 100u);
+                next[0] = (char)('0' + hh / 10u); next[1] = (char)('0' + hh % 10u);
+                next[3] = (char)('0' + mm / 10u); next[4] = (char)('0' + mm % 10u);
+            }
+            for (unsigned i = 0; i < 5; ++i) {
+                if (bar_clock[i] != next[i]) { bar_clock[i] = next[i]; bar_dirty = true; }
+            }
+        }
+        if (bar_dirty) {
+            bar_dirty = false;
+            const struct repaint_rect regions[] = {
+                {0, AETHER_BAR_TOP, SCREEN_WIDTH, SCREEN_HEIGHT},
+                {AETHER_MENU_LEFT, AETHER_MENU_TOP, AETHER_MENU_RIGHT, AETHER_MENU_BOTTOM}
+            };
+            (void)repaint_regions(regions, sizeof(regions) / sizeof(regions[0]));
+        }
         if (controller && pending_launch >= 0) {
             struct aether_desktop_control launch = {
                 AETHER_DESKTOP_CONTROL_MAGIC, AETHER_DESKTOP_CONTROL_LAUNCH,

@@ -335,6 +335,7 @@ int64_t aether_main(void) {
     if (!page || !scratch || !canvas || !aether_window_client_connect(&client) ||
         !aether_window_client_open(&client,80,40,width,height,&window,&reply)) return 1;
     if ((!navigate("file:index.html",true) && !navigate("home:",true)) || !draw()) return 2;
+    (void)aether_window_client_title(&client, window, "BROWSER", &reply);
     aether_write("AETHER BROWSER READY\n",sizeof("AETHER BROWSER READY\n")-1u);
     for (;;) {
         struct aether_window_event event;

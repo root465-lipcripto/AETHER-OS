@@ -1,5 +1,6 @@
 #include "desktop_settings.h"
 #include "desktop_icons.h"
+#include "desktop_taskbar.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,8 +29,8 @@ int main(void) {
     uint32_t resting = aether_desktop_icon_pixel(22, 23, -1, 2);
     assert(aether_desktop_icon_pixel(22, 23, 1, 2) == resting);
     if (!aether_icon_art_custom(0)) {
-        assert(resting == UINT32_C(0xff101923));
-        assert(aether_desktop_icon_pixel(22, 23, 0, 2) == UINT32_C(0xffd39b39));
+        assert(resting == aether_desktop_icon_art(0, 6, 3, 0));
+        assert(resting != 0);
     }
     assert(aether_desktop_icon_pixel(8, 16, 0, 0) == UINT32_C(0xff64b5ff));
     assert(!aether_desktop_icon_art(-1, 0, 0, 0));
@@ -63,6 +64,18 @@ int main(void) {
         for (unsigned phase = 1; phase < AETHER_DESKTOP_ICON_FRAMES; ++phase)
             assert(changed[phase]);
     }
-    puts("desktop settings and icon tests passed");
+    assert(aether_bar_window_at(92, 375) == 0);
+    assert(aether_bar_window_at(207, 375) == 1);
+    assert(aether_bar_window_at(561, 375) == -1);
+    assert(aether_bar_window_at(92, 369) == -1);
+    assert(aether_menu_app_at(13, 286) == 0);
+    assert(aether_menu_app_at(13, 311) == 1);
+    assert(aether_menu_app_at(13, 336) == 2);
+    assert(aether_menu_app_at(13, 361) == -1);
+    const char titles[4][17] = {"FILES", "SETTINGS", "EDITOR", "BROWSER"};
+    assert(aether_bar_pixel(200, 370, false, -1, 0, 0, titles, "12:34") == 0xff42657du);
+    assert(aether_bar_pixel(10, 290, true, 0, 0, 0, titles, "12:34") != 0);
+    assert(aether_bar_pixel(10, 290, false, 0, 0, 0, titles, "12:34") == 0);
+    puts("desktop settings, icons and taskbar tests passed");
     return 0;
 }

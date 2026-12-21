@@ -98,12 +98,33 @@ def main():
                         def key(name):
                             action("send-key", {"keys": [{"type": "qcode", "data": name}], "hold-time": 80})
 
-                        def border(y):
+                        def capture():
                             shot = work / "screen.ppm"
                             action("human-monitor-command", {"command-line": f"screendump {shot}"})
-                            frame = shot.read_bytes()
+                            return shot
+
+                        def sample(x, y):
+                            frame = capture().read_bytes()
                             header, offset = ppm["ppm_header"](frame)
-                            return ppm["pixel"](frame, offset, 8, y, int(header[1]), int(header[2]))
+                            return ppm["pixel"](frame, offset, x, y, int(header[1]), int(header[2]))
+
+                        def border(y):
+                            return sample(8, y)
+
+                        def save_capture(name):
+                            destination = os.environ.get("AETHER_DESKTOP_CAPTURE")
+                            if destination:
+                                from PIL import Image
+                                with Image.open(capture()) as image:
+                                    image.save(Path(destination) / (name + ".png"))
+
+                        def wait_color(x, y, color):
+                            deadline = time.monotonic() + 8
+                            while time.monotonic() < deadline:
+                                if sample(x, y) == color:
+                                    return
+                                time.sleep(0.1)
+                            raise AssertionError(f"Pixel {(x, y)} did not become {color}")
 
                         def wait_border(y, highlighted):
                             deadline = time.monotonic() + 8
@@ -111,9 +132,15 @@ def main():
                                 if (border(y) == (100, 181, 255)) == highlighted:
                                     return
                                 time.sleep(0.1)
-                            raise AssertionError(f"Icon hover at y={y} did not change")
+                            raise AssertionError(f"Icon hover at y={y} did not change, got {border(y)}")
 
                         action("qmp_capabilities", {})
+                        from desktop_reference import wallpaper_pixel
+                        for x, y in ((500, 100), (100, 120), (220, 210), (350, 280),
+                                     (500, 300), (600, 40), (639, 369)):
+                            wait_color(x, y, wallpaper_pixel(x, y))
+                        wait_color(300, 370, (66, 101, 125))
+                        save_capture("aether-desktop-iceberg")
                         for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
                             move(dx, dy)
                         for index, application in enumerate((b"FILE MANAGER", b"SETTINGS", b"EDITOR")):
@@ -146,6 +173,27 @@ def main():
                         wait_for(b"AETHER SETTINGS CLOSED", 3)
                         key("q")
                         wait_for(b"AETHER FILE MANAGER CLOSED", 3)
+                        # Open the launcher from the taskbar, then switch windows
+                        # through their taskbar buttons.
+                        move(-84, 80)
+                        move(0, 95)
+                        click()
+                        wait_color(5, 267, (66, 101, 125))
+                        save_capture("aether-launcher")
+                        move(30, -62)
+                        click()
+                        wait_for(b"AETHER SETTINGS READY", 4)
+                        key("f1")
+                        wait_for(b"AETHER FILE MANAGER READY", 4)
+                        move(40, 62)
+                        click()
+                        wait_color(200, 376, (36, 85, 116))
+                        wait_color(315, 376, (26, 53, 73))
+                        save_capture("aether-taskbar-windows")
+                        key("q")
+                        wait_for(b"AETHER SETTINGS CLOSED", 4)
+                        key("q")
+                        wait_for(b"AETHER FILE MANAGER CLOSED", 4)
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
                 print(f"{firmware}: icon hover, mouse and keyboard launches verified from the {source}")

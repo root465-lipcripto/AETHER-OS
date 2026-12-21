@@ -658,3 +658,19 @@ its existing read-only AFS capability. The preview reports byte offsets and
 supports keyboard and mouse navigation. Host tests cover formatting and byte
 consumption. The compositor QEMU test checks text pixels and binary page
 restoration. See [Files](FILE_MANAGER.md) for controls and limits.
+
+## 2026-12-21 — Fullscreen desktop and taskbar
+
+The default desktop uses the supplied iceberg wallpaper, indexed to 256
+colors. Files, Settings and Editor have new original hover animations.
+The taskbar opens a launcher, switches between windows and shows UTC time.
+Window titles are set by their owners. The fullscreen surface scales to
+the firmware framebuffer and presents damaged rectangles directly when
+it is the only visible surface. Window buffers now use guarded mappings.
+
+The host suite, OVMF compositor and imported-art tests passed. QEMU
+desktop checks passed with the EPYC-v4 profile through BIOS/VBE and
+UEFI/GOP on the GPT disk. Browser and file rename/delete regressions
+also passed. Screenshots in [Desktop](DESKTOP.md) come from QEMU.
+Physical display and input compatibility remain unverified. The supplied
+wallpaper's redistribution rights have not been verified.

@@ -156,6 +156,7 @@ int aether_main(void) {
     for (size_t i = 0; i < shown; ++i) title[i] = filename[i];
     title[shown] = 0;
     if (!label(6, 12, title, CURSOR) || !draw() || !footer("TAB COMMAND")) return 4;
+    (void)aether_window_client_title(&client, window, "EDITOR", &reply);
     aether_write("AETHER EDITOR READY\n", sizeof("AETHER EDITOR READY\n") - 1);
     for (;;) {
         struct aether_window_event event;

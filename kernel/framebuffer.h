@@ -16,4 +16,8 @@ bool aether_framebuffer_ready(void);
 bool aether_framebuffer_compose(const struct aether_compositor_layer *layers,
                                 size_t layer_count, uint32_t background);
 
+bool aether_framebuffer_compose_fullscreen(const struct aether_compositor_layer *layers,
+                                           size_t layer_count, uint32_t background);
+bool aether_framebuffer_present_desktop(const uint32_t *pixels, uint32_t left,
+                                        uint32_t top, uint32_t right, uint32_t bottom);
 #endif

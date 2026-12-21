@@ -59,6 +59,7 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 52 | `AFS_PATH_RENAME` | same as 46, with paths | 0 on success, or a negative error |
 | 53 | `AFS_PATH_DELETE` | RDI: path, RSI: length | 0 on success, or a negative error |
 | 54 | `TASK_CREATE_WITH_PATH_CAP` | RDI: root AEX name, RSI: name length, RDX: path, R10: path length, R8: rights | child handle, or a negative error |
+| 55 | `SURFACE_FULLSCREEN` | RDI: owned surface handle, RSI: 0 or 1 | 0, or a negative error |
 
 `AFS_DELETE` removes a root file and releases its inode and allocated blocks.
 It requires the AFS delete right for that name. Write and rename rights alone
@@ -192,3 +193,18 @@ follows the path name, including after replacement or deletion. It grants
 neither directory listing nor access to siblings. Threads share their
 parent task's capability. `make afs-path-cap-qemu-test` checks isolation
 and persistence under BIOS and UEFI.
+
+## Fullscreen desktop surfaces
+
+`SURFACE_FULLSCREEN` enables an opaque 640×400 logical surface that fills
+the framebuffer. A fullscreen surface must be presented at (0, 0). The
+kernel scales logical pixels to the firmware framebuffer with nearest
+neighbor sampling. Other graphics surfaces are composed in logical
+coordinates while fullscreen is active. The caller must own the handle.
+An invalid handle returns `-EBADF` and an invalid mode, size or position
+returns `-EINVAL`.
+
+For a single fullscreen surface, updates accumulate a damage rectangle.
+Presentation copies that rectangle to the framebuffer. With additional
+visible surfaces the kernel composes the layers before scaling. Disabling
+fullscreen restores the ordinary surface coordinate space.

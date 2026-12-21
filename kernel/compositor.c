@@ -68,6 +68,28 @@ bool aether_compositor_render(volatile uint32_t *destination,
     return true;
 }
 
+bool aether_compositor_scale(volatile uint32_t *destination, uint32_t width,
+                             uint32_t height, uint32_t stride, const uint32_t *source,
+                             uint32_t source_width, uint32_t source_height,
+                             uint32_t source_stride) {
+    if (!destination || !source || !valid_extent(width, height, stride) ||
+        !valid_extent(source_width, source_height, source_stride)) return false;
+    uint32_t sy = 0, y_error = 0;
+    for (uint32_t y = 0; y < height; ++y) {
+        volatile uint32_t *out = destination + (size_t)y * stride;
+        const uint32_t *row = source + (size_t)sy * source_stride;
+        uint32_t sx = 0, x_error = 0;
+        for (uint32_t x = 0; x < width; ++x) {
+            out[x] = row[sx] & UINT32_C(0x00ffffff);
+            x_error += source_width;
+            while (x_error >= width) { x_error -= width; ++sx; }
+        }
+        y_error += source_height;
+        while (y_error >= height) { y_error -= height; ++sy; }
+    }
+    return true;
+}
+
 uint32_t aether_compositor_selftest(void) {
     static const uint32_t base_pixels[] = {
         UINT32_C(0xffff0000), UINT32_C(0x800000ff),

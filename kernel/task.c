@@ -99,7 +99,8 @@ struct task_control {
     uint32_t graphics_height;
     int32_t graphics_x;
     int32_t graphics_y;
-    bool graphics_visible;
+    bool graphics_visible, graphics_fullscreen, graphics_dirty;
+    uint32_t graphics_left, graphics_top, graphics_right, graphics_bottom;
     uint32_t afs_rights;
     bool network_right;
     struct storage_operation storage;
@@ -245,9 +246,11 @@ static bool render_graphics_surfaces(void) {
     struct aether_compositor_layer layers[TASK_COUNT];
     uint64_t orders[TASK_COUNT];
     size_t count = 0;
+    bool fullscreen = false;
     for (uint32_t slot = 0; slot < TASK_COUNT; ++slot) {
         const struct task_control *task = &tasks[slot];
         if (!task->graphics_pixels || !task->graphics_visible) continue;
+        fullscreen |= task->graphics_fullscreen;
         size_t position = count;
         while (position != 0 && orders[position - 1u] > task->graphics_order) {
             layers[position] = layers[position - 1u];
@@ -267,6 +270,8 @@ static bool render_graphics_surfaces(void) {
         aether_framebuffer_console_start();
         return true;
     }
+    if (fullscreen)
+        return aether_framebuffer_compose_fullscreen(layers, count, UINT32_C(0x000c131f));
     return aether_framebuffer_compose(layers, count, UINT32_C(0x000c131f));
 }
 
@@ -275,6 +280,7 @@ static bool release_graphics_surface(struct task_control *task) {
     bool redraw = task->graphics_visible;
     if (!aether_heap_free(task->graphics_pixels)) return false;
     task->graphics_handle = 0;
+    task->graphics_fullscreen = false;
     task->graphics_order = 0;
     task->graphics_pixels = 0;
     task->graphics_width = 0;
@@ -2442,6 +2448,33 @@ struct aether_exception_frame *aether_task_dispatch(
         frame->rax = current->graphics_handle;
         return frame;
     }
+    case AETHER_SYSCALL_SURFACE_FULLSCREEN: {
+        if (!current->graphics_pixels || frame->rdi != current->graphics_handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        if (frame->rsi > 1u || (frame->rsi &&
+            (current->graphics_width != 640u || current->graphics_height != 400u ||
+             (current->graphics_visible && (current->graphics_x || current->graphics_y))))) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        bool previous = current->graphics_fullscreen;
+        current->graphics_fullscreen = frame->rsi != 0;
+        if (current->graphics_fullscreen) {
+            current->graphics_dirty = true;
+            current->graphics_left = current->graphics_top = 0;
+            current->graphics_right = 640; current->graphics_bottom = 400;
+        }
+        if (current->graphics_visible && !render_graphics_surfaces()) {
+            current->graphics_fullscreen = previous;
+            (void)render_graphics_surfaces();
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            return frame;
+        }
+        frame->rax = 0;
+        return frame;
+    }
     case AETHER_SYSCALL_SURFACE_UPDATE: {
         uint64_t handle = frame->rdi;
         uint64_t offset = frame->rsi;
@@ -2469,6 +2502,23 @@ struct aether_exception_frame *aether_task_dispatch(
             (const volatile uint8_t *)(uintptr_t)frame->rdx;
         uint8_t *destination = (uint8_t *)current->graphics_pixels + offset;
         for (uint64_t i = 0; i < length; ++i) destination[i] = source[i];
+        if (current->graphics_fullscreen && length) {
+            uint32_t first = (uint32_t)(offset / 4u);
+            uint32_t last = (uint32_t)((offset + length) / 4u - 1u);
+            uint32_t top = first / 640u, bottom = last / 640u + 1u;
+            uint32_t left = first / 640u == last / 640u ? first % 640u : 0;
+            uint32_t right = first / 640u == last / 640u ? last % 640u + 1u : 640u;
+            if (!current->graphics_dirty) {
+                current->graphics_left = left; current->graphics_right = right;
+                current->graphics_top = top; current->graphics_bottom = bottom;
+                current->graphics_dirty = true;
+            } else {
+                if (left < current->graphics_left) current->graphics_left = left;
+                if (right > current->graphics_right) current->graphics_right = right;
+                if (top < current->graphics_top) current->graphics_top = top;
+                if (bottom > current->graphics_bottom) current->graphics_bottom = bottom;
+            }
+        }
         frame->rax = length;
         return frame;
     }
@@ -2482,7 +2532,8 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
             return frame;
         }
-        if (signed_x != x || signed_y != y) {
+        if (signed_x != x || signed_y != y ||
+            (current->graphics_fullscreen && (x != 0 || y != 0))) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
             return frame;
         }
@@ -2498,7 +2549,22 @@ struct aether_exception_frame *aether_task_dispatch(
         current->graphics_y = y;
         current->graphics_order = ++next_graphics_order;
         current->graphics_visible = true;
-        if (!render_graphics_surfaces()) {
+        bool alone = current->graphics_fullscreen;
+        if (alone) {
+            for (uint32_t i = 0; i < TASK_COUNT; ++i)
+                if (i != (uint32_t)current_task && tasks[i].graphics_pixels &&
+                    tasks[i].graphics_visible) alone = false;
+        }
+        bool rendered;
+        if (alone) {
+            uint32_t left = old_visible ? current->graphics_left : 0;
+            uint32_t top = old_visible ? current->graphics_top : 0;
+            uint32_t right = old_visible ? current->graphics_right : 640;
+            uint32_t bottom = old_visible ? current->graphics_bottom : 400;
+            rendered = (!current->graphics_dirty && old_visible) ||
+                aether_framebuffer_present_desktop(current->graphics_pixels, left, top, right, bottom);
+        } else rendered = render_graphics_surfaces();
+        if (!rendered) {
             current->graphics_x = old_x;
             current->graphics_y = old_y;
             current->graphics_order = old_order;
@@ -2507,6 +2573,7 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
             return frame;
         }
+        current->graphics_dirty = false;
         frame->rax = 0;
         return frame;
     }

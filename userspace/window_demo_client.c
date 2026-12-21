@@ -23,6 +23,7 @@ int64_t aether_main(void) {
             (int32_t)AETHER_WINDOW_MAX_HEIGHT - 8, 1, 1,
             UINT32_C(0xffff5000), &reply)) return 7;
 
+    (void)aether_window_client_title(&client, window, "DEMO", &reply);
     aether_write("AETHER USER COMPOSITOR WINDOW READY\n",
                  sizeof("AETHER USER COMPOSITOR WINDOW READY\n") - 1u);
 

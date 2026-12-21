@@ -25,6 +25,11 @@ bool aether_compositor_render(volatile uint32_t *destination,
                               const struct aether_compositor_layer *layers,
                               size_t layer_count);
 
+/* Nearest-neighbor scaling of a composed RGB image into a padded destination. */
+bool aether_compositor_scale(volatile uint32_t *destination, uint32_t width,
+                             uint32_t height, uint32_t stride, const uint32_t *source,
+                             uint32_t source_width, uint32_t source_height,
+                             uint32_t source_stride);
 uint32_t aether_compositor_selftest(void);
 
 #endif

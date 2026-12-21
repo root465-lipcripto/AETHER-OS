@@ -82,3 +82,10 @@ Mouse events retain screen coordinates in `x` and `y`. The low and high
 event reports client width and height in the same halves of `code` when
 the user releases the resize grip. Clients can use these events to relayout
 after moving or resizing a window.
+
+## Window titles
+
+After opening a window, call
+`aether_window_client_title(client, window, title, reply)` to set a
+printable ASCII title of up to 12 characters. The service checks ownership
+of the window. Titles appear in the title bar and taskbar.

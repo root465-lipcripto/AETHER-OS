@@ -162,6 +162,20 @@ static inline bool aether_window_client_open(
     return true;
 }
 
+/* Titles are short printable ASCII strings, owned by the window client. */
+static inline bool aether_window_client_title(struct aether_window_client *client,
+    uint32_t window, const char *title, struct aether_window_reply *reply) {
+    struct aether_window_request request = {
+        .operation = AETHER_WINDOW_SET_TITLE, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+        .window = window
+    };
+    if (!title) return false;
+    uint8_t *bytes = (uint8_t *)&request + offsetof(struct aether_window_request, x);
+    for (unsigned i = 0; i < AETHER_WINDOW_TITLE_MAX && title[i]; ++i)
+        bytes[i] = (uint8_t)title[i];
+    return aether_window_client_request(client, &request, reply) && reply->status == 0;
+}
+
 static inline bool aether_window_client_fill(
     struct aether_window_client *client, uint32_t window, int32_t x, int32_t y,
     uint32_t width, uint32_t height, uint32_t color,

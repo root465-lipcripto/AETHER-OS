@@ -15,6 +15,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "scripts")]
 import afs
+from desktop_reference import wallpaper_pixel
 
 spec = importlib.util.spec_from_file_location("icon_compiler", ROOT / "tools/build-desktop-icons.py")
 compiler = importlib.util.module_from_spec(spec)
@@ -119,7 +120,8 @@ def main():
                                 {"type": "rel", "data": {"axis": "y", "value": dy}}]})
                             time.sleep(0.15)
 
-                        resting = (134, 9, 15)
+                        background = wallpaper_pixel(36, 36)
+                        resting = tuple((c * 127 + v * 128 + 127) // 255 for c, v in zip(background, (255, 0, 0)))
                         wait_color(resting)
                         for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
                             move(dx, dy)

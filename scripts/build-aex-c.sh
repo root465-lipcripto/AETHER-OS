@@ -16,7 +16,7 @@ stem="$build_dir/$(basename -- "$output_file" .aex)"
 compile_flags=(-m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
     -fno-unwind-tables -fno-ident -mno-red-zone -msse2 -mno-avx -ftls-model=local-exec -mcmodel=large -nostdlib \
-    -I "$ROOT/userspace/include" -I "$ROOT/userspace" -I "$ROOT/kernel")
+    -I "$ROOT/userspace/include" -I "$ROOT/userspace" -I "$ROOT/kernel" -Wa,-I,"$ROOT")
 gcc "${compile_flags[@]}" -c "$source_file" -o "$stem.o"
 library_objects=()
 for library in "$@"; do

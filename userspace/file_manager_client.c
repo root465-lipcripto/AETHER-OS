@@ -417,6 +417,7 @@ int64_t aether_main(void) {
     if (!aether_window_client_open(&client, FILE_MANAGER_WINDOW_X,
             FILE_MANAGER_WINDOW_Y, FILE_MANAGER_WINDOW_WIDTH,
             FILE_MANAGER_WINDOW_HEIGHT, &window_slot, &reply) || !draw_frame()) return 2;
+    (void)aether_window_client_title(&client, window_slot, "FILES", &reply);
     aether_write("AETHER FILE MANAGER READY\n", sizeof("AETHER FILE MANAGER READY\n") - 1u);
     for (;;) {
         struct aether_window_event event;

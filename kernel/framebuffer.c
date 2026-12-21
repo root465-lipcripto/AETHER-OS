@@ -402,3 +402,56 @@ bool aether_framebuffer_compose(const struct aether_compositor_layer *layers,
     }
     return true;
 }
+
+/* The desktop uses a fixed logical surface. Compose overlays in that same
+   coordinate space before scaling the result to the firmware framebuffer. */
+bool aether_framebuffer_compose_fullscreen(const struct aether_compositor_layer *layers,
+                                           size_t layer_count, uint32_t background) {
+    static uint32_t logical[640u * 400u];
+    if (!ready || !aether_compositor_render(logical, 640, 400, 640,
+                                             background, layers, layer_count) ||
+        !aether_compositor_scale(pixels, width, height, stride, logical, 640, 400, 640))
+        return false;
+    console_ready = false;
+    cursor_drawn = false;
+    if (pixel_format == AETHER_FRAMEBUFFER_PIXEL_RGBX8) {
+        for (uint32_t y = 0; y < height; ++y) {
+            volatile uint32_t *row = pixels + (uint64_t)y * stride;
+            for (uint32_t x = 0; x < width; ++x) {
+                uint32_t value = row[x];
+                row[x] = ((value & 0x000000ffu) << 16) |
+                         (value & 0x0000ff00u) | ((value & 0x00ff0000u) >> 16);
+            }
+        }
+    }
+    return true;
+}
+
+/* Present an opaque 640x400 desktop damage rectangle directly to the GOP/VBE.
+   Ceiling the boundaries preserves the nearest-neighbor mapping at any size. */
+bool aether_framebuffer_present_desktop(const uint32_t *source, uint32_t left,
+                                        uint32_t top, uint32_t right, uint32_t bottom) {
+    if (!ready || !source || left >= right || top >= bottom ||
+        right > 640 || bottom > 400) return false;
+    uint32_t x0 = (left * width + 639u) / 640u;
+    uint32_t x1 = (right * width + 639u) / 640u;
+    uint32_t y0 = (top * height + 399u) / 400u;
+    uint32_t y1 = (bottom * height + 399u) / 400u;
+    for (uint32_t y = y0; y < y1; ++y) {
+        volatile uint32_t *out = pixels + (uint64_t)y * stride;
+        const uint32_t *row = source + (uint64_t)(y * 400u / height) * 640u;
+        uint32_t sx = x0 * 640u / width, error = x0 * 640u % width;
+        for (uint32_t x = x0; x < x1; ++x) {
+            uint32_t value = row[sx] & 0x00ffffffu;
+            if (pixel_format == AETHER_FRAMEBUFFER_PIXEL_RGBX8)
+                value = ((value & 0xffu) << 16) | (value & 0xff00u) |
+                        ((value >> 16) & 0xffu);
+            out[x] = value;
+            error += 640u;
+            while (error >= width) { error -= width; ++sx; }
+        }
+    }
+    console_ready = false;
+    cursor_drawn = false;
+    return true;
+}

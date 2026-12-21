@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
+from desktop_reference import wallpaper_pixel
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,7 +50,9 @@ def ppm_header(data: bytes) -> tuple[list[str], int]:
 
 def pixel(data: bytes, offset: int, x: int, y: int, width: int,
           height: int) -> tuple[int, int, int]:
-    require(0 <= x < width and 0 <= y < height, "pixel coordinate out of bounds")
+    # Convert logical desktop coordinates to the fullscreen framebuffer.
+    require(0 <= x < 640 and 0 <= y < 400, "desktop coordinate out of bounds")
+    x, y = (x * width + 639) // 640, (y * height + 399) // 400
     start = offset + (y * width + x) * 3
     return tuple(data[start:start + 3])
 
@@ -115,7 +118,7 @@ def verify_desktop_restart(command: list[str], serial_path: Path, qmp_path: Path
             time.sleep(0.15)
         require(sample(8, 16) == (100, 181, 255), "restarted desktop did not hover the folder")
         for _ in range(3):
-            require(sample(22, 23) == (16, 25, 35), "reduced motion did not persist")
+            require(sample(37, 28) == (16, 25, 35), "reduced motion did not persist")
             time.sleep(0.2)
 
         cursor = 0
@@ -391,15 +394,15 @@ def main() -> int:
                          {"type": "rel", "data": {"axis": "y", "value": dy}}])
                 time.sleep(0.15)
 
-            wait_pixel_value(22, 23, (16, 25, 35))
+            wait_pixel_value(37, 28, (16, 25, 35))
             for dx, dy in ((-100, -70), (-100, -70), (-96, -28)):
                 move_pointer(dx, dy)
             wait_pixel_value(8, 16, (100, 181, 255))
-            wait_pixel_value(22, 23, (211, 155, 57))
+            wait_pixel_value(37, 28, (255, 216, 121))
             for dx, dy in ((100, 70), (100, 70), (96, 28)):
                 move_pointer(dx, dy)
             wait_pixel_value(320, 200, (0, 0, 0))
-            wait_pixel_value(22, 23, (16, 25, 35))
+            wait_pixel_value(37, 28, (16, 25, 35))
             wait_serial(b"aether> ", 10)
             serial.sendall(b"start window-demo\n")
             wait_serial(b"AETHER USER COMPOSITOR WINDOW READY", 10)
@@ -419,7 +422,7 @@ def main() -> int:
                     "user compositor did not render the maximum-width edge pixel")
             require(pixel(data, pixel_offset, 433, 329, width, height) == (255, 80, 0),
                     "user compositor did not render content beside the resize grip")
-            require(pixel(data, pixel_offset, 502, 205, width, height) == (12, 19, 31),
+            require(pixel(data, pixel_offset, 502, 205, width, height) == wallpaper_pixel(502, 205),
                     "window move did not restore the old desktop pixel")
 
             pointer([{"type": "rel", "data": {"axis": "x", "value": 1}},
@@ -456,8 +459,8 @@ def main() -> int:
             pointer([{"type": "rel", "data": {"axis": "x", "value": 20}},
                      {"type": "rel", "data": {"axis": "y", "value": 15}}])
             wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
-            wait_pixel_value(360, 218, (40, 90, 156))
-            wait_pixel_value(363, 221, (242, 245, 249))
+            wait_pixel_value(360, 214, (40, 90, 156))
+            wait_pixel_value(328, 203, (230, 241, 250))
             wait_pixel_value(325, 210, (66, 75, 87))
             wait_pixel_value(350, 238, (255, 0, 255))
             pointer([{"type": "btn", "data": {"down": False,
@@ -470,12 +473,12 @@ def main() -> int:
             pointer([{"type": "rel", "data": {"axis": "x", "value": -20}},
                      {"type": "rel", "data": {"axis": "y", "value": -15}}])
             wait_pixel_value(441, 330, (16, 21, 28))
-            wait_pixel_value(461, 352, (12, 19, 31))
+            wait_pixel_value(461, 352, wallpaper_pixel(461, 352))
             wait_pixel_value(350, 238, (255, 0, 255))
-            wait_pixel_value(453, 344, (12, 19, 31))
+            wait_pixel_value(453, 344, wallpaper_pixel(453, 344))
             pointer([{"type": "rel", "data": {"axis": "x", "value": 20}},
                      {"type": "rel", "data": {"axis": "y", "value": 15}}])
-            wait_pixel_value(453, 344, (12, 19, 31))
+            wait_pixel_value(453, 344, wallpaper_pixel(453, 344))
             pointer([{"type": "btn", "data": {"down": False,
                                                    "button": "left"}}])
             pointer([{"type": "rel", "data": {"axis": "x", "value": -100}},
@@ -485,14 +488,14 @@ def main() -> int:
             wait_serial(b"AETHER USER WINDOW KEY z RECEIVED", 8)
             wait_serial(b"AETHER USER WINDOW INVALID RESIZE REJECTED", 5)
             wait_pixel_value(461, 330, (16, 21, 28))
-            wait_pixel_value(453, 344, (12, 19, 31))
+            wait_pixel_value(453, 344, wallpaper_pixel(453, 344))
             wait_pixel_value(350, 238, (255, 0, 255))
             key("x")
             wait_serial(b"AETHER USER WINDOW RESIZE REQUEST OK", 5)
             key("t")
             wait_serial(b"AETHER DESKTOP THEME DENIED", 5)
             wait_pixel_value(431, 300, (16, 21, 28))
-            wait_pixel_value(453, 344, (12, 19, 31))
+            wait_pixel_value(453, 344, wallpaper_pixel(453, 344))
             wait_pixel_value(350, 238, (255, 0, 255))
             key("q")
             wait_serial(b"AETHER USER WINDOW CLIENT EXIT KEY RECEIVED", 5)
@@ -515,7 +518,7 @@ def main() -> int:
             wait_serial(b"AETHER USER WINDOW RESIZE REQUEST OK", 5, 2)
             key("q")
             wait_serial(b"AETHER USER WINDOW CLIENT EXIT KEY RECEIVED", 5, 2)
-            wait_pixel_value(333, 223, (12, 19, 31))
+            wait_pixel_value(333, 223, wallpaper_pixel(333, 223))
             serial.sendall(b"reap\n")
             wait_serial(b"reaped exited children", 8, 2)
 
@@ -547,7 +550,7 @@ def main() -> int:
                 wait_serial(b"AETHER USER WINDOW CLIENT EXIT KEY RECEIVED", 5,
                             client_number)
                 time.sleep(0.1)
-                wait_pixel_value(333, 223, (12, 19, 31))
+                wait_pixel_value(333, 223, wallpaper_pixel(333, 223))
                 serial.sendall(b"reap\n")
                 wait_serial(b"reaped exited children", 8, client_number)
 
@@ -567,10 +570,12 @@ def main() -> int:
             def preview_pixels():
                 frame = capture(screenshot)
                 header, offset = ppm_header(frame)
-                width = int(header[1])
-                return b"".join(frame[offset + (y * width + 177) * 3:
-                                      offset + (y * width + 329) * 3]
-                                for y in range(96, 157))
+                width, height = map(int, header[1:3])
+                left, right = 177 * width // 640, 329 * width // 640
+                top, bottom = 96 * height // 400, 157 * height // 400
+                return b"".join(frame[offset + (y * width + left) * 3:
+                                      offset + (y * width + right) * 3]
+                                for y in range(top, bottom))
             first_preview = preview_pixels()
             key("n")
             wait_serial(b"AETHER FILE MANAGER NEXT", 5)

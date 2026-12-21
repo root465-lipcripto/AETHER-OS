@@ -113,6 +113,7 @@ services-qemu-test: build service-config-test
 desktop-test:
 	mkdir -p build
 	python3 tools/build-desktop-icons.py --check
+	python3 tests/test_wallpaper.py
 	python3 tests/test_desktop_art.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace/include tests/test_desktop.c -o build/test-desktop
 	./build/test-desktop

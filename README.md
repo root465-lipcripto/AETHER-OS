@@ -31,7 +31,7 @@ The project is being built as a long-running system, with small milestones that 
 | Secondary processors | [xAPIC startup](docs/SMP.md), per-CPU GDT/TSS and stacks, local timer interrupts, and user task scheduling | BIOS/UEFI QEMU with 1, 2, 4 and 8 CPUs passes startup checks. Four-CPU sessions verify concurrent user tasks and desktop interaction. |
 | LAPIC, PIT and COM1 interrupts | Calibrated xAPIC periodic timer with 100 Hz target, legacy PIT/PIC fallback, and UART receive on IRQ4 | BIOS/UEFI QEMU verifies timer preemption in both modes; shell tests verify IRQ4 input |
 | User-space window service | Optional `compositor` service, reusable window and basic text headers, a read-only AFS file manager, and a [per-file text editor](docs/EDITOR.md) | `make uefi-compositor-service-test` verifies compositor behavior, file access restrictions, keyboard selection, and editor save/discard under OVMF/QEMU |
-| Desktop | [Persistent themes and reduced motion](docs/DESKTOP.md), three clickable icons with hover animation, and a settings window | OVMF/QEMU checks launches, live changes, hover pixels, access restrictions, and settings after reboot |
+| Desktop | [Fullscreen wallpaper and taskbar](docs/DESKTOP.md), three original hover-animated icons, window switching, persistent themes and reduced motion | BIOS/VBE and UEFI/GOP QEMU check wallpaper pixels, launcher, taskbar and application input |
 | Service supervision | [Optional supervisor](docs/SERVICES.md) with AEX arguments, restart policies, persistent logs, and ACL-controlled service discovery and IPC | `make services-qemu-test` checks policies, permissions, arguments, reboot persistence, revocation, and reconnection |
 
 ![AETHER's UEFI GOP boot console in QEMU](docs/assets/aether-uefi-gop-qemu.png)

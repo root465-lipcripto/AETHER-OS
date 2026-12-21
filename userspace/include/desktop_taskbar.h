@@ -1,0 +1,100 @@
+#ifndef AETHER_DESKTOP_TASKBAR_H
+#define AETHER_DESKTOP_TASKBAR_H
+#include "desktop_icons.h"
+
+#define AETHER_BAR_TOP 370
+#define AETHER_BAR_LAUNCH_WIDTH 86
+#define AETHER_BAR_CLOCK_LEFT 562
+#define AETHER_BAR_BUTTON_LEFT 92
+#define AETHER_BAR_BUTTON_WIDTH 115
+#define AETHER_MENU_LEFT 5
+#define AETHER_MENU_TOP 267
+#define AETHER_MENU_RIGHT 166
+#define AETHER_MENU_BOTTOM 365
+#define AETHER_MENU_ITEM_TOP 286
+#define AETHER_MENU_ITEM_HEIGHT 25
+
+/* All rectangles use exclusive right and bottom edges. */
+static inline int aether_bar_window_at(int x, int y) {
+    if (y < AETHER_BAR_TOP || y >= 400 || x < AETHER_BAR_BUTTON_LEFT ||
+        x >= AETHER_BAR_CLOCK_LEFT) return -1;
+    int slot = (x - AETHER_BAR_BUTTON_LEFT) / AETHER_BAR_BUTTON_WIDTH;
+    return slot < 4 && (x - AETHER_BAR_BUTTON_LEFT) % AETHER_BAR_BUTTON_WIDTH < 110
+           ? slot : -1;
+}
+static inline int aether_menu_app_at(int x, int y) {
+    if (x < AETHER_MENU_LEFT + 4 || x >= AETHER_MENU_RIGHT - 4 ||
+        y < AETHER_MENU_ITEM_TOP || y >= AETHER_MENU_ITEM_TOP + 3 * AETHER_MENU_ITEM_HEIGHT)
+        return -1;
+    return (y - AETHER_MENU_ITEM_TOP) / AETHER_MENU_ITEM_HEIGHT;
+}
+static inline bool aether_menu_contains(int x, int y) {
+    return x >= AETHER_MENU_LEFT && x < AETHER_MENU_RIGHT &&
+           y >= AETHER_MENU_TOP && y < AETHER_MENU_BOTTOM;
+}
+static inline uint32_t aether_bar_text_pixel(int x, int y, int left, int top,
+                                             const char *text, unsigned scale) {
+    if (x < left || y < top || y >= top + (int)(5u * scale)) return 0;
+    unsigned col = (unsigned)(x - left) / scale;
+    unsigned character = col / 4u, bit = col % 4u;
+    if (bit >= 3u) return 0;
+    unsigned i = 0;
+    while (i < character && text[i]) ++i;
+    if (i != character || !text[i]) return 0;
+    uint8_t rows[5];
+    aether_window_ui_glyph(text[i], rows);
+    return rows[(unsigned)(y - top) / scale] & (1u << (2u - bit))
+        ? UINT32_C(0xffe6f1fa) : 0;
+}
+static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
+                                       unsigned active_mask, unsigned focused,
+                                       const char titles[4][17], const char clock[6]) {
+    if (menu && aether_menu_contains(x, y)) {
+        if (x == AETHER_MENU_LEFT || x == AETHER_MENU_RIGHT - 1 ||
+            y == AETHER_MENU_TOP || y == AETHER_MENU_BOTTOM - 1) return 0xff42657du;
+        uint32_t color = 0xff142b3du;
+        int app = aether_menu_app_at(x, y);
+        if (app >= 0) {
+            if (app == hover_app) color = 0xff245574u;
+            int iy = AETHER_MENU_ITEM_TOP + app * AETHER_MENU_ITEM_HEIGHT;
+            uint32_t art = aether_desktop_icon_art(app, x - 13, y - iy - 3, 0);
+            if (art) return art;
+            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR"};
+            uint32_t text = aether_bar_text_pixel(x, y, 45, iy + 8, labels[app], 2);
+            if (text) return text;
+        } else {
+            uint32_t text = aether_bar_text_pixel(x, y, 13, 274, "AETHER", 1);
+            if (text) return text;
+        }
+        return color;
+    }
+    if (y < AETHER_BAR_TOP || y >= 400 || x < 0 || x >= 640) return 0;
+    if (y == AETHER_BAR_TOP) return 0xff42657du;
+    uint32_t color = 0xff102334u;
+    if (x < AETHER_BAR_LAUNCH_WIDTH) {
+        if (menu) color = 0xff245574u;
+        /* Small geometric A mark. */
+        int dx = x - 14, dy = y - 377;
+        if (dy >= 0 && dy < 16 && dx >= 0 && dx < 16 &&
+            (dx == 7 - dy / 2 || dx == 8 + dy / 2 ||
+             (dy == 10 && dx >= 3 && dx <= 12))) return 0xff80d6f4u;
+        uint32_t text = aether_bar_text_pixel(x, y, 36, 380, "AETHER", 2);
+        if (text) return text;
+    }
+    int slot = aether_bar_window_at(x, y);
+    if (slot >= 0 && (active_mask & (1u << slot))) {
+        int left = AETHER_BAR_BUTTON_LEFT + slot * AETHER_BAR_BUTTON_WIDTH;
+        if (y >= 375 && y < 396) {
+            color = focused == (unsigned)slot ? 0xff245574u : 0xff1a3549u;
+            if (focused == (unsigned)slot && y == 395) return 0xff80d6f4u;
+            uint32_t text = aether_bar_text_pixel(x, y, left + 6, 380, titles[slot], 2);
+            if (text) return text;
+        }
+    }
+    if (x >= AETHER_BAR_CLOCK_LEFT) {
+        uint32_t text = aether_bar_text_pixel(x, y, 580, 380, clock, 2);
+        if (text) return text;
+    }
+    return color;
+}
+#endif

@@ -64,6 +64,7 @@ int64_t aether_main(void) {
     motion = saved_motion = parsed.motion;
     if (!aether_window_client_open(&client, 110, 80, 120, 120, &window, &reply) ||
         !draw("1-3 M MOTION S SAVE Q")) return 3;
+    (void)aether_window_client_title(&client, window, "SETTINGS", &reply);
     aether_write("AETHER SETTINGS READY\n", sizeof("AETHER SETTINGS READY\n") - 1);
     for (;;) {
         struct aether_window_event event;
