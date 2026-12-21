@@ -3,7 +3,9 @@
 AETHER can verify signed packages in Ring 3 and explicitly stage a verified
 package in AFS. Staging writes only candidate files. It does not change
 the running kernel, boot files, installed applications, or boot selection.
-Automatic installation and boot rollback are still unimplemented.
+The optional [signed UEFI boot slots](BOOT_SLOTS.md) support trial
+boots and manual confirmation. Automatic installation and BIOS support
+remain unimplemented.
 
 ## Package format
 
@@ -78,37 +80,22 @@ been tested under physical power loss.
 The installed sequence and public key are build-time inputs for this
 initial verifier. The default desktop image contains no provisioned
 signing key or update agent. A build-time sequence is not a persistent
-anti-rollback counter. The current firmware loader checks kernel
-integrity with a noncryptographic checksum, and writable AFS can contain
-a replaced verifier. This implementation therefore does not establish
+anti-rollback counter. The default firmware loader checks kernel integrity with a
+noncryptographic checksum, and writable AFS can contain a replaced verifier. This implementation therefore does not establish
 a trusted boot chain or protect against an attacker who can rewrite the
 disk. Do not activate staged packages using the current shell.
 
-## Recovery and activation design
+## Recovery and activation
 
-The next implementation must provide a trusted boot verifier and
-independently provisioned trust anchors, plus two bootable slots and
-a recovery path. Each slot must be verified against its signed target,
-architecture, payload size and digest before execution. The boot control
-record must identify the confirmed slot and sequence, the optional
-trial slot and sequence, and the remaining trial attempts.
+The optional [signed UEFI boot slots](BOOT_SLOTS.md) verify a confirmed
+kernel and a trial kernel, persist attempt counts in redundant records,
+and fall back to the confirmed slot when a trial fails. An operator
+currently confirms a healthy trial offline. AFS candidates are not
+automatically installed into the ESP.
 
-Write and verify the inactive slot before publishing a trial record.
-Persist the attempt decrement before transferring control to the trial
-slot. Only a successful health acknowledgement may promote that slot
-and advance the installed sequence. If attempts expire or verification
-fails, select the previously confirmed slot. Recovery must remain
-available if both slots or control records are invalid. A power loss
-at any write boundary must leave at least one valid control record and
-one previously confirmed bootable slot.
-
-The implementation still needs redundant, checksummed control records,
-durable ordering and readback, boot health acknowledgement, signed
-kernel loading on both firmware paths, and interruption tests at each
-transition. Protecting the rollback floor against deliberate disk
-replay additionally requires a trusted monotonic store or equivalent
-hardware-backed policy. Key rotation and revocation need their own
-authenticated policy before production deployment.
+Signed BIOS loading, automatic health acknowledgement, trusted monotonic
+rollback state, key rotation and revocation remain open. The default
+development loaders do not enforce signed boot.
 
 ## Verification
 

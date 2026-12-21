@@ -93,7 +93,7 @@ bool aether_rsa_verify_pkcs1_sha256(const struct aether_rsa_public *key,
 
 bool aether_rsa_verify_pss_sha256(const struct aether_rsa_public *key,
     const uint8_t hash[32], const uint8_t *signature, size_t length) {
-    uint8_t encoded[AETHER_RSA_MAX_BYTES], db[AETHER_RSA_MAX_BYTES], mask[32], expected[32];
+    uint8_t encoded[AETHER_RSA_MAX_BYTES], db[AETHER_RSA_MAX_BYTES] = {0}, mask[32], expected[32];
     if (!hash || !public_operation(key,signature,length,encoded)) return false;
     /* emBits = modulusBits - 1, SHA-256, MGF1-SHA-256, salt length 32. */
     size_t db_length=length-33u;

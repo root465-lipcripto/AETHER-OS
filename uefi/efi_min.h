@@ -116,10 +116,12 @@ struct efi_file_protocol {
     efi_file_close_fn close;
     void *delete_file;
     efi_file_read_fn read;
-    void *write;
+    efi_file_read_fn write;
     void *get_position;
-    void *set_position;
+    efi_status (EFIAPI *set_position)(struct efi_file_protocol *, uint64_t);
     efi_file_get_info_fn get_info;
+    void *set_info;
+    efi_file_close_fn flush;
 };
 
 struct efi_simple_file_system_protocol {

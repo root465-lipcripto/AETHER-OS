@@ -83,9 +83,11 @@ static uint64_t find_acpi_rsdp(const struct efi_system_table *st) {
     }
     return fallback;
 }
+#ifndef AETHER_SECURE_BOOT
 static efi_char16 kernel_path[] = {
     '\\', 'A', 'E', 'T', 'H', 'E', 'R', '\\', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', 0
 };
+#endif
 static efi_char16 boot_message[] = {'A','E','T','H','E','R',' ','U','E','F','I',' ','B','O','O','T','\r','\n',0};
 static efi_char16 handoff_message[] = {'L','o','a','d','i','n','g',' ','k','e','r','n','e','l',' ','a','n','d',' ','e','x','i','t','i','n','g',' ','b','o','o','t',' ','s','e','r','v','i','c','e','s','\r','\n',0};
 static const char debug_digits[] = "0123456789abcdef";
@@ -135,9 +137,9 @@ static void zero_bytes(void *memory, efi_uintn size) {
     for (efi_uintn i = 0; i < size; ++i) p[i] = 0;
 }
 
-static uint32_t kernel_image_hash(const uint8_t *image, efi_uintn size) {
+static uint32_t kernel_image_hash(const uint8_t *image, efi_uintn size, efi_uintn header_offset) {
     uint32_t hash = UINT32_C(0x811c9dc5);
-    const efi_uintn hash_begin = AETHER_KERNEL_HEADER_OFFSET + AETHER_KERNEL_IMAGE_HASH_OFFSET;
+    const efi_uintn hash_begin = header_offset + AETHER_KERNEL_IMAGE_HASH_OFFSET;
     const efi_uintn hash_end = hash_begin + sizeof(uint32_t);
     for (efi_uintn i = 0; i < size; ++i) {
         uint8_t byte = (i >= hash_begin && i < hash_end) ? 0u : image[i];
@@ -147,12 +149,12 @@ static uint32_t kernel_image_hash(const uint8_t *image, efi_uintn size) {
 }
 
 static unsigned validate_kernel_image(const void *buffer, efi_uintn file_size,
-                                 efi_uintn memory_size) {
-    const efi_uintn header_end = AETHER_KERNEL_HEADER_OFFSET + sizeof(struct aether_kernel_image_header);
+                                 efi_uintn memory_size, efi_uintn header_offset) {
+    const efi_uintn header_end = header_offset + sizeof(struct aether_kernel_image_header);
     if (file_size < header_end) return AETHER_BOOT_HEADER;
     const uint8_t *image = (const uint8_t *)buffer;
     const struct aether_kernel_image_header *header =
-        (const struct aether_kernel_image_header *)(const void *)(image + AETHER_KERNEL_HEADER_OFFSET);
+        (const struct aether_kernel_image_header *)(const void *)(image + header_offset);
     if (!(header->magic == AETHER_KERNEL_IMAGE_MAGIC &&
            header->version == AETHER_KERNEL_IMAGE_VERSION &&
            header->header_size == sizeof(*header) &&
@@ -160,12 +162,12 @@ static unsigned validate_kernel_image(const void *buffer, efi_uintn file_size,
            header->flags == 0 && header->file_size == file_size &&
            header->memory_size == memory_size && header->entry_offset == 0 &&
            header->reserved == 0 && file_size <= memory_size)) return AETHER_BOOT_HEADER;
-    return header->image_hash == kernel_image_hash(image, file_size) ? 0u : AETHER_BOOT_CHECKSUM;
+    return header->image_hash == kernel_image_hash(image, file_size, header_offset) ? 0u : AETHER_BOOT_CHECKSUM;
 }
 
 static efi_status get_kernel_file(struct efi_system_table *st, efi_handle image,
                                   void **kernel_buffer, efi_uintn *kernel_size,
-                                  unsigned *failure) {
+                                  unsigned *failure, efi_char16 *path, efi_uintn max_size) {
     struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
     efi_handle_protocol_fn handle_protocol = (efi_handle_protocol_fn)bs->slots[EFI_BS_HANDLE_PROTOCOL];
     efi_allocate_pool_fn allocate_pool = (efi_allocate_pool_fn)bs->slots[EFI_BS_ALLOCATE_POOL];
@@ -183,7 +185,7 @@ static efi_status get_kernel_file(struct efi_system_table *st, efi_handle image,
     if (status & EFI_ERROR_BIT) { debug_puts("SimpleFileSystem protocol failed\r\n"); return status; }
     status = fs->open_volume(fs, &root);
     if (status & EFI_ERROR_BIT) { debug_puts("OpenVolume failed\r\n"); return status; }
-    status = root->open(root, &kernel, kernel_path, EFI_FILE_MODE_READ, 0);
+    status = root->open(root, &kernel, path, EFI_FILE_MODE_READ, 0);
     if (status & EFI_ERROR_BIT) { debug_puts("Kernel file open failed\r\n"); root->close(root); return status; }
 
     status = kernel->get_info(kernel, &file_info_guid, &info_size, 0);
@@ -199,7 +201,7 @@ static efi_status get_kernel_file(struct efi_system_table *st, efi_handle image,
     info = (struct efi_file_info *)info_buffer;
     status = kernel->get_info(kernel, &file_info_guid, &info_size, info);
     if (status & EFI_ERROR_BIT) { debug_puts("Kernel GetInfo failed\r\n"); goto cleanup; }
-    if (info->file_size > EFI_MAX_KERNEL_FILE) {
+    if (info->file_size > max_size) {
         *failure = AETHER_BOOT_HEADER;
         status = EFI_ERROR_BIT | 2u;
         goto cleanup;
@@ -230,6 +232,10 @@ cleanup:
     root->close(root);
     return status;
 }
+
+#ifdef AETHER_SECURE_BOOT
+#include "secure_boot.inc"
+#endif
 
 static efi_status capture_memory_map(struct efi_boot_services *bs,
                                      void **map_buffer, efi_uintn *map_size,
@@ -306,13 +312,20 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     debug_puts("AETHER EFI entry\r\n");
     (void)output(st, boot_message);
     debug_puts("Opening kernel file\r\n");
-    status = get_kernel_file(st, image, &kernel_file, &kernel_file_size, &failure);
+    efi_uintn kernel_memory_size = AETHER_KERNEL_MEMORY_SIZE;
+    efi_uintn kernel_header_offset = AETHER_KERNEL_HEADER_OFFSET;
+#ifdef AETHER_SECURE_BOOT
+    if (!secure_kernel(st, image, &kernel_file, &kernel_file_size, &kernel_memory_size, &kernel_header_offset)) {
+        boot_failure(st, AETHER_BOOT_HEADER);
+        return EFI_ERROR_BIT | 2u;
+    }
+#else
+    status = get_kernel_file(st, image, &kernel_file, &kernel_file_size, &failure,
+                             kernel_path, EFI_MAX_KERNEL_FILE);
     if (status & EFI_ERROR_BIT) { debug_puts("Kernel file stage failed"); debug_hex(status); boot_failure(st, failure); return status; }
+#endif
     debug_puts("Kernel file read\r\n");
-
-    /* The linked kernel uses a 16 KiB bootstrap stack beyond its file image. */
-    const efi_uintn kernel_memory_size = AETHER_KERNEL_MEMORY_SIZE;
-    failure = validate_kernel_image(kernel_file, kernel_file_size, kernel_memory_size);
+    failure = validate_kernel_image(kernel_file, kernel_file_size, kernel_memory_size, kernel_header_offset);
     if (failure) {
         debug_puts("Kernel image rejected: header, bounds, or hash mismatch\r\n");
         boot_failure(st, failure);

@@ -264,3 +264,15 @@ The desktop and launcher now open AETHER Web with a fourth original
 hover-animated icon. F4 opens the browser through the same fixed shell
 launch path. QEMU desktop checks exercise the icon, launcher entry and
 shortcut alongside taskbar and window controls.
+
+
+## 2026-12-21 — Signed UEFI boot slots
+
+An optional UEFI loader verifies signed kernels in two slots. It persists
+trial attempts before handoff and returns to the confirmed slot on failure
+or exhaustion. Host tooling stages and manually confirms a trial. OVMF
+tests cover read-only media, corrupt packages, damaged records and fallback.
+
+Signed BIOS loading, automatic kernel health acknowledgement, protected
+rollback state and firmware authentication of the loader remain open.
+See [Signed UEFI boot slots](BOOT_SLOTS.md).

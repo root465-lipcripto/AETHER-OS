@@ -1,0 +1,109 @@
+# Signed UEFI boot slots
+
+The optional provisioned UEFI loader verifies a signed kernel package before
+loading it. It supports a confirmed slot and a trial slot with three attempts.
+The default development loader and BIOS images retain their existing behavior.
+This feature does not enable UEFI Secure Boot on the machine.
+
+## Boot sequence
+
+The loader reads `AETHER/BOOT0.CTL` and `AETHER/BOOT1.CTL` from its own
+EFI System Partition. It selects the valid record with the highest generation.
+Equal generations must contain identical records. A record contains the
+confirmed slot and sequence, the optional trial slot and sequence, and the
+remaining attempts.
+
+The confirmed package must verify before a trial can run. The loader verifies
+the trial signature, target, sequence, payload digest and kernel image header.
+It decrements the attempt count in the other record, calls the UEFI file
+flush operation, and reopens the record for comparison before entering the
+trial kernel. A failed write selects the confirmed kernel. A rejected or
+exhausted trial is abandoned. When both records or the confirmed package
+are invalid, the loader stops and requires external recovery.
+
+The two records are each 72 bytes. The first 40 bytes hold the
+`AETHBST1` marker, three little-endian 64-bit values for generation,
+confirmed sequence and trial sequence, three bytes for confirmed slot,
+trial slot and attempts, and five zero bytes. The final 32 bytes are the
+SHA-256 of the first 40 bytes. Slot numbers are 0 and 1. A missing trial
+uses slot 255 and zero sequence and attempts. Generation zero is invalid.
+
+The UEFI file protocol defines the flush operation in the
+[UEFI media access specification](https://uefi.org/specs/UEFI/2.10/13_Protocols_Media_Access.html#efi-file-protocol-flush).
+Readback and redundant records cover the tested failure cases. Physical
+power-loss behavior remains unverified.
+
+## Provision a development image
+
+Use a public RSA-2048 key with exponent 65537 and keep the signing private
+key outside the image and source tree. The following commands assume
+`PUBLIC` and `PRIVATE` point to an existing key pair. Use absolute paths.
+
+```sh
+export AETHER_BUILD_DIR="$PWD/build/provisioned-uefi"
+export AETHER_BOOT_PUBLIC_KEY="$PUBLIC"
+./scripts/build-uefi.sh
+python3 tools/update_package.py pack --private-key "$PRIVATE" \
+  --sequence 1 --kind kernel --target kernel \
+  --payload "$AETHER_BUILD_DIR/kernel.bin" --output build/kernel-1.pkg
+python3 tools/boot_slots.py --directory build/provisioned-slots \
+  init --public-key "$PUBLIC" build/kernel-1.pkg
+for name in SLOTA.PKG BOOT0.CTL BOOT1.CTL; do
+  mcopy -i "$AETHER_BUILD_DIR/AETHER-UEFI.img" "build/provisioned-slots/$name" "::/AETHER/$name"
+done
+```
+
+The public key is compiled into the EFI application. The build also produces
+an ordinary unsigned BIOS image. The provisioned UEFI loader ignores the
+development `KERNEL.BIN` file. Use a disposable image for initial testing.
+
+## Stage and confirm
+
+With the system stopped and the target ESP mounted offline, stage a newer
+signed kernel package using the ESP's AETHER directory.
+
+```sh
+python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
+  stage --public-key "$PUBLIC" build/kernel-2.pkg
+python3 tools/boot_slots.py --directory /mnt/esp/AETHER inspect
+```
+
+The tool verifies the package and kernel header, writes the inactive slot,
+checks its readback, then publishes the alternate record. Boot the image
+and independently check the running system's health. After a successful
+trial, stop the system and explicitly confirm its sequence on the same ESP.
+
+```sh
+python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
+  confirm --public-key "$PUBLIC" --sequence 2 --healthy
+```
+
+Confirmation requires a matching trial whose attempt count has already
+decreased. The operator supplies the health decision. Automatic kernel
+health acknowledgement and installation from the AFS staging area remain
+unimplemented. Never modify the ESP while the guest is running.
+
+## Trust and remaining work
+
+The embedded key verifies kernel packages only when this loader itself is
+trusted. An attacker able to replace the EFI application can replace the
+key. Firmware enforcement of a signed loader and independently provisioned
+trust anchors remain necessary for a trusted boot chain. The checksummed
+records detect accidental damage and torn writes. They do not authenticate
+state or prevent deliberate disk replay. A trusted monotonic store is needed
+for adversarial rollback protection.
+
+BIOS still boots its embedded development kernel. Signed BIOS loading,
+automatic health acknowledgement, key rotation and revocation, and recovery
+media for two invalid records remain open. The UEFI path currently requires
+a valid confirmed slot even when a trial slot is available.
+
+## Verification
+
+`make boot-state-test` checks native and host record interoperability,
+transition bounds, conflicting generations, torn records and kernel
+preflight validation. `make secure-uefi-test` builds an isolated loader with
+an ephemeral key and boots it under OVMF/QEMU. It exercises confirmed and
+trial boots, read-only media, external confirmation, attempt exhaustion,
+corrupt and malformed signed packages, and damaged records. Test private keys
+are held in memory and are not installed in the image.

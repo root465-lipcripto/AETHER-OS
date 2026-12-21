@@ -134,3 +134,11 @@ AETHER includes a provisioned-key AEX verifier and an explicit
 candidate-only staging path. Boot activation and persistent rollback
 protection remain under development. See [Signed update packages](docs/UPDATES.md)
 for the format, build commands, trust limitations and QEMU tests.
+
+
+## Signed UEFI boot slots
+
+An optional provisioned UEFI loader verifies signed kernel packages and
+tracks trial attempts across two redundant records. See
+[Signed UEFI boot slots](docs/BOOT_SLOTS.md) for provisioning, manual
+confirmation, verification and trust limitations.

@@ -24,12 +24,21 @@ if (( kernel_file_size > kernel_mem_size )); then
 fi
 
 # Build a PE32+ EFI application using GCC/binutils, without a foreign runtime.
+secure_flags=()
+if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" ]]; then
+    python3 "$ROOT/scripts/boot-key-header.py" "$AETHER_BOOT_PUBLIC_KEY" "$BUILD/boot-key.h"
+    secure_flags=(-DAETHER_SECURE_BOOT=1 -fno-tree-vectorize -fno-jump-tables
+        -fno-merge-constants -include "$BUILD/boot-key.h")
+fi
 gcc -m64 -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -fpie -fno-stack-protector -fno-asynchronous-unwind-tables \
     -fno-unwind-tables -fshort-wchar -fno-ident -mno-red-zone \
     -DAETHER_KERNEL_MEMORY_SIZE="${kernel_mem_size}u" \
     -DAETHER_KERNEL_HEADER_OFFSET="${kernel_header_offset}u" \
-    -I "$ROOT/uefi" -I "$ROOT/kernel" -c "$ROOT/uefi/boot.c" -o "$BUILD/uefi-boot.o"
+    "${secure_flags[@]}" -I "$ROOT/uefi" -I "$ROOT/kernel" -c "$ROOT/uefi/boot.c" -o "$BUILD/uefi-boot.o"
+if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" ]]; then
+    python3 "$ROOT/scripts/elf-to-efi-coff.py" "$BUILD/uefi-boot.o" "$BUILD/uefi-boot.obj"
+else
 objcopy -O pe-x86-64 "$BUILD/uefi-boot.o" "$BUILD/uefi-boot.obj"
 # GNU objcopy maps ELF x86-64 PC32 relocations to COFF ADDR32 and loses
 # section-relative addends. Translate the relocations to COFF REL32 and restore
@@ -98,6 +107,7 @@ else:
     pe.write_bytes(b)
     print(f"Translated {len(elf_relocations)} ELF PC32 relocations to COFF REL32")
 PY
+fi
 cat > "$BUILD/kernel_blob.S" <<EOF_ASM
 .section .rodata,"a",@progbits
 .balign 16
