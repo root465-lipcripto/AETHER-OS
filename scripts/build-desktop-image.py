@@ -39,6 +39,8 @@ def main():
             work / "compositor.aex", "compositor")
         for source, name, libraries in (
             ("settings.c", "settings", ()),
+            ("terminal.c", "terminal", ()),
+            ("hello.c", "hello", ()),
             ("file_manager_client.c", "file-manager.aex", ()),
             ("text_editor.c", "editor", ("editor_buffer.c",)),
         ):
@@ -52,7 +54,7 @@ def main():
         afs.format_image(image, 8 * 1024 * 1024)
         for name in ("init.aex", "services.cfg"):
             afs.put_file(image, name, work / name)
-        for name in ("compositor", "browser", "network", "settings", "file-manager.aex", "editor"):
+        for name in ("compositor", "browser", "network", "settings", "file-manager.aex", "editor", "terminal", "hello"):
             afs.put_file(image, name, work / (name + ".aex"))
         for name in ("index.html", "about.html"):
             afs.put_file(image, name, args.web_root / name)

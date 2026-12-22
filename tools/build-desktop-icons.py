@@ -6,7 +6,7 @@ import sys
 from desktop_icon_images import read_image
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ("files", "settings", "editor", "web")
+NAMES = ("files", "settings", "editor", "web", "terminal")
 WIDTH, HEIGHT, FRAMES = 24, 20, 4
 PALETTE = {
     ".": 0x00000000, "K": 0xFF101923, "G": 0xFFD39B39,

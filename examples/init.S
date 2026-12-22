@@ -64,6 +64,14 @@ _start:
     jmp .Lstart
 .Lcheck_settings:
     movq $8, %rdx
+    movabsq $0x0000000100050000 + (terminal_name - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jz .Lcheck_settings_name
+    movl $9, %r12d
+    jmp .Lstart
+.Lcheck_settings_name:
+    movq $8, %rdx
     movabsq $0x0000000100050000 + (cmd_settings - data_start), %rsi
     call .Lmatches
     testq %rax, %rax
@@ -275,7 +283,7 @@ _start:
     cmpl $3, 4(%rdi)
     jne .Lread_shell
     movq 8(%rdi), %rax
-    cmpq $3, %rax
+    cmpq $4, %rax
     ja .Lread_shell
     incl %eax
     movabsq $0x0000000100050000 + (desktop_pending - data_start), %rdi
@@ -295,9 +303,16 @@ _start:
     je .Ldesktop_settings
     cmpl $4, %eax
     je .Ldesktop_web
+    cmpl $5, %eax
+    je .Ldesktop_terminal
     movabsq $0x0000000100050000 + (desktop_edit_command - data_start), %rsi
     movq $(desktop_edit_end - desktop_edit_command), %rcx
     movl $3, %r12d
+    jmp .Ldesktop_command
+.Ldesktop_terminal:
+    movabsq $0x0000000100050000 + (terminal_name - data_start), %rsi
+    movq $8, %rcx
+    movl $9, %r12d
     jmp .Ldesktop_command
 .Ldesktop_web:
     movabsq $0x0000000100050000 + (cmd_browse - data_start), %rsi
@@ -536,6 +551,8 @@ _start:
     je .Lstart_files
     cmpl $8, %r12d
     je .Lstart_update_stage
+    cmpl $9, %r12d
+    je .Lstart_terminal
     testl %r12d, %r12d
     jz .Lstart_without_rights
     movq $13, %rax
@@ -552,6 +569,16 @@ _start:
     subq $11, %rsi
     movq $1, %rdx
 .Lstart_create_rights:
+    int $0x80
+    jmp .Lstart_created
+.Lstart_terminal:
+    movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
+    cmpq $0, (%rdi)
+    je .Lstart_failed
+    movq $13, %rax
+    movabsq $0x0000000100050000 + (terminal_name - data_start), %rdi
+    movq $8, %rsi
+    movq $55, %rdx
     int $0x80
     jmp .Lstart_created
 .Lstart_settings:
@@ -1381,7 +1408,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse stage-update status reap wait N stop N exit\n"
+.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse terminal stage-update status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -1521,6 +1548,8 @@ update_stage_caps:
 .space 45
 .long 11, 3
 .balign 8
+terminal_name:
+.ascii "terminal"
 settings_name:
 .ascii "settings"
 settings_cap:

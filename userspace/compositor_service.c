@@ -492,7 +492,7 @@ static void deliver_key(uint8_t key) {
         bar_dirty = true;
         return;
     }
-    if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F4) {
+    if (key >= AETHER_KEY_F1 && key <= AETHER_KEY_F5) {
         if (menu_open) { menu_open = false; bar_dirty = true; }
         if (controller && pending_launch < 0)
             pending_launch = (int)(key - AETHER_KEY_F1);
@@ -1163,6 +1163,10 @@ static int64_t handle_request(uint64_t sender,
         for (unsigned i = 0; i < length; ++i) window->title[i] = (char)bytes[i];
         window->title[length] = 0;
         bar_dirty = true;
+        if (!repaint(window->x, window->y,
+                     (int64_t)window->x + frame_width(window),
+                     (int64_t)window->y + AETHER_WINDOW_TITLEBAR_HEIGHT +
+                         AETHER_WINDOW_FRAME_BORDER)) return -5;
         return 0;
     }
 
@@ -1250,6 +1254,73 @@ static int64_t handle_request(uint64_t sender,
     return -(int64_t)AETHER_EINVAL;
 }
 
+static void text_glyph(char c, uint8_t rows[5]) {
+    static const uint8_t lower[26][5] = {
+        {0,3,5,5,3},{4,4,6,5,6},{0,3,4,4,3},{1,1,3,5,3},
+        {0,2,5,6,3},{1,2,7,2,2},{0,3,5,3,1},{4,4,6,5,5},
+        {2,0,2,2,2},{1,0,1,5,2},{4,5,6,6,5},{6,2,2,2,3},
+        {0,0,7,7,5},{0,0,6,5,5},{0,2,5,5,2},{0,6,5,6,4},
+        {0,3,5,3,1},{0,0,6,4,4},{0,3,6,3,6},{2,7,2,2,1},
+        {0,0,5,5,3},{0,0,5,5,2},{0,0,5,7,7},{0,0,5,2,5},
+        {0,5,5,3,1},{0,0,7,2,7}
+    };
+    static const uint8_t punctuation[95][5] = {
+        ['!' - 32]={2,2,2,0,2}, ['"' - 32]={5,5,0,0,0},
+        ['#' - 32]={5,7,5,7,5}, ['$' - 32]={3,6,2,3,6},
+        ['%' - 32]={5,1,2,4,5}, ['&' - 32]={2,5,2,5,3},
+        ['\'' - 32]={2,2,0,0,0}, ['(' - 32]={1,2,2,2,1},
+        [')' - 32]={4,2,2,2,4}, ['*' - 32]={0,5,2,5,0},
+        ['+' - 32]={0,2,7,2,0}, [',' - 32]={0,0,0,2,4},
+        [';' - 32]={0,2,0,2,4}, ['<' - 32]={1,2,4,2,1},
+        ['=' - 32]={0,7,0,7,0}, ['>' - 32]={4,2,1,2,4},
+        ['@' - 32]={2,5,7,4,3}, ['[' - 32]={3,2,2,2,3},
+        ['\\' - 32]={4,4,2,1,1}, [']' - 32]={6,2,2,2,6},
+        ['^' - 32]={2,5,0,0,0}, ['`' - 32]={4,2,0,0,0},
+        ['{' - 32]={1,2,6,2,1}, ['|' - 32]={2,2,2,2,2},
+        ['}' - 32]={4,2,3,2,4}, ['~' - 32]={0,3,6,0,0}
+    };
+    if (c >= 'a' && c <= 'z') {
+        for (unsigned i = 0; i < 5; ++i) rows[i] = lower[c - 'a'][i];
+    } else if (c >= 32 && c <= 126 && punctuation[(unsigned char)c - 32u][0] +
+               punctuation[(unsigned char)c - 32u][1] +
+               punctuation[(unsigned char)c - 32u][2] +
+               punctuation[(unsigned char)c - 32u][3] +
+               punctuation[(unsigned char)c - 32u][4]) {
+        for (unsigned i = 0; i < 5; ++i) rows[i] = punctuation[(unsigned char)c - 32u][i];
+    } else aether_window_ui_glyph(c, rows);
+}
+
+static int64_t handle_text(uint64_t sender, const struct aether_window_text *text) {
+    const struct aether_window_request *r = &text->request;
+    if (r->version != AETHER_WINDOW_PROTOCOL_VERSION || r->operation != AETHER_WINDOW_TEXT ||
+        r->window >= AETHER_WINDOW_MAX_COUNT || !windows[r->window].active ||
+        windows[r->window].owner != sender) return -(int64_t)AETHER_EACCES;
+    struct user_window *window = &windows[r->window];
+    uint32_t scale = r->width, count = r->height;
+    uint32_t bw = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_WIDTH : window->width;
+    uint32_t bh = window->stale_maximized ? AETHER_WINDOW_MAXIMIZED_HEIGHT : window->height;
+    if (!scale || scale > 2 || !count || count > AETHER_WINDOW_TEXT_CAPACITY ||
+        r->x < 0 || r->y < 0 || (uint32_t)r->x > bw || (uint32_t)r->y > bh ||
+        count * 4u * scale > bw - (uint32_t)r->x || 5u * scale > bh - (uint32_t)r->y)
+        return -(int64_t)AETHER_EINVAL;
+    for (uint32_t i = 0; i < count; ++i)
+        if ((uint8_t)text->characters[i] < 32 || (uint8_t)text->characters[i] > 126)
+            return -(int64_t)AETHER_EINVAL;
+    uint32_t *pixels = window_pixels(window), stride = window_stride(window);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint8_t rows[5];
+        text_glyph(text->characters[i], rows);
+        for (uint32_t y = 0; y < 5u * scale && (uint32_t)r->y + y < window->height; ++y)
+            for (uint32_t x = 0; x < 3u * scale; ++x) {
+                uint32_t px = (uint32_t)r->x + i * 4u * scale + x;
+                if (px < window->width && (rows[y / scale] & (1u << (2u - x / scale))))
+                    pixels[((size_t)(uint32_t)r->y + y) * stride + px] = r->color;
+            }
+    }
+    window->bitmap_dirty = true;
+    return 0;
+}
+
 static int64_t handle_bitmap(uint64_t sender, const struct aether_window_bitmap *bitmap) {
     const struct aether_window_request *r = &bitmap->request;
     if (r->version != AETHER_WINDOW_PROTOCOL_VERSION || r->operation != AETHER_WINDOW_BITMAP ||
@@ -1329,7 +1400,12 @@ int64_t aether_main(void) {
         } else if (length == (int64_t)sizeof(struct aether_window_bitmap)) {
             struct aether_window_bitmap bitmap;
             for (size_t i = 0; i < sizeof(bitmap); ++i) ((uint8_t *)&bitmap)[i] = message[i];
-            int64_t status = handle_bitmap(sender, &bitmap);
+            int64_t status;
+            if (bitmap.request.operation == AETHER_WINDOW_TEXT) {
+                struct aether_window_text text;
+                for (size_t i = 0; i < sizeof(text); ++i) ((uint8_t *)&text)[i] = message[i];
+                status = handle_text(sender, &text);
+            } else status = handle_bitmap(sender, &bitmap);
             (void)send_reply(sender, status, bitmap.request.window);
         } else if (length == (int64_t)sizeof(struct aether_window_request)) {
             int64_t status = -(int64_t)AETHER_EINVAL;

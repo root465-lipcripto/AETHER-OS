@@ -188,22 +188,67 @@ def main():
                         wait_for(b"AETHER BROWSER READY", 2)
                         key("q")
                         wait_for(b"AETHER BROWSER CLOSED", 2)
+                        # Exercise the native terminal, captured child output and AFS.
+                        key("f5")
+                        wait_for(b"AETHER TERMINAL READY")
+                        def type_text(text):
+                            for character in text:
+                                key("spc" if character == " " else character)
+                        def chord(*names):
+                            action("send-key", {"keys": [{"type": "qcode", "data": name}
+                                                        for name in names], "hold-time": 80})
+                        type_text("mkdir termtest")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL DIRECTORY CREATED")
+                        type_text("cd termtest")
+                        key("ret")
+                        type_text("mkdir nested")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 2)
+                        type_text("run hello world")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK")
+                        # The first glyph of the captured word "world" is painted
+                        # in the output row after the submitted command.
+                        wait_color(111, 196, (216, 227, 239))
+                        save_capture("aether-terminal")
+                        key("up")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 2)
+                        key("up")
+                        key("down")
+                        chord("ctrl", "d")
+                        wait_for(b"AETHER TERMINAL CLOSED")
+                        move(-100, -16)
+                        wait_border(16 + 4 * 54, True)
+                        click()
+                        wait_for(b"AETHER TERMINAL READY", 2)
+                        chord("ctrl", "d")
+                        wait_for(b"AETHER TERMINAL CLOSED", 2)
+                        move(100, 16)
                         # Open the launcher from the taskbar, then switch windows
                         # through their taskbar buttons.
                         move(-84, 80)
                         move(0, 95)
                         click()
-                        wait_color(5, 242, (66, 101, 125))
+                        wait_color(5, 217, (66, 101, 125))
                         save_capture("aether-launcher")
                         def hover_menu(index):
                             # PS/2 motion can be split into multiple packets.
                             # Observe the highlighted row before clicking.
-                            row_y = 261 + index * 25 + 1
+                            row_y = 236 + index * 25 + 1
                             for attempt in range(18):
                                 if sample(10, row_y) == (36, 85, 116):
                                     return
                                 move(0, -8)
                             raise AssertionError(f"Could not hover launcher row {index}")
+                        hover_menu(4)
+                        click()
+                        wait_for(b"AETHER TERMINAL READY", 3)
+                        chord("ctrl", "d")
+                        wait_for(b"AETHER TERMINAL CLOSED", 3)
+                        move(0, 100)
+                        click()
                         hover_menu(3)
                         click()
                         wait_for(b"AETHER BROWSER READY", 3)

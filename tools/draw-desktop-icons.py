@@ -49,6 +49,17 @@ def draw_icon(name, frame):
         d.arc((5, 10, 19, 16), 180, 360, fill=c["L"])
         glint = (7, 10, 14, 17)[frame]
         d.point((glint, 6), fill=c["W"])
+    elif name == "terminal":
+        d.rounded_rectangle((2, 3, 22, 17), radius=3, fill=c["K"])
+        d.rounded_rectangle((3, 4, 21, 16), radius=2, fill=c["D"])
+        d.rectangle((4, 7, 20, 15), fill=c["K"])
+        d.line((5, 6, 19, 6), fill=c["B"])
+        d.point((6, 5), fill=c["W"])
+        d.line([(7, 9), (10, 11), (7, 13)], fill=c["L"], width=1)
+        if frame != 2:
+            d.line([(12, 13), (15 if frame == 1 else 16, 13)], fill=c["H"])
+        if frame == 3:
+            d.point((18, 10), fill=c["W"])
     else:
         d.polygon([(5, 2), (15, 2), (20, 7), (20, 17), (18, 19), (5, 19),
                    (3, 17), (3, 4)], fill=c["K"])
@@ -65,6 +76,6 @@ def draw_icon(name, frame):
 
 
 if __name__ == "__main__":
-    for name in ("files", "settings", "editor", "web"):
+    for name in ("files", "settings", "editor", "web", "terminal"):
         frames = ["\n".join(draw_icon(name, frame)) for frame in range(4)]
         (ROOT / f"assets/desktop/{name}.txt").write_text("\n\n".join(frames) + "\n", encoding="ascii")

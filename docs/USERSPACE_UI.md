@@ -89,3 +89,12 @@ After opening a window, call
 `aether_window_client_title(client, window, title, reply)` to set a
 printable ASCII title of up to 12 characters. The service checks ownership
 of the window. Titles appear in the title bar and taskbar.
+
+## Buffered text
+
+`aether_window_client_text` draws up to 32 printable ASCII characters
+into the owned window buffer. The scale is 1 or 2, with a cell size of
+four by five scaled pixels. The foreground is transparent outside the
+glyphs. Clear the background with `aether_window_client_buffer_fill` and
+call `aether_window_client_present` after drawing. The terminal uses this
+interface to update changed rows without repainting the full desktop.

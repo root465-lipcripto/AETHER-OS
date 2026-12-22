@@ -682,3 +682,16 @@ A fourth original icon opens AETHER Web from the desktop and launcher.
 F4 opens the same application. The launcher continues to delegate through
 the shell's fixed browser launch path. The wallpaper importer can reproduce
 the checked-in crop from the supplied source image.
+
+## 2026-12-22 — Native terminal
+
+The desktop now launches a minimal terminal from its icon, the launcher or
+F5. The client provides line editing, history, scrollback, AFS commands and
+root-level AEX execution with captured console output. The compositor supports
+bounded buffered text requests and repaints window titles when they change.
+
+The host suite passed. QEMU with the EPYC-v4 profile exercised the terminal
+from the GPT system disk through both UEFI/GOP and BIOS/VBE, including
+directory creation, child output and window controls. The screenshot in
+[Terminal](TERMINAL.md) comes from QEMU. Physical AMD hardware remains
+untested. Interactive child input, pipes and redirection remain open.

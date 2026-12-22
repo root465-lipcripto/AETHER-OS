@@ -24,6 +24,8 @@
 #define AETHER_WINDOW_BUFFER_FILL 9u
 #define AETHER_WINDOW_SET_TITLE 10u
 #define AETHER_WINDOW_ACK_RESIZE 11u
+#define AETHER_WINDOW_TEXT 12u
+#define AETHER_WINDOW_TEXT_CAPACITY 32u
 #define AETHER_WINDOW_TITLE_MAX 12u
 #define AETHER_WINDOW_BITMAP_SIDE 16u
 #define AETHER_WINDOW_MESSAGE_REPLY 0x100u
@@ -49,6 +51,13 @@ struct aether_window_request {
 };
 
 /* One bit per pixel, most significant bit first within each row. */
+/* Buffered text uses width as pixel scale and height as character count. */
+struct aether_window_text {
+    struct aether_window_request request;
+    char characters[AETHER_WINDOW_TEXT_CAPACITY];
+};
+_Static_assert(sizeof(struct aether_window_text) == 64u, "text wire size changed");
+
 struct aether_window_bitmap {
     struct aether_window_request request;
     uint16_t rows[AETHER_WINDOW_BITMAP_SIDE];

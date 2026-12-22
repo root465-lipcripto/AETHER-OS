@@ -8,10 +8,10 @@
 #define AETHER_BAR_BUTTON_LEFT 92
 #define AETHER_BAR_BUTTON_WIDTH 115
 #define AETHER_MENU_LEFT 5
-#define AETHER_MENU_TOP 242
+#define AETHER_MENU_TOP 217
 #define AETHER_MENU_RIGHT 166
 #define AETHER_MENU_BOTTOM 365
-#define AETHER_MENU_ITEM_TOP 261
+#define AETHER_MENU_ITEM_TOP 236
 #define AETHER_MENU_ITEM_HEIGHT 25
 
 /* All rectangles use exclusive right and bottom edges. */
@@ -59,11 +59,11 @@ static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
             int iy = AETHER_MENU_ITEM_TOP + app * AETHER_MENU_ITEM_HEIGHT;
             uint32_t art = aether_desktop_icon_art(app, x - 13, y - iy - 3, 0);
             if (art) return art;
-            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR", "WEB"};
+            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR", "WEB", "TERMINAL"};
             uint32_t text = aether_bar_text_pixel(x, y, 45, iy + 8, labels[app], 2);
             if (text) return text;
         } else {
-            uint32_t text = aether_bar_text_pixel(x, y, 13, 249, "AETHER", 1);
+            uint32_t text = aether_bar_text_pixel(x, y, 13, 224, "AETHER", 1);
             if (text) return text;
         }
         return color;

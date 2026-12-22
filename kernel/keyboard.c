@@ -14,7 +14,7 @@ struct keyboard_event {
 static volatile struct keyboard_event buffer[KBD_BUFFER_SIZE];
 static volatile uint16_t read_at, write_at;
 static volatile uint64_t key_count;
-static bool shift, caps_lock, extended;
+static bool shift, caps_lock, extended, control_left, control_right;
 static uint8_t function_keys_down;
 
 static inline void outb(uint16_t port, uint8_t value) {
@@ -108,10 +108,29 @@ bool aether_keyboard_handle_irq(uint64_t input_owner) {
         if (scan == 0xe0u) { extended = true; continue; }
         bool released = (scan & 0x80u) != 0u;
         uint8_t code = (uint8_t)(scan & 0x7fu);
-        if (extended) { extended = false; continue; }
+        uint8_t special = 0;
+        if (extended) {
+            extended = false;
+            if (code == 0x1du) { control_right = !released; continue; }
+            if (released) continue;
+            switch (code) {
+            case 0x48: special = AETHER_KEY_UP; break;
+            case 0x50: special = AETHER_KEY_DOWN; break;
+            case 0x4b: special = AETHER_KEY_LEFT; break;
+            case 0x4d: special = AETHER_KEY_RIGHT; break;
+            case 0x47: special = AETHER_KEY_HOME; break;
+            case 0x4f: special = AETHER_KEY_END; break;
+            case 0x53: special = AETHER_KEY_DELETE; break;
+            case 0x49: special = AETHER_KEY_PAGE_UP; break;
+            case 0x51: special = AETHER_KEY_PAGE_DOWN; break;
+            case 0x1c: special = '\n'; break;
+            default: continue;
+            }
+        }
+        if (code == 0x1du && !special) { control_left = !released; continue; }
         if (code == 0x2au || code == 0x36u) { shift = !released; continue; }
         if (code == 0x3au && !released) { caps_lock = !caps_lock; continue; }
-        if (code >= 0x3bu && code <= 0x3eu) {
+        if (code >= 0x3bu && code <= 0x3fu) {
             uint8_t mask = (uint8_t)(1u << (code - 0x3bu));
             if (released) {
                 function_keys_down &= (uint8_t)~mask;
@@ -122,12 +141,14 @@ bool aether_keyboard_handle_irq(uint64_t input_owner) {
         }
         if (released) continue;
         uint8_t c;
-        if (code >= 0x3bu && code <= 0x3eu)
+        if (special) c = special;
+        else if (code >= 0x3bu && code <= 0x3fu)
             c = (uint8_t)(AETHER_KEY_F1 + code - 0x3bu);
         else
             c = translate(code);
+        if ((control_left || control_right) && c >= 'a' && c <= 'z') c = (uint8_t)(c - 'a' + 1);
         /* Function-key codes belong to the graphical input stream. */
-        if (!input_owner && c >= AETHER_KEY_F1 && c <= AETHER_KEY_F4) continue;
+        if (!input_owner && c >= AETHER_KEY_F1 && c <= AETHER_KEY_F5) continue;
         if (!c) continue;
         uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
         if (next != read_at) {

@@ -102,6 +102,22 @@ static inline bool aether_window_client_bitmap(struct aether_window_client *clie
            aether_window_client_receive_reply(client, reply) && reply->status == 0;
 }
 
+static inline bool aether_window_client_text(struct aether_window_client *client,
+    uint32_t window, int32_t x, int32_t y, const char *characters, uint32_t count,
+    uint32_t scale, uint32_t color, struct aether_window_reply *reply) {
+    struct aether_window_text text = {
+        .request = {.operation = AETHER_WINDOW_TEXT, .version = AETHER_WINDOW_PROTOCOL_VERSION,
+                    .window = window, .x = x, .y = y, .width = scale, .height = count,
+                    .color = color}
+    };
+    if (!client || !characters || !reply || !count || count > AETHER_WINDOW_TEXT_CAPACITY)
+        return false;
+    for (uint32_t i = 0; i < count; ++i) text.characters[i] = characters[i];
+    return aether_call3(AETHER_SYS_IPC_SEND_BLOCKING, client->compositor,
+        (uintptr_t)&text, sizeof(text)) == (int64_t)sizeof(text) &&
+        aether_window_client_receive_reply(client, reply) && reply->status == 0;
+}
+
 static inline bool aether_window_client_buffer_fill(
     struct aether_window_client *client, uint32_t window, int32_t x, int32_t y,
     uint32_t width, uint32_t height, uint32_t color, struct aether_window_reply *reply) {

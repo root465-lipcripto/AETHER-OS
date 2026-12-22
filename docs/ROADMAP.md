@@ -276,3 +276,10 @@ tests cover read-only media, corrupt packages, damaged records and fallback.
 Signed BIOS loading, automatic kernel health acknowledgement, protected
 rollback state and firmware authentication of the loader remain open.
 See [Signed UEFI boot slots](BOOT_SLOTS.md).
+
+## 2026-12-22 — Native terminal
+
+- [x] Add a minimal windowed terminal with history, line editing, AFS commands and captured AEX output.
+- [x] Add a hover-animated desktop icon, launcher entry and F5 shortcut.
+- [x] Cover command parsing and path resolution on the host and exercise the terminal in QEMU.
+- [ ] Add interactive child input, pipes and redirection in a later shell milestone.

@@ -112,6 +112,9 @@ struct task_control {
     char afs_path[AETHER_SYSCALL_MAX_AFS_PATH + 1u];
     bool executable;
     bool terminate_requested;
+    bool capture_output, capture_overflow;
+    uint32_t capture_head, capture_count;
+    uint8_t capture_bytes[AETHER_TASK_CAPTURE_CAPACITY];
     uint8_t block_reason;
     bool console_read_active;
     bool console_read_interruptible;
@@ -1323,7 +1326,8 @@ static bool syscall_uses_afs(uint64_t number) {
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_PATH_CAP ||
-        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
+        number == AETHER_SYSCALL_TASK_CREATE_CAPTURE;
 }
 
 /* Loading an executable reads its file synchronously while holding the lock.
@@ -1333,7 +1337,8 @@ static bool syscall_loads_aex(uint64_t number) {
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_PATH_CAP ||
-        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
+        number == AETHER_SYSCALL_TASK_CREATE_CAPTURE;
 }
 
 struct aether_exception_frame *aether_task_dispatch(
@@ -1511,8 +1516,19 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
         } else {
             const volatile char *buffer = (const volatile char *)(uintptr_t)frame->rdi;
-            for (uint64_t i = 0; i < length; ++i) task_console_putc(buffer[i]);
-            frame->rax = length;
+            if (current->capture_output) {
+                uint64_t written = 0;
+                while (written < length && current->capture_count < AETHER_TASK_CAPTURE_CAPACITY) {
+                    uint32_t at = (current->capture_head + current->capture_count) % AETHER_TASK_CAPTURE_CAPACITY;
+                    current->capture_bytes[at] = (uint8_t)buffer[written++];
+                    ++current->capture_count;
+                }
+                if (written < length) current->capture_overflow = true;
+                frame->rax = written;
+            } else {
+                for (uint64_t i = 0; i < length; ++i) task_console_putc(buffer[i]);
+                frame->rax = length;
+            }
         }
         return frame;
     }
@@ -2220,6 +2236,7 @@ struct aether_exception_frame *aether_task_dispatch(
         return frame;
     }
     case AETHER_SYSCALL_TASK_CREATE:
+    case AETHER_SYSCALL_TASK_CREATE_CAPTURE:
     case AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS:
     case AETHER_SYSCALL_TASK_CREATE_WITH_CAPS:
     case AETHER_SYSCALL_TASK_CREATE_WITH_ARGS: {
@@ -2242,7 +2259,8 @@ struct aether_exception_frame *aether_task_dispatch(
         bool child_network_right = false;
         struct aether_task_file_cap child_file_caps[TASK_FILE_CAPS_MAX];
         uint32_t child_file_cap_count = 0;
-        if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS) {
+        if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
+            syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE) {
             if ((frame->rdx & ~((uint64_t)AETHER_TASK_RIGHT_ALL)) != 0) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
                 return frame;
@@ -2282,8 +2300,11 @@ struct aether_exception_frame *aether_task_dispatch(
             }
         }
         struct aether_task_args args;
-        if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS) {
-            int64_t args_result = copy_user_task_args(current, frame->r9, &args);
+        bool has_args = syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
+                        (syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE && frame->r10 != 0);
+        if (has_args) {
+            int64_t args_result = copy_user_task_args(current,
+                syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE ? frame->r10 : frame->r9, &args);
             if (args_result != 0) {
                 frame->rax = (uint64_t)args_result;
                 return frame;
@@ -2299,13 +2320,44 @@ struct aether_exception_frame *aether_task_dispatch(
                                        child_afs_rights, child_network_right,
                                        child_file_caps,
                                        child_file_cap_count,
-                                       syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ?
-                                           &args : 0, &handle);
+                                       has_args ? &args : 0, &handle);
         if (result == 0) {
+            if (syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE) {
+                int32_t child = find_handle(handle);
+                if (child >= 0) tasks[child].capture_output = true;
+            }
             current->child_handles[child_slot] = handle;
             frame->rax = handle;
         } else {
             frame->rax = (uint64_t)result;
+        }
+        return frame;
+    }
+    /* Only the creating parent may drain a captured child's console output.
+       Drain before TASK_WAIT, which releases the child slot. */
+    case AETHER_SYSCALL_TASK_CAPTURE_READ: {
+        int32_t child = find_handle(frame->rdi);
+        uint64_t capacity = frame->rdx;
+        if (find_child_slot(current, frame->rdi) < 0 || child < 0 ||
+            tasks[child].parent_handle != current->handle || !tasks[child].capture_output) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+        } else if (capacity == 0 || capacity > AETHER_SYSCALL_MAX_WRITE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+        } else if (!user_range(current, frame->rsi, capacity, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else {
+            struct task_control *source = &tasks[child];
+            uint8_t *target = (uint8_t *)(uintptr_t)frame->rsi;
+            uint32_t count = 0;
+            while (count < capacity && source->capture_count) {
+                target[count++] = source->capture_bytes[source->capture_head];
+                source->capture_head = (source->capture_head + 1u) % AETHER_TASK_CAPTURE_CAPACITY;
+                --source->capture_count;
+            }
+            if (!count && source->capture_overflow) {
+                source->capture_overflow = false;
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            } else frame->rax = count;
         }
         return frame;
     }
