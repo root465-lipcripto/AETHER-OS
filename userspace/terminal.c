@@ -1,6 +1,7 @@
 #include "include/window_client.h"
 #include "include/input_keys.h"
 #include "terminal_core.h"
+#include "terminal_job.h"
 
 #define BG 0xff101923u
 #define BAR 0xff1b2b3au
@@ -32,6 +33,7 @@ static unsigned pending_length;
 static bool pending_eof;
 static char io[4096];
 static bool full_redraw = true;
+static bool running(void) { return child != 0 || terminal_job_active(); }
 
 static size_t length(const char *s) {
     size_t n = 0;
@@ -70,7 +72,7 @@ static void clear_screen(void) {
 }
 static void make_prompt(void) {
     size_t n = 0;
-    if (child) {
+    if (running()) {
         struct line *line = tail();
         for (size_t i = 0; i < line->length; ++i) prompt[n++] = line->text[i];
     } else {
@@ -104,7 +106,7 @@ static bool draw(void) {
     if (!columns || !rows) return false;
     make_prompt();
     /* The last output line and the child's editable input share a row. */
-    unsigned output_count = child ? count - 1u : count;
+    unsigned output_count = running() ? count - 1u : count;
     unsigned total = 0;
     for (unsigned i = 0; i < output_count; ++i)
         total += row_count(lines[(first+i)%LINE_COUNT].length, columns, false);
@@ -131,7 +133,7 @@ static bool draw(void) {
             if (take > columns) take = columns;
             for (unsigned k = 0; k < take; ++k) row->text[k] = s[offset+k];
             row->text[take] = 0; row->prompt = is_prompt;
-            size_t caret = (child ? tail()->length : length(cwd) + 3u) + cursor;
+            size_t caret = (running() ? tail()->length : length(cwd) + 3u) + cursor;
             if (is_prompt && caret / columns == j) row->cursor = (int)(caret % columns);
         }
     }
@@ -174,6 +176,18 @@ static int64_t list_path(const char *path) {
                         (uintptr_t)io, sizeof(io));
 }
 static void execute(void) {
+    bool operators = false;
+    for (unsigned i = 0; input[i]; ++i)
+        if (input[i] == '|' || input[i] == '<' || input[i] == '>') operators = true;
+    if (operators) {
+        struct terminal_plan plan;
+        if (!terminal_pipeline_parse(input, &plan)) { output("Invalid pipeline syntax.\n"); return; }
+        if (plan.has_operators) {
+            const char *error = terminal_job_start(&plan, cwd);
+            if (error) { output(error); put('\n'); }
+            return;
+        }
+    }
     char line[TERMINAL_INPUT_MAX + 1u], *words[TERMINAL_WORDS_MAX];
     copy(line, input);
     int argc = terminal_words(line, words);
@@ -184,6 +198,7 @@ static void execute(void) {
         output("help  version  pwd  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
                "echo [TEXT]  clear  run NAME [ARGS]  exit\n"
+               "Pipes | and redirection < > >> for run, echo, cat.\n"
                "Up/Down history, PgUp/PgDn scroll, Ctrl+C stop.\n");
         return;
     }
@@ -286,8 +301,8 @@ static void submit_child(void) {
 }
 static bool send_child_input(void) {
     if (pending_length) {
-        int64_t result = aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child,
-            (uintptr_t)pending_input, pending_length);
+        int64_t result = terminal_job_active() ? terminal_job_input(pending_input, pending_length) :
+            aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child, (uintptr_t)pending_input, pending_length);
         if (result == -AETHER_EAGAIN) return true;
         if (result != (int64_t)pending_length) {
             pending_length = 0; pending_eof = false;
@@ -296,7 +311,8 @@ static bool send_child_input(void) {
         pending_length = 0;
     }
     if (pending_eof) {
-        int64_t result = aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child, 0, 0);
+        int64_t result = terminal_job_active() ? terminal_job_input(0, 0) :
+            aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child, 0, 0);
         pending_eof = false;
         if (result < 0) { output("[Input close failed]\n"); return false; }
     }
@@ -304,7 +320,13 @@ static bool send_child_input(void) {
 }
 static void key(uint32_t c) {
     if (c == 3) {
-        if (child) {
+        if (terminal_job_active()) {
+            terminal_job_cancel();
+            input[0] = 0; input_length = cursor = 0;
+            pending_length = 0; pending_eof = false;
+            if (tail()->length) put('\n');
+            output("[Pipeline cancelled]\n");
+        } else if (child) {
             input[0] = 0; input_length = cursor = 0;
             pending_length = 0; pending_eof = false;
             (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
@@ -318,9 +340,10 @@ static void key(uint32_t c) {
         scroll = scroll > amount ? scroll - amount : 0; return;
     }
     scroll = 0;
-    if (child && (pending_length || pending_eof)) return;
+    if (running() && (pending_length || pending_eof)) return;
+    if (terminal_job_active() && !terminal_job_interactive()) return;
     if (c == 4 && !input_length) {
-        if (child) pending_eof = true;
+        if (running()) pending_eof = true;
         else child = UINT64_MAX;
         return;
     }
@@ -330,11 +353,11 @@ static void key(uint32_t c) {
     if (c == AETHER_KEY_LEFT) { if (cursor) --cursor; return; }
     if (c == AETHER_KEY_RIGHT) { if (cursor < input_length) ++cursor; return; }
     if (c == AETHER_KEY_UP || c == AETHER_KEY_DOWN) {
-        if (!child) recall(c == AETHER_KEY_UP ? -1 : 1);
+        if (!running()) recall(c == AETHER_KEY_UP ? -1 : 1);
         return;
     }
     if (c == '\n' || c == '\r') {
-        if (child) submit_child(); else submit();
+        if (running()) submit_child(); else submit();
         return;
     }
     if (c == 8 || c == 127 || c == AETHER_KEY_DELETE) {
@@ -380,6 +403,20 @@ int64_t aether_main(void) {
     aether_write("AETHER TERMINAL READY\n", sizeof("AETHER TERMINAL READY\n") - 1);
     for (;;) {
         if (child == UINT64_MAX) break;
+        bool job_progress = false;
+        if (terminal_job_active()) {
+            (void)send_child_input();
+            int result = terminal_job_tick(put, &job_progress);
+            if (result) {
+                pending_length = 0; pending_eof = false;
+                input[0] = 0; input_length = cursor = 0;
+                if (tail()->length) put('\n');
+                if (result < 0) { output(terminal_job_error()); put('\n'); }
+                if (!draw()) return 2;
+                if (result > 0)
+                    aether_write("AETHER TERMINAL PIPELINE OK\n", sizeof("AETHER TERMINAL PIPELINE OK\n") - 1);
+            } else if (!draw()) return 2;
+        }
         if (child) {
             bool completed_ok = false;
             if (!drain()) return 3;
@@ -401,9 +438,9 @@ int64_t aether_main(void) {
                 aether_write("AETHER TERMINAL PROGRAM EXIT OK\n", sizeof("AETHER TERMINAL PROGRAM EXIT OK\n") - 1);
         }
         struct aether_window_event event;
-        if (child) {
+        if (running()) {
             if (!poll_event(&event)) {
-                (void)aether_call1(AETHER_SYS_WAIT_EVENT, 2);
+                if (!job_progress) (void)aether_call1(AETHER_SYS_WAIT_EVENT, 2);
                 continue;
             }
         } else if (!aether_window_client_event(&client, &event)) return 4;
@@ -420,6 +457,7 @@ int64_t aether_main(void) {
         } else if (event.type == AETHER_WINDOW_EVENT_KEY) key(event.code);
         if (!draw()) return 2;
     }
+    if (terminal_job_active()) terminal_job_cancel();
     if (child && child != UINT64_MAX) {
         (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
         (void)aether_call1(AETHER_SYS_TASK_WAIT, child);

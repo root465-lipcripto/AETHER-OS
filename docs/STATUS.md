@@ -694,7 +694,7 @@ The host suite passed. QEMU with the EPYC-v4 profile exercised the terminal
 from the GPT system disk through both UEFI/GOP and BIOS/VBE, including
 directory creation, child output and window controls. The screenshot in
 [Terminal](TERMINAL.md) comes from QEMU. Physical AMD hardware remains
-untested. Interactive child input, pipes and redirection remain open.
+untested. Interactive child input, pipes and redirection were added in subsequent milestones.
 
 ## 2026-12-22 — Interactive AEX input
 
@@ -703,3 +703,21 @@ The terminal supports line editing, submission and EOF while a child runs.
 The included `readline` example exercises the console-read ABI. QEMU desktop
 checks cover edited input, EOF and the rendered child response. Raw input,
 password masking and inherited thread streams remain open.
+
+## 2026-12-22 — Streaming terminal pipelines and AETHER Arcade
+
+The terminal connects up to four stages with bounded byte queues and
+supports file input, replacement and append. Pipeline output is committed
+to AFS after successful completion. The native `stream` utility exercises
+output backpressure and byte-oriented input.
+
+The desktop includes a Games icon, launcher entry and F6 shortcut for
+AETHER Arcade. Vector Drive, Sky Runner and Pulse Grid share a deterministic
+simulation and a graphical window client. The collection supports keyboard
+and pointer controls, pause, restart and focus-based pausing.
+
+The host suite and GPT system-disk desktop tests cover the new components.
+The desktop tests use an EPYC-v4 QEMU CPU profile with BIOS/VBE and
+UEFI/GOP. They exercise the three games through keyboard input, the launcher,
+terminal pipelines and file redirection. The [Arcade](ARCADE.md) screenshot
+was captured in QEMU. Physical AMD hardware remains untested.

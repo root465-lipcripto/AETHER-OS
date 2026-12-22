@@ -67,6 +67,8 @@
 #define AETHER_SYS_TASK_CREATE_CAPTURE 56u
 #define AETHER_SYS_TASK_CAPTURE_READ 57u
 #define AETHER_SYS_TASK_INPUT_WRITE 58u
+#define AETHER_SYS_TASK_CREATE_STREAM 59u
+#define AETHER_SYS_TASK_STREAM_READ 60u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -106,6 +108,7 @@ _Static_assert(sizeof(struct aether_task_file_cap) == 64u, "AEX capability ABI s
 #define AETHER_EPERM 1
 #define AETHER_ENOENT 2
 #define AETHER_EEXIST 17
+#define AETHER_EPIPE 32
 
 struct aether_mouse_event {
     int16_t delta_x;

@@ -7,6 +7,7 @@
 #define AETHER_KEY_F3 0x83u
 #define AETHER_KEY_F4 0x84u
 #define AETHER_KEY_F5 0x85u
+#define AETHER_KEY_F6 0x86u
 #define AETHER_KEY_UP 0x91u
 #define AETHER_KEY_DOWN 0x92u
 #define AETHER_KEY_LEFT 0x93u

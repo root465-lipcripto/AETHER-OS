@@ -130,7 +130,7 @@ bool aether_keyboard_handle_irq(uint64_t input_owner) {
         if (code == 0x1du && !special) { control_left = !released; continue; }
         if (code == 0x2au || code == 0x36u) { shift = !released; continue; }
         if (code == 0x3au && !released) { caps_lock = !caps_lock; continue; }
-        if (code >= 0x3bu && code <= 0x3fu) {
+        if (code >= 0x3bu && code <= 0x40u) {
             uint8_t mask = (uint8_t)(1u << (code - 0x3bu));
             if (released) {
                 function_keys_down &= (uint8_t)~mask;
@@ -142,13 +142,13 @@ bool aether_keyboard_handle_irq(uint64_t input_owner) {
         if (released) continue;
         uint8_t c;
         if (special) c = special;
-        else if (code >= 0x3bu && code <= 0x3fu)
+        else if (code >= 0x3bu && code <= 0x40u)
             c = (uint8_t)(AETHER_KEY_F1 + code - 0x3bu);
         else
             c = translate(code);
         if ((control_left || control_right) && c >= 'a' && c <= 'z') c = (uint8_t)(c - 'a' + 1);
         /* Function-key codes belong to the graphical input stream. */
-        if (!input_owner && c >= AETHER_KEY_F1 && c <= AETHER_KEY_F5) continue;
+        if (!input_owner && c >= AETHER_KEY_F1 && c <= AETHER_KEY_F6) continue;
         if (!c) continue;
         uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
         if (next != read_at) {

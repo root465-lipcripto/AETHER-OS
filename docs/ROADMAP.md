@@ -283,4 +283,5 @@ See [Signed UEFI boot slots](BOOT_SLOTS.md).
 - [x] Add a hover-animated desktop icon, launcher entry and F5 shortcut.
 - [x] Cover command parsing and path resolution on the host and exercise the terminal in QEMU.
 - [x] Add private line-oriented child input and EOF, with QEMU coverage.
-- [ ] Add pipes and redirection in a later shell milestone.
+- [x] Add bounded pipelines and file redirection with streaming child I/O.
+- [x] Add a native arcade collection with three interactive games and a desktop launcher.

@@ -188,12 +188,35 @@ def main():
                         wait_for(b"AETHER BROWSER READY", 2)
                         key("q")
                         wait_for(b"AETHER BROWSER CLOSED", 2)
+                        # Exercise the native arcade through the desktop shortcut.
+                        key("f6")
+                        wait_for(b"AETHER ARCADE READY")
+                        save_capture("aether-arcade")
+                        for number, marker in (("1", b"CARS"), ("2", b"RUNNER"), ("3", b"PULSES")):
+                            key(number)
+                            wait_for(b"AETHER ARCADE " + marker + b" STARTED")
+                            key("spc")
+                            key("p")
+                            key("p")
+                            key("esc")
+                            time.sleep(0.2)
+                        key("q")
+                        wait_for(b"AETHER ARCADE CLOSED")
                         # Exercise the native terminal, captured child output and AFS.
                         key("f5")
                         wait_for(b"AETHER TERMINAL READY")
                         def type_text(text):
+                            special = {"|": ("shift", "backslash"), ">": ("shift", "dot"),
+                                       "<": ("shift", "comma")}
+                            previous = None
                             for character in text:
-                                key("spc" if character == " " else character)
+                                if character == previous:
+                                    time.sleep(0.1)
+                                if character in special:
+                                    chord(*special[character])
+                                else:
+                                    key("spc" if character == " " else character)
+                                previous = character
                         def chord(*names):
                             action("send-key", {"keys": [{"type": "qcode", "data": name}
                                                         for name in names], "hold-time": 80})
@@ -252,6 +275,24 @@ def main():
                         key("ret")
                         chord("ctrl", "d")
                         wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 4)
+                        type_text("run stream generate 100000 | run stream copy | run stream check 100000")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 1)
+                        type_text("run stream generate 20000 > payload")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 2)
+                        type_text("run stream check 20000 < payload")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 3)
+                        type_text("echo alpha > notes")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 4)
+                        type_text("echo beta >> notes")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 5)
+                        type_text("cat notes | run stream count")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PIPELINE OK", 6)
                         key("up")
                         key("down")
                         chord("ctrl", "d")
@@ -268,13 +309,13 @@ def main():
                         move(-84, 80)
                         move(0, 95)
                         click()
-                        wait_color(5, 217, (66, 101, 125))
+                        wait_color(5, 192, (66, 101, 125))
                         save_capture("aether-launcher")
                         def hover_menu(index):
                             # PS/2 motion can be split into multiple packets.
                             # Observe the highlighted row before clicking.
-                            row_y = 236 + index * 25 + 1
-                            for attempt in range(18):
+                            row_y = 211 + index * 25 + 1
+                            for attempt in range(32):
                                 if sample(10, row_y) == (36, 85, 116):
                                     return
                                 move(0, -8)
@@ -284,6 +325,13 @@ def main():
                         wait_for(b"AETHER TERMINAL READY", 3)
                         chord("ctrl", "d")
                         wait_for(b"AETHER TERMINAL CLOSED", 3)
+                        move(0, 100)
+                        click()
+                        hover_menu(5)
+                        click()
+                        wait_for(b"AETHER ARCADE READY", 2)
+                        key("q")
+                        wait_for(b"AETHER ARCADE CLOSED", 2)
                         move(0, 100)
                         click()
                         hover_menu(3)

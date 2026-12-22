@@ -63,6 +63,8 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 56 | `TASK_CREATE_CAPTURE` | RDI: root AEX name, RSI: length, RDX: child rights, R10: optional argument descriptor | child handle, or a negative error |
 | 57 | `TASK_CAPTURE_READ` | RDI: immediate child handle, RSI: writable buffer, RDX: capacity (1–256) | bytes copied, zero if empty, or a negative error |
 | 58 | `TASK_INPUT_WRITE` | RDI: immediate captured child, RSI: readable buffer, RDX: length (0–256) | bytes queued, or a negative error |
+| 59 | `TASK_CREATE_STREAM` | RDI: root AEX name, RSI: length, RDX: child rights, R10: optional argument descriptor | child handle, or a negative error |
+| 60 | `TASK_STREAM_READ` | RDI: writable buffer, RSI: capacity (1–256) | bytes read, zero at EOF, or a negative error |
 
 `AFS_DELETE` removes a root file and releases its inode and allocated blocks.
 It requires the AFS delete right for that name. Write and rename rights alone
@@ -234,3 +236,17 @@ After queued bytes are consumed, reads return the bytes already collected,
 then zero on subsequent reads. Writes after closure return `-EINVAL`.
 Only the immediate parent may write to the stream. Input wakes a child
 blocked in a console read. Child threads do not inherit the stream.
+
+## Streaming task I/O
+
+`TASK_CREATE_STREAM` uses the same creation and rights checks as
+`TASK_CREATE_CAPTURE`. Its console output uses a 4096-byte queue. When
+the queue is full, the writer sleeps and retries after the immediate parent
+drains it with `TASK_CAPTURE_READ`. Parent exit wakes blocked writers with
+a broken-stream error. The parent supplies input through `TASK_INPUT_WRITE`
+and closes it with a zero-length write.
+
+`TASK_STREAM_READ` reads raw bytes from the calling task's private input
+queue. It waits for data or closure and returns zero after the queue has
+drained. The destination must be writable and the capacity must be 1–256
+bytes. Threads do not inherit these streams.

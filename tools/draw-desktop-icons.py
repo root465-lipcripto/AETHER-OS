@@ -49,6 +49,16 @@ def draw_icon(name, frame):
         d.arc((5, 10, 19, 16), 180, 360, fill=c["L"])
         glint = (7, 10, 14, 17)[frame]
         d.point((glint, 6), fill=c["W"])
+    elif name == "games":
+        d.rounded_rectangle((2, 5, 22, 16), radius=4, fill=c["K"])
+        d.rounded_rectangle((3, 6, 21, 15), radius=3, fill=c["B"])
+        d.polygon([(5, 13), (3, 18), (6, 18), (9, 14)], fill=c["D"])
+        d.polygon([(15, 14), (18, 18), (21, 18), (19, 13)], fill=c["D"])
+        d.line([(7, 8), (7, 13)], fill=c["K"], width=2)
+        d.line([(5, 10), (10, 10)], fill=c["K"], width=2)
+        d.ellipse((15, 8, 17, 10), fill=c["H"] if frame % 2 else c["D"])
+        d.ellipse((18, 11, 20, 13), fill=c["H"] if frame % 2 == 0 else c["D"])
+        if frame >= 2: d.point((12 + frame, 7), fill=c["W"])
     elif name == "terminal":
         d.rounded_rectangle((2, 3, 22, 17), radius=3, fill=c["K"])
         d.rounded_rectangle((3, 4, 21, 16), radius=2, fill=c["D"])
@@ -76,6 +86,6 @@ def draw_icon(name, frame):
 
 
 if __name__ == "__main__":
-    for name in ("files", "settings", "editor", "web", "terminal"):
+    for name in ("files", "settings", "editor", "web", "terminal", "games"):
         frames = ["\n".join(draw_icon(name, frame)) for frame in range(4)]
         (ROOT / f"assets/desktop/{name}.txt").write_text("\n\n".join(frames) + "\n", encoding="ascii")

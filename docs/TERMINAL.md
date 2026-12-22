@@ -39,13 +39,35 @@ empty line closes the child's input. Ctrl+C requests that the child stop.
 no AFS or network rights. They can still use their normal nonprivileged
 syscalls. The terminal itself receives AFS rights to support the file commands.
 
+## Pipes and redirection
+
+Use `|` to connect a command to the next stage. A pipeline can contain up
+to four stages, including an initial `echo` or `cat` source. Program stages
+use `run NAME [ARGS]`. For example, the development image includes a byte
+stream utility for exercising the interface.
+
+```text
+echo hello | run stream count
+run stream generate 100000 | run stream copy | run stream check 100000
+run stream generate 20000 > sample
+run stream check 20000 < sample
+echo another-line >> notes
+```
+
+The `<` operator supplies a file to the first program. The `>` and `>>`
+operators write or append the final output. Quote or escape operators to
+pass them as literal arguments. Output files are written after all program
+stages exit successfully. Appending takes a snapshot of the existing file
+when the command starts. Concurrent changes to that file are not merged.
+AFS limits the resulting file to 64 KiB.
+
 ## Current limits
 
-The shell has no pipes, redirection, environment variables or scripting.
-Child input is line-oriented and echoed by the terminal. Password masking
-and raw key input are not supported. Child console writes are buffered in a 4096-byte
-kernel queue. If a writer outruns the reader, the terminal reports truncated
-output. Capture applies to the created task's console writes, and does not
+The shell supports pipes and file redirection. Environment variables and scripting remain open.
+Interactive child input is line-oriented and echoed by the terminal. Password masking
+and raw keyboard input are not supported. A plain `run` uses the older
+capture interface, which reports truncation if its 4096-byte queue fills.
+Pipeline stages use backpressure. Capture applies to the created task's console writes, and does not
 automatically extend to its threads. The terminal keeps 128 logical output
 lines and 32 history entries in memory for the current session.
 
@@ -53,14 +75,16 @@ lines and 32 history entries in memory for the current session.
 
 The client uses buffered compositor text and fill requests, then presents
 the changed window content. Text requests are bounded and checked against
-window ownership and dimensions. Syscalls 56 and 57 create an AEX with
-captured console output and let its immediate parent drain the buffer before
-reaping it. Syscall 58 supplies input to the child or closes the stream. See the [syscall ABI](SYSCALL_ABI.md).
+window ownership and dimensions. Syscalls 59 and 60 provide lossless output and raw byte input for pipeline
+programs. Syscall 57 drains captured output and syscall 58 supplies input or
+closes the stream. The older capture interface remains available through
+syscall 56. See the [syscall ABI](SYSCALL_ABI.md).
 
 `make terminal-test` checks path resolution and argument parsing.
+`make terminal-pipeline-test` checks operator parsing and invalid syntax.
 `make task-input-test` checks queue capacity, wraparound and EOF.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
-launcher, directory creation, child execution, edited input, EOF and close
+launcher, directory creation, child execution, edited input, EOF, pipelines, redirection and close
 controls in QEMU. The input test compares rendered glyphs with the expected
 child output.
 The desktop test also accepts `--system-disk` and `--bios` to exercise the
