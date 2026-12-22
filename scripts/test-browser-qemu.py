@@ -36,11 +36,16 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT/"build",prefix="browser-") as tmp:
         work=Path(tmp)
         (work/"index.html").write_text(
-            "<p><a href='about.html#section'>Open local</a></p>")
+            "<p><a href='about.html#section'>Open local</a></p>"
+            "<form action='about.html' method='get'><input name='q' required>"
+            "<input type='checkbox' name='all'><button>Search</button></form>")
         scheme="https" if args.https else "http"
         (work/"about.html").write_text(
             "<h1 id='section' style='color:#14a03c'>Local</h1>"
-            f"<p><a href='{scheme}://example.test:8080/page'>Open remote</a></p>")
+            f"<p><a href='{scheme}://example.test:8080/page'>Open remote</a></p>"
+            f"<form action='{scheme}://example.test:8080/page' method='get'>"
+            "<input name='q' required><input type='checkbox' name='all'>"
+            "<button>Search</button></form>")
         subprocess.run([sys.executable,ROOT/"scripts/build-desktop-image.py",
                         "--output",work/"afs.raw","--web-root",work],
                        check=True,stdout=subprocess.DEVNULL)
@@ -131,6 +136,21 @@ def main():
                             wait(b"AETHER USER COMPOSITOR SERVICE READY")
                             serial.sendall(b"browse\n"); wait(b"AETHER BROWSER READY",45)
                             require(color_present((24,89,169)),"local link was not rendered")
+                            def send_key(name):
+                                action("send-key",{"keys":[{"type":"qcode","data":name}],"hold-time":80})
+                                time.sleep(.3)
+                            # Edit a required field, toggle a checkbox and submit a GET form.
+                            for name in ("tab","a","spc","b","tab","spc","tab","ret"):
+                                send_key(name)
+                            deadline=time.monotonic()+20
+                            while not color_present((20,160,60)):
+                                if time.monotonic()>deadline: raise AssertionError("form submission failed")
+                                time.sleep(.1)
+                            send_key("b")
+                            deadline=time.monotonic()+20
+                            while not color_present((24,89,169)):
+                                if time.monotonic()>deadline: raise AssertionError("form history failed")
+                                time.sleep(.1)
                             for dx,dy in ((-100,-70),(-100,-36),(-20,0)): move(dx,dy)
                             click()
                             deadline=time.monotonic()+20
@@ -148,7 +168,8 @@ def main():
                                 if time.monotonic()>deadline: raise AssertionError("forward navigation failed")
                                 time.sleep(.1)
                             move(0,18)
-                            click()
+                            for name in ("tab","a","spc","b","tab","spc","tab","ret"):
+                                send_key(name)
                             net.check_dad_probe(connection)
                             wait(b"AETHER IPV6 CONTROL READY",20)
                             net.test_router_discovery(connection,global_echo=False,dns=True)
@@ -203,7 +224,7 @@ def main():
                             action("send-key",{"keys":[{"type":"qcode","data":"q"}],"hold-time":80})
                             wait(b"AETHER BROWSER CLOSED")
                             protocol="HTTPS" if args.https else "HTTP"
-                            print(f"UEFI: browser links, history, IPv6 DNS/{protocol}, rendering, resize, maximize, restore and shutdown verified")
+                            print(f"UEFI: browser links, history, GET forms, IPv6 DNS/{protocol}, rendering, resize, maximize, restore and shutdown verified")
                 finally:
                     proc.terminate()
                     try: proc.wait(timeout=3)
@@ -282,7 +303,7 @@ def serve_http(connection):
         require(offset<=len(request),"out of order request")
         request.extend(data[min(len(data),len(request)-offset):])
         send(port,remote+1,client+len(request),0x10)
-    require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP request")
+    require(request.startswith(b"GET /page?q=a+b&all=on HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP form request")
     body=b"<p style='color:#c02030'>Remote document</p>"
     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
     send(port,remote+1,client+len(request),0x18,response)
@@ -330,7 +351,7 @@ def serve_https(connection,cert,key):
                             if not part: break
                             request.extend(part)
                             if b"\r\n\r\n" in request:
-                                require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTPS request")
+                                require(request.startswith(b"GET /page?q=a+b&all=on HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTPS form request")
                                 body=b"<p style='color:#c02030'>Remote document</p>"
                                 response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
                                 tls.write(response)

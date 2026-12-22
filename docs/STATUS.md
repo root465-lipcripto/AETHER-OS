@@ -721,3 +721,16 @@ The desktop tests use an EPYC-v4 QEMU CPU profile with BIOS/VBE and
 UEFI/GOP. They exercise the three games through keyboard input, the launcher,
 terminal pipelines and file redirection. The [Arcade](ARCADE.md) screenshot
 was captured in QEMU. Physical AMD hardware remains untested.
+
+## 2026-12-22 — Interactive browser forms
+
+AETHER Web renders bounded text fields, checkboxes and submit buttons.
+GET submissions include supported successful controls and validate required
+fields. The browser supports keyboard focus and editing, pointer activation
+and local file navigation with query strings. POST and additional form
+control types remain open.
+
+Host tests cover encoding, validation, Unicode editing, limits and hit
+testing. The UEFI QEMU browser tests submit forms to independent IPv6 HTTP
+and HTTPS peers and verify the received request. Physical hardware remains
+untested.

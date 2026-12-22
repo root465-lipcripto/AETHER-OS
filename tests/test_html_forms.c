@@ -1,0 +1,80 @@
+#include "html_forms.h"
+#include "include/input_keys.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static struct aether_html_document doc;
+static struct aether_html_layout layout;
+static struct aether_html_forms forms;
+static uint16_t node(const char *name) {
+    for (unsigned i=0; i<forms.count; ++i) {
+        uint16_t id=forms.controls[i].node;
+        if (!strcmp(aether_html_string(&doc,doc.nodes[id].name),name)) return id;
+    }
+    return 0;
+}
+int main(void) {
+    const char html[]="<form action='results.html' method='GET'>"
+        "<input name='q' required><input type='checkbox' name='all' value='yes' checked>"
+        "<input type='hidden' name='lang' value='en'><input name='ignored' disabled value='x'>"
+        "<button name='go' value='search'>Search</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)html,strlen(html))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==5);
+    uint16_t q=node("q"), all=node("all"), go=node("go"), form=0;
+    assert(q && all && go);
+    char query[256];
+    assert(!aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(aether_html_forms_next(&forms)==q);
+    assert(aether_html_forms_edit(&forms,'a'));
+    assert(aether_html_forms_edit(&forms,' '));
+    assert(aether_html_forms_edit(&forms,'&'));
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_LEFT));
+    assert(aether_html_forms_edit(&forms,8));
+    assert(!strcmp(aether_html_control(&forms,q)->value,"a&"));
+    assert(aether_html_forms_next(&forms)==all);
+    assert(aether_html_forms_next(&forms)==go);
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"q=a%26&all=yes&lang=en&go=search"));
+    assert(!strcmp(aether_html_string(&doc,doc.nodes[form].action),"results.html"));
+    assert(!aether_html_forms_query(&doc,&forms,go,query,5,&form));
+    assert(aether_html_layout_forms(&doc,40,&layout,&forms)==AETHER_HTML_OK);
+    bool found=false;
+    for (unsigned i=0; i<layout.count; ++i) {
+        struct aether_html_glyph g=layout.glyphs[i];
+        if (g.control==q) {
+            assert(aether_html_control_at(&layout,g.x,g.y)==q); found=true; break;
+        }
+    }
+    assert(found);
+    const char post[]="<form method='post'><input name='x'><button>Send</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)post,strlen(post))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms));
+    assert(!aether_html_forms_query(&doc,&forms,forms.controls[1].node,query,sizeof(query),&form));
+    const char unicode[]="<form><input name='q' value='é猫'><input type='checkbox' "
+        "name='empty' value='' checked><input type='checkbox' name='default' checked>"
+        "<button>Go</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)unicode,strlen(unicode))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms));
+    q=node("q");
+    assert(aether_html_forms_query(&doc,&forms,forms.controls[3].node,query,sizeof(query),&form));
+    assert(!strcmp(query,"q=%C3%A9%E7%8C%AB&empty=&default=on"));
+    assert(aether_html_forms_next(&forms)==q);
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_LEFT));
+    assert(aether_html_forms_edit(&forms,8));
+    assert(!strcmp(aether_html_control(&forms,q)->value,"猫"));
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_DELETE));
+    assert(!strcmp(aether_html_control(&forms,q)->value,""));
+    assert(aether_html_forms_query(&doc,&forms,forms.controls[3].node,query,sizeof(query),&form));
+    assert(!strcmp(query,"q=&empty=&default=on"));
+    assert(aether_html_forms_edit(&forms,'x'));
+    assert(aether_html_forms_query(&doc,&forms,forms.controls[3].node,query,sizeof(query),&form));
+    assert(!strcmp(query,"q=x&empty=&default=on"));
+    char many[1024]="<form>";
+    for (unsigned i=0; i<=AETHER_HTML_CONTROLS_MAX; ++i) strcat(many,"<input>");
+    strcat(many,"</form>");
+    assert(aether_html_parse(&doc,(const uint8_t *)many,strlen(many))==AETHER_HTML_OK);
+    assert(!aether_html_forms_init(&doc,&forms));
+    puts("HTML form controls and GET encoding tests passed");
+    return 0;
+}

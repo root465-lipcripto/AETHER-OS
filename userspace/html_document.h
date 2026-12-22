@@ -19,12 +19,15 @@ enum aether_html_tag {
     AETHER_HTML_H2, AETHER_HTML_H3, AETHER_HTML_A, AETHER_HTML_BR,
     AETHER_HTML_HR, AETHER_HTML_UL, AETHER_HTML_OL, AETHER_HTML_LI,
     AETHER_HTML_PRE, AETHER_HTML_B, AETHER_HTML_STRONG, AETHER_HTML_I,
-    AETHER_HTML_EM, AETHER_HTML_META, AETHER_HTML_LINK, AETHER_HTML_IMG
+    AETHER_HTML_EM, AETHER_HTML_META, AETHER_HTML_LINK, AETHER_HTML_IMG,
+    AETHER_HTML_FORM, AETHER_HTML_INPUT, AETHER_HTML_BUTTON
 };
 
 struct aether_html_slice { uint32_t offset, length; };
 struct aether_html_node {
     struct aether_html_slice text, href, style, class_name, id;
+    struct aether_html_slice name, value, action, method, type;
+    uint8_t form_flags;
     uint16_t parent, first, last, next;
     uint8_t tag;
 };
@@ -52,9 +55,13 @@ struct aether_html_document {
     uint32_t node_count, pool_size, rule_count;
     uint16_t title;
 };
+#define AETHER_HTML_ATTR_DISABLED 1u
+#define AETHER_HTML_ATTR_CHECKED 2u
+#define AETHER_HTML_ATTR_REQUIRED 4u
+#define AETHER_HTML_ATTR_VALUE_PRESENT 8u
 struct aether_html_glyph {
     uint32_t codepoint;
-    uint16_t x, y, link;
+    uint16_t x, y, link, control;
     uint8_t scale, flags;
     uint32_t color;
 };
@@ -73,5 +80,9 @@ enum aether_html_result aether_html_parse(struct aether_html_document *doc,
 enum aether_html_result aether_html_layout_document(const struct aether_html_document *doc,
     uint16_t columns, struct aether_html_layout *layout);
 const char *aether_html_string(const struct aether_html_document *doc, struct aether_html_slice slice);
+struct aether_html_forms;
+enum aether_html_result aether_html_layout_forms(const struct aether_html_document *doc,
+    uint16_t columns, struct aether_html_layout *layout, const struct aether_html_forms *forms);
+uint16_t aether_html_control_at(const struct aether_html_layout *layout, uint16_t x, uint32_t y);
 uint16_t aether_html_link_at(const struct aether_html_layout *layout, uint16_t x, uint32_t y);
 #endif

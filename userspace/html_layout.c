@@ -1,4 +1,5 @@
 #include "html_document.h"
+#include "html_forms.h"
 
 static bool ws(char c) { return c==' ' || c=='\t' || c=='\r' || c=='\n' || c=='\f'; }
 static char lc(char c) { return c>='A' && c<='Z' ? (char)(c+32) : c; }
@@ -81,7 +82,7 @@ static void apply(struct aether_html_style *dst, const struct aether_html_style 
 static const char *tag_string(unsigned tag) {
     static const char *const names[] = {"","", "html","head","body","title","style","script",
         "p","div","span","h1","h2","h3","a","br","hr","ul","ol","li","pre","b",
-        "strong","i","em","meta","link","img"};
+        "strong","i","em","meta","link","img","form","input","button"};
     return tag<sizeof(names)/sizeof(names[0]) ? names[tag] : "";
 }
 static bool has_class(const char *s, const char *name) {
@@ -154,6 +155,7 @@ static struct aether_html_style node_style(const struct aether_html_document *d,
     case AETHER_HTML_SCRIPT: case AETHER_HTML_META: case AETHER_HTML_LINK:
         st.display=AETHER_HTML_NONE; break;
     case AETHER_HTML_HTML: case AETHER_HTML_BODY: case AETHER_HTML_P: case AETHER_HTML_DIV:
+    case AETHER_HTML_FORM:
     case AETHER_HTML_UL: case AETHER_HTML_OL: case AETHER_HTML_LI: case AETHER_HTML_HR:
         st.display=AETHER_HTML_BLOCK; break;
     case AETHER_HTML_H1: case AETHER_HTML_H2: case AETHER_HTML_H3:
@@ -198,6 +200,7 @@ struct flow {
     uint16_t columns;
     uint8_t line_scale;
     bool pending;
+    uint16_t control;
 };
 static void newline(struct flow *f, bool force) {
     if (f->x || force) f->y+=f->line_scale ? f->line_scale : 1u;
@@ -209,7 +212,7 @@ static bool glyph(struct flow *f, uint32_t cp, struct aether_html_style st, uint
     if (f->x+scale>f->columns) newline(f,false);
     if (f->out->count>=AETHER_HTML_GLYPHS_MAX || f->y>65530u) return false;
     struct aether_html_glyph *g=&f->out->glyphs[f->out->count++];
-    *g=(struct aether_html_glyph){cp,(uint16_t)f->x,(uint16_t)f->y,link,(uint8_t)scale,
+    *g=(struct aether_html_glyph){cp,(uint16_t)f->x,(uint16_t)f->y,link,f->control,(uint8_t)scale,
         (uint8_t)((st.bold ? AETHER_HTML_GLYPH_BOLD : 0u) |
                   (st.underline ? AETHER_HTML_GLYPH_UNDERLINE : 0u) |
                   (st.italic ? AETHER_HTML_GLYPH_ITALIC : 0u)),st.color};
@@ -252,12 +255,63 @@ static bool text(struct flow *f, const char *s, size_t n, struct aether_html_sty
     return true;
 }
 
-enum aether_html_result aether_html_layout_document(const struct aether_html_document *d,
-    uint16_t columns, struct aether_html_layout *out) {
+static bool control(struct flow *f, const struct aether_html_document *d,
+    const struct aether_html_control *c, struct aether_html_style st, bool focused) {
+    if (c->kind==AETHER_CONTROL_HIDDEN) return true;
+    st.scale=1; st.underline=0; st.bold=0;
+    st.color=(c->flags&AETHER_HTML_ATTR_DISABLED) ? 0xff808080u :
+             focused ? 0xff1859a9u : 0xff36566fu;
+    unsigned width=c->kind==AETHER_CONTROL_TEXT ? 16u :
+                   c->kind==AETHER_CONTROL_CHECKBOX ? 3u : 8u;
+    if (f->pending && f->x && f->x+width+1u>f->columns) newline(f,false);
+    else if (f->pending && f->x && !glyph(f,' ',st,0)) return false;
+    f->pending=false;
+    if (width>f->columns) width=f->columns;
+    if (f->x+width>f->columns) newline(f,false);
+    f->control=c->node;
+    if (!glyph(f,'[',st,0)) return false;
+    if (c->kind==AETHER_CONTROL_TEXT) {
+        uint32_t chars[AETHER_HTML_VALUE_MAX];
+        unsigned count=0, cursor=0;
+        for (size_t at=0; at<c->length && count<AETHER_HTML_VALUE_MAX;) {
+            size_t used;
+            if (at<c->cursor) cursor=count+1u;
+            chars[count++]=decode(c->value+at,c->length-at,&used);
+            at+=used;
+        }
+        unsigned start=focused && cursor>=width-2u ? cursor-(width-3u) : 0;
+        for (unsigned i=0; i<width-2u; ++i) {
+            unsigned at=start+i;
+            uint32_t cp=at<count ? chars[at] : '_';
+            if (cp<32) cp='?';
+            if (focused && at==cursor) cp='|';
+            if (!glyph(f,cp,st,0)) return false;
+        }
+    } else if (c->kind==AETHER_CONTROL_CHECKBOX) {
+        if (!glyph(f,c->checked ? 'X' : ' ',st,0)) return false;
+    } else {
+        const char *label="Submit";
+        const struct aether_html_node *n=&d->nodes[c->node];
+        if (n->tag==AETHER_HTML_BUTTON && n->first && d->nodes[n->first].tag==AETHER_HTML_TEXT)
+            label=aether_html_string(d,d->nodes[n->first].text);
+        else if (c->length) label=c->value;
+        for (unsigned i=0; i<width-2u; ++i) {
+            uint32_t cp=*label ? (uint8_t)*label++ : ' ';
+            if (cp<32 || cp>126) cp='?';
+            if (!glyph(f,cp,st,0)) return false;
+        }
+    }
+    if (!glyph(f,']',st,0)) return false;
+    f->control=0;
+    return true;
+}
+
+enum aether_html_result aether_html_layout_forms(const struct aether_html_document *d,
+    uint16_t columns, struct aether_html_layout *out, const struct aether_html_forms *forms) {
     if (!d || !out || !d->node_count || columns<4 || columns>256) return AETHER_HTML_INVALID;
     out->count=0; out->height=0;
     for (uint32_t i=0; i<AETHER_HTML_NODES_MAX; ++i) out->node_y[i]=UINT16_MAX;
-    struct flow f={out,0,0,columns,1,false};
+    struct flow f={out,0,0,columns,1,false,0};
     struct frame { struct aether_html_style style; uint16_t node,link; } stack[AETHER_HTML_DEPTH_MAX+1];
     unsigned depth=1;
     stack[0]=(struct frame){{.color=0xff202830u,.scale=1},0,0};
@@ -270,6 +324,11 @@ enum aether_html_result aether_html_layout_document(const struct aether_html_doc
             uint16_t link=stack[depth-1].link;
             if (n->tag==AETHER_HTML_A && n->href.length) link=id;
             if (st.display==AETHER_HTML_NONE) { id=n->next; continue; }
+            if (n->tag==AETHER_HTML_INPUT || n->tag==AETHER_HTML_BUTTON) {
+                const struct aether_html_control *c=aether_html_control_const(forms,id);
+                if (c && !control(&f,d,c,st,forms->focused==id)) return AETHER_HTML_LIMIT;
+                id=n->next; continue;
+            }
             if (n->tag==AETHER_HTML_TEXT) {
                 if (!text(&f,aether_html_string(d,n->text),n->text.length,st,link)) return AETHER_HTML_LIMIT;
                 id=n->next; continue;
@@ -293,6 +352,19 @@ enum aether_html_result aether_html_layout_document(const struct aether_html_doc
     }
     out->height=f.y+(f.x ? f.line_scale : 0u);
     return AETHER_HTML_OK;
+}
+enum aether_html_result aether_html_layout_document(const struct aether_html_document *d,
+    uint16_t columns, struct aether_html_layout *out) {
+    return aether_html_layout_forms(d,columns,out,0);
+}
+uint16_t aether_html_control_at(const struct aether_html_layout *layout, uint16_t x, uint32_t y) {
+    if (!layout) return 0;
+    for (uint32_t i=0; i<layout->count; ++i) {
+        const struct aether_html_glyph *g=&layout->glyphs[i];
+        if (g->control && x>=g->x && x<(uint32_t)g->x+g->scale &&
+            y>=g->y && y<(uint32_t)g->y+g->scale) return g->control;
+    }
+    return 0;
 }
 uint16_t aether_html_link_at(const struct aether_html_layout *layout, uint16_t x, uint32_t y) {
     if (!layout) return 0;

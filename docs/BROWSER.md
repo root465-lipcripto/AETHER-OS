@@ -64,7 +64,11 @@ device.
   absolute, scheme-relative and relative references, query strings and fragments.
 - `b` goes back, `f` goes forward, and `r` reloads.
 - `j` and `k` scroll one line. `d` and `u` scroll one page.
-- `q` closes the browser.
+- Tab moves between visible form controls. Type in a text field and use
+  the arrow, Home, End, Backspace or Delete keys to edit it.
+- Space toggles a checkbox or activates a submit button. Enter submits a
+  form from a text field or submit button. Escape leaves the focused control.
+- `q` closes the browser when no form control is focused.
 
 HTTP supports hostnames resolved through the system's advertised IPv6 DNS
 servers and bracketed IPv6 literals, with an optional port. The default ports
@@ -82,7 +86,17 @@ authenticated origin.
 The document parser separates elements and text, decodes a small set of named
 and numeric character references, and skips script content. Supported elements
 include headings, paragraphs, divisions, spans, links, line breaks, lists,
-preformatted text, bold and italic text. Images, forms, scripting and a full
+preformatted text, bold and italic text. Forms support text and search inputs,
+checkboxes, hidden inputs and submit buttons. GET submissions encode names
+and values as UTF-8 form data, omit disabled and unchecked controls, and
+validate required text fields and checkboxes. A form may contain up to 32
+supported controls per document. Individual values are limited to 127 bytes
+and the resulting address must fit the browser URL limit.
+
+POST, password inputs, selection lists, text areas, external form ownership
+and other HTML form features remain open. Local AFS documents can be opened
+with a query string. The file reader ignores that query when selecting the
+file. Images, scripting and a full
 HTML tree-construction algorithm remain open.
 
 The CSS subset accepts simple element, class and ID selectors, inline styles,
@@ -104,11 +118,15 @@ processed again when the request finishes or times out.
 URL resolution. `make browser-qemu-test` builds a desktop volume with test
 documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6
-DNS peer, fetches an HTTP page, checks framebuffer colors, resizes the window
+DNS peer, submits a GET form to an independent HTTP peer and verifies the
+request query, checks framebuffer colors, resizes the window
 and closes the browser. Physical AMD hardware remains unverified.
 
 `make https-browser-qemu-test` repeats the graphical flow with a live TLS
 peer and a temporary, explicitly provisioned test CA.
+
+Form submission follows the supported subset of the
+[HTML form control infrastructure](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html).
 
 The HTML processing model and default element presentation were informed by
 the [HTML parsing standard](https://html.spec.whatwg.org/multipage/parsing.html)

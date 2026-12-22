@@ -169,8 +169,10 @@ crypto-qemu-test: build uefi-build crypto-test
 
 html-test:
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/html_document.c userspace/html_layout.c tests/test_html.c -o build/test-html
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/html_document.c userspace/html_layout.c userspace/html_forms.c tests/test_html.c -o build/test-html
 	./build/test-html
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/html_document.c userspace/html_layout.c userspace/html_forms.c tests/test_html_forms.c -o build/test-html-forms
+	./build/test-html-forms
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/browser_url.c tests/test_browser_url.c -o build/test-browser-url
 	./build/test-browser-url
 

@@ -1,6 +1,7 @@
 #include "include/aether.h"
 #include "include/window_client.h"
 #include "html_document.h"
+#include "html_forms.h"
 #include "browser_font.h"
 #include "browser_url.h"
 #include "dns.h"
@@ -20,6 +21,7 @@
 struct page {
     struct aether_html_document document;
     struct aether_html_layout layout;
+    struct aether_html_forms forms;
     uint8_t source[AETHER_HTML_SOURCE_MAX + 1u];
 };
 struct visit { char address[ADDRESS]; uint32_t scroll; };
@@ -155,7 +157,7 @@ static bool normalize(const char *input, char out[ADDRESS]) {
     if (*s=='/') ++s;
     size_t n=0; out[n++]='f'; out[n++]='i'; out[n++]='l'; out[n++]='e'; out[n++]=':';
     size_t file=0;
-    while (*s && *s!='#') {
+    while (*s && *s!='#' && *s!='?') {
         unsigned char c=(unsigned char)*s++;
         if (c<33 || c>126 || c=='/' || c==':' || ++file>56u || n+1u>=ADDRESS) return false;
         out[n++]=(char)c;
@@ -264,8 +266,9 @@ static bool load_page(const char *address, uint32_t *anchor) {
     } else {
         if (!prefix(address,"file:")) return false;
         char name[57]; const char *s=address+5;
-        while (*s && *s!='#' && n<56) name[n++]=*s++;
-        if (*s && *s!='#') return false;
+        while (*s && *s!='#' && *s!='?' && n<56) name[n++]=*s++;
+        if (*s && *s!='#' && *s!='?') return false;
+        while (*s && *s!='#') ++s;
         if (*s=='#') fragment=s+1;
         name[n]=0;
         int64_t size=aether_syscall6(AETHER_SYS_AFS_READ,(uintptr_t)name,n,0,
@@ -279,7 +282,9 @@ static bool load_page(const char *address, uint32_t *anchor) {
         }
     }
     if (columns()<4 || aether_html_parse(&scratch->document,scratch->source,n)!=AETHER_HTML_OK ||
-        aether_html_layout_document(&scratch->document,(uint16_t)columns(),&scratch->layout)!=AETHER_HTML_OK)
+        !aether_html_forms_init(&scratch->document,&scratch->forms) ||
+        aether_html_layout_forms(&scratch->document,(uint16_t)columns(),&scratch->layout,
+                                 &scratch->forms)!=AETHER_HTML_OK)
         return false;
     *anchor=0;
     if (fragment && *fragment) for (uint32_t i=1; i<scratch->document.node_count; ++i) {
@@ -324,9 +329,83 @@ static void history_move(int direction) {
 }
 static bool relayout(void) {
     if (columns()<4) return true;
-    if (aether_html_layout_document(&page->document,(uint16_t)columns(),&page->layout)!=AETHER_HTML_OK)
+    if (aether_html_layout_forms(&page->document,(uint16_t)columns(),&page->layout,
+                                 &page->forms)!=AETHER_HTML_OK)
         return false;
     clamp_scroll(); return true;
+}
+static void submit_form(uint16_t node) {
+    char query[ADDRESS], destination[ADDRESS], target[ADDRESS]; uint16_t form=0;
+    const struct aether_html_control *active=aether_html_control_const(&page->forms,node);
+    if (active && active->kind==AETHER_CONTROL_TEXT) {
+        for (unsigned i=0; i<page->forms.count; ++i) {
+            const struct aether_html_control *c=&page->forms.controls[i];
+            if (c->form==active->form && c->kind==AETHER_CONTROL_SUBMIT) {
+                if (c->flags&AETHER_HTML_ATTR_DISABLED) return;
+                node=c->node; break;
+            }
+        }
+    }
+    if (!aether_html_forms_query(&page->document,&page->forms,node,query,sizeof(query),&form)) {
+        status_line="Form incomplete, unsupported or too large."; return;
+    }
+    const char *action=aether_html_string(&page->document,page->document.nodes[form].action);
+    if (!*action) action=history[history_at].address;
+    if (!normalize(action,destination)) { status_line="Unsupported form action."; return; }
+    size_t at=0;
+    while (destination[at] && destination[at]!='?' && destination[at]!='#') {
+        target[at]=destination[at]; ++at;
+    }
+    size_t fragment=at;
+    while (destination[fragment] && destination[fragment]!='#') ++fragment;
+    if (at+1u+length(query)+length(destination+fragment)>=sizeof(target)) {
+        status_line="Form address is too long."; return;
+    }
+    target[at++]='?';
+    for (size_t i=0; query[i]; ++i) target[at++]=query[i];
+    for (size_t i=fragment;; ++i) { target[at++]=destination[i]; if (!destination[i]) break; }
+    (void)navigate(target,true);
+}
+static bool activate_control(uint16_t node) {
+    struct aether_html_control *c=aether_html_control(&page->forms,node);
+    if (!c || (c->flags&AETHER_HTML_ATTR_DISABLED) || c->kind==AETHER_CONTROL_HIDDEN) return false;
+    page->forms.focused=node;
+    if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
+    else if (c->kind==AETHER_CONTROL_SUBMIT) submit_form(node);
+    else c->cursor=c->length;
+    return true;
+}
+static bool form_key(uint32_t key) {
+    if (key=='\t') {
+        bool visible=false;
+        for (unsigned i=0; i<page->forms.count; ++i) {
+            uint16_t node=aether_html_forms_next(&page->forms);
+            for (uint32_t j=0; j<page->layout.count; ++j) {
+                const struct aether_html_glyph *g=&page->layout.glyphs[j];
+                if (g->control!=node) continue;
+                visible=true;
+                if (g->y<scroll_line) scroll_line=g->y;
+                else if (rows_visible() && g->y>=scroll_line+rows_visible())
+                    scroll_line=g->y-rows_visible()+1u;
+                break;
+            }
+            if (visible) break;
+        }
+        if (!visible) page->forms.focused=0;
+        return true;
+    }
+    struct aether_html_control *c=aether_html_control(&page->forms,page->forms.focused);
+    if (!c) return false;
+    if (key==27u) { page->forms.focused=0; return true; }
+    if (key=='\r' || key=='\n') {
+        if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
+        else submit_form(c->node);
+        return true;
+    }
+    if (key==' ' && c->kind==AETHER_CONTROL_CHECKBOX) { c->checked=!c->checked; return true; }
+    if (key==' ' && c->kind==AETHER_CONTROL_SUBMIT) { submit_form(c->node); return true; }
+    if (c->kind==AETHER_CONTROL_TEXT) { (void)aether_html_forms_edit(&page->forms,key); return true; }
+    return true;
 }
 int64_t aether_main(void) {
     size_t pages=(sizeof(struct page)+AETHER_PAGE_SIZE-1u)/AETHER_PAGE_SIZE;
@@ -357,6 +436,9 @@ int64_t aether_main(void) {
                     address_input[input_length++]=(char)key; address_input[input_length]=0;
                 }
                 redraw=true;
+            } else if (!close_requested && form_key(key)) {
+                if (!relayout()) return 4;
+                redraw=true;
             } else if (key=='q') {
                 (void)aether_window_client_close(&client,window,&reply);
                 if (network) {
@@ -381,9 +463,14 @@ int64_t aether_main(void) {
             if (down && !mouse_down) {
                 int x=(int16_t)(event.code&0xffffu), y=(int16_t)(event.code>>16);
                 if (x>=8 && y>=34 && (unsigned)y<height-20u) {
+                    uint16_t control=aether_html_control_at(&page->layout,
+                        (uint16_t)((x-8)/(int)CELL_W),scroll_line+(uint32_t)(y-34)/CELL_H);
                     uint16_t link=aether_html_link_at(&page->layout,(uint16_t)((x-8)/(int)CELL_W),
                                                       scroll_line+(uint32_t)(y-34)/CELL_H);
-                    if (link && link<page->document.node_count) {
+                    if (control && activate_control(control)) {
+                        if (!relayout()) return 4;
+                        redraw=true;
+                    } else if (link && link<page->document.node_count) {
                         const char *href=aether_html_string(&page->document,page->document.nodes[link].href);
                         (void)navigate(href,true); redraw=true;
                     }

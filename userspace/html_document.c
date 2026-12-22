@@ -32,7 +32,8 @@ static enum aether_html_tag tag_name(const uint8_t *s, size_t n) {
         {"ul",AETHER_HTML_UL},{"ol",AETHER_HTML_OL},{"li",AETHER_HTML_LI},
         {"pre",AETHER_HTML_PRE},{"b",AETHER_HTML_B},{"strong",AETHER_HTML_STRONG},
         {"i",AETHER_HTML_I},{"em",AETHER_HTML_EM},{"meta",AETHER_HTML_META},
-        {"link",AETHER_HTML_LINK},{"img",AETHER_HTML_IMG}
+        {"link",AETHER_HTML_LINK},{"img",AETHER_HTML_IMG},
+        {"form",AETHER_HTML_FORM},{"input",AETHER_HTML_INPUT},{"button",AETHER_HTML_BUTTON}
     };
     for (size_t i = 0; i < sizeof(tags)/sizeof(tags[0]); ++i)
         if (equal(s, n, tags[i].name)) return tags[i].tag;
@@ -40,7 +41,7 @@ static enum aether_html_tag tag_name(const uint8_t *s, size_t n) {
 }
 static bool void_tag(unsigned tag) {
     return tag == AETHER_HTML_BR || tag == AETHER_HTML_HR || tag == AETHER_HTML_META ||
-           tag == AETHER_HTML_LINK || tag == AETHER_HTML_IMG;
+           tag == AETHER_HTML_LINK || tag == AETHER_HTML_IMG || tag == AETHER_HTML_INPUT;
 }
 static size_t utf8(uint32_t cp, char out[4]) {
     if (!cp || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) cp = 0xfffd;
@@ -160,6 +161,16 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"style")) dest=&node->style;
         else if (equal(s+start,name_len,"class")) dest=&node->class_name;
         else if (equal(s+start,name_len,"id")) dest=&node->id;
+        else if (equal(s+start,name_len,"name")) dest=&node->name;
+        else if (equal(s+start,name_len,"value")) {
+            dest=&node->value; node->form_flags |= AETHER_HTML_ATTR_VALUE_PRESENT;
+        }
+        else if (equal(s+start,name_len,"action")) dest=&node->action;
+        else if (equal(s+start,name_len,"method")) dest=&node->method;
+        else if (equal(s+start,name_len,"type")) dest=&node->type;
+        else if (equal(s+start,name_len,"disabled")) node->form_flags |= AETHER_HTML_ATTR_DISABLED;
+        else if (equal(s+start,name_len,"checked")) node->form_flags |= AETHER_HTML_ATTR_CHECKED;
+        else if (equal(s+start,name_len,"required")) node->form_flags |= AETHER_HTML_ATTR_REQUIRED;
         if (dest && !dest->length && length && !store(d,s+value,length,dest,true)) return false;
     }
     return true;

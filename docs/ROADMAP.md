@@ -217,6 +217,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 ## Milestone 9 — Browser and broader compatibility
 
 - [x] Add a native graphical HTML document browser with bounded CSS layout, local navigation, history and IPv6 HTTP fetching. See [AETHER Web](BROWSER.md).
+- [x] Add bounded interactive HTML text, checkbox and submit controls with GET form encoding and HTTP/HTTPS integration tests.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.
 
