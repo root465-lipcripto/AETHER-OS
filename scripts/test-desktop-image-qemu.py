@@ -215,6 +215,43 @@ def main():
                         key("up")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 2)
+                        type_text("run readline")
+                        key("ret")
+                        type_text("samplx")
+                        key("backspace")
+                        key("e")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 3)
+                        # Match the rendered word after "You entered: " to prove
+                        # that the child received the edited input.
+                        glyphs = {
+                            "s": (0, 3, 6, 3, 6), "a": (0, 3, 5, 5, 3),
+                            "m": (0, 0, 7, 7, 5), "p": (0, 6, 5, 6, 4),
+                            "l": (6, 2, 2, 2, 3), "e": (0, 2, 5, 6, 3),
+                        }
+                        def wait_input_word():
+                            deadline = time.monotonic() + 8
+                            while time.monotonic() < deadline:
+                                frame = capture().read_bytes()
+                                header, offset = ppm["ppm_header"](frame)
+                                def ink(x, y):
+                                    return ppm["pixel"](frame, offset, x, y, int(header[1]),
+                                                        int(header[2])) == (216, 227, 239)
+                                for row in range(13):
+                                    y = 102 + row * 15
+                                    if all(ink(111 + (13 + i) * 8 + bit * 2, y + line * 2)
+                                           == bool(glyphs[c][line] & (1 << (2 - bit)))
+                                           for i, c in enumerate("sample")
+                                           for line in range(5) for bit in range(3)):
+                                        return
+                                time.sleep(0.1)
+                            raise AssertionError("Edited child input was not rendered")
+                        wait_input_word()
+                        save_capture("aether-terminal-input")
+                        type_text("run readline")
+                        key("ret")
+                        chord("ctrl", "d")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 4)
                         key("up")
                         key("down")
                         chord("ctrl", "d")

@@ -31,14 +31,19 @@ the current line or requests termination of a running child. Ctrl+D closes
 an empty prompt.
 
 For example, `run hello "hello from AETHER"` runs the included example
-program and displays its argument. Programs launched by the terminal receive
+program and displays its argument. `run readline` starts a program that
+prompts for a line. Type and edit the line, then press Enter. Ctrl+D at an
+empty line closes the child's input. Ctrl+C requests that the child stop.
+
+![A child reading an edited line in QEMU](assets/aether-terminal-input-qemu.png) Programs launched by the terminal receive
 no AFS or network rights. They can still use their normal nonprivileged
 syscalls. The terminal itself receives AFS rights to support the file commands.
 
 ## Current limits
 
-The shell has no pipes, redirection, environment variables, scripting, or
-interactive child input. Child console writes are buffered in a 4096-byte
+The shell has no pipes, redirection, environment variables or scripting.
+Child input is line-oriented and echoed by the terminal. Password masking
+and raw key input are not supported. Child console writes are buffered in a 4096-byte
 kernel queue. If a writer outruns the reader, the terminal reports truncated
 output. Capture applies to the created task's console writes, and does not
 automatically extend to its threads. The terminal keeps 128 logical output
@@ -50,10 +55,13 @@ The client uses buffered compositor text and fill requests, then presents
 the changed window content. Text requests are bounded and checked against
 window ownership and dimensions. Syscalls 56 and 57 create an AEX with
 captured console output and let its immediate parent drain the buffer before
-reaping it. See the [syscall ABI](SYSCALL_ABI.md).
+reaping it. Syscall 58 supplies input to the child or closes the stream. See the [syscall ABI](SYSCALL_ABI.md).
 
 `make terminal-test` checks path resolution and argument parsing.
+`make task-input-test` checks queue capacity, wraparound and EOF.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
-launcher, directory creation, child execution and close controls in QEMU.
+launcher, directory creation, child execution, edited input, EOF and close
+controls in QEMU. The input test compares rendered glyphs with the expected
+child output.
 The desktop test also accepts `--system-disk` and `--bios` to exercise the
 GPT image through UEFI and BIOS. Physical hardware remains untested.

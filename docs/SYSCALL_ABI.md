@@ -62,6 +62,7 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 55 | `SURFACE_FULLSCREEN` | RDI: owned surface handle, RSI: 0 or 1 | 0, or a negative error |
 | 56 | `TASK_CREATE_CAPTURE` | RDI: root AEX name, RSI: length, RDX: child rights, R10: optional argument descriptor | child handle, or a negative error |
 | 57 | `TASK_CAPTURE_READ` | RDI: immediate child handle, RSI: writable buffer, RDX: capacity (1–256) | bytes copied, zero if empty, or a negative error |
+| 58 | `TASK_INPUT_WRITE` | RDI: immediate captured child, RSI: readable buffer, RDX: length (0–256) | bytes queued, or a negative error |
 
 `AFS_DELETE` removes a root file and releases its inode and allocated blocks.
 It requires the AFS delete right for that name. Write and rename rights alone
@@ -220,3 +221,16 @@ buffer. Writes return the number of bytes accepted. After an overflow,
 `TASK_CAPTURE_READ` returns `-E2BIG` once the buffered bytes have been
 drained. Only the immediate parent can read the buffer. Drain it before
 `TASK_WAIT` releases the child. Threads do not inherit capture.
+
+## Captured input
+
+A task created with `TASK_CREATE_CAPTURE` reads `CONSOLE_READ` and
+`CONSOLE_READ_INTERRUPTIBLE` from a private 512-byte input queue. It does
+not consume COM1 or keyboard input and the kernel does not echo its input.
+The creating parent can enqueue up to 256 bytes per `TASK_INPUT_WRITE`.
+A write is atomic with respect to the queue and returns `-EAGAIN` when
+there is insufficient space. A zero-length write closes the input stream.
+After queued bytes are consumed, reads return the bytes already collected,
+then zero on subsequent reads. Writes after closure return `-EINVAL`.
+Only the immediate parent may write to the stream. Input wakes a child
+blocked in a console read. Child threads do not inherit the stream.

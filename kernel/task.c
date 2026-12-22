@@ -12,6 +12,7 @@
 #include "fpu.h"
 #include "tls.h"
 #include "syscall.h"
+#include "task_input.h"
 #include "lapic.h"
 #include "smp.h"
 #include "ipc_queue.h"
@@ -115,6 +116,7 @@ struct task_control {
     bool capture_output, capture_overflow;
     uint32_t capture_head, capture_count;
     uint8_t capture_bytes[AETHER_TASK_CAPTURE_CAPACITY];
+    struct aether_task_input input;
     uint8_t block_reason;
     bool console_read_active;
     bool console_read_interruptible;
@@ -956,7 +958,7 @@ void aether_task_console_input_ready(void) {
     if (!prepared) return;
     for (uint32_t i = 0; i < TASK_COUNT; ++i) {
         if (tasks[i].state == TASK_BLOCKED &&
-            tasks[i].block_reason == TASK_BLOCK_CONSOLE) {
+            tasks[i].block_reason == TASK_BLOCK_CONSOLE && !tasks[i].capture_output) {
             tasks[i].block_reason = TASK_BLOCK_NONE;
             tasks[i].state = TASK_READY;
             return;
@@ -1557,10 +1559,16 @@ struct aether_exception_frame *aether_task_dispatch(
                     frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN;
                     return frame;
                 }
-                uint8_t value;
-                bool have_input = aether_uart_try_read_byte(&value);
-                if (!have_input && graphics_foreground_task() < 0)
-                    have_input = aether_keyboard_try_read_byte(0, &value);
+                uint8_t value = 0;
+                bool have_input = false;
+                if (current->capture_output) {
+                    have_input = aether_task_input_read(&current->input, &value);
+                    if (!have_input && current->input.closed) break;
+                } else {
+                    have_input = aether_uart_try_read_byte(&value);
+                    if (!have_input && graphics_foreground_task() < 0)
+                        have_input = aether_keyboard_try_read_byte(0, &value);
+                }
                 if (!have_input) {
                     if (frame->rip < 2u ||
                         !user_range(current, frame->rip - 2u, 2u, false)) {
@@ -1584,22 +1592,24 @@ struct aether_exception_frame *aether_task_dispatch(
                     return switch_to(select_next());
                 }
                 if (value == '\r' || value == '\n') {
-                    task_console_putc('\n');
+                    if (!current->capture_output) task_console_putc('\n');
                     break;
                 }
                 if (value == 8u || value == 127u) {
                     if (length != 0) {
                         --length;
                         current->console_read_length = (uint16_t)length;
-                        task_console_putc('\b');
-                        task_console_putc(' ');
-                        task_console_putc('\b');
+                        if (!current->capture_output) {
+                            task_console_putc('\b');
+                            task_console_putc(' ');
+                            task_console_putc('\b');
+                        }
                     }
                     continue;
                 }
                 buffer[length++] = (char)value;
                 current->console_read_length = (uint16_t)length;
-                task_console_putc((char)value);
+                if (!current->capture_output) task_console_putc((char)value);
             }
             current->console_read_active = false;
             current->console_read_length = 0;
@@ -2330,6 +2340,32 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = handle;
         } else {
             frame->rax = (uint64_t)result;
+        }
+        return frame;
+    }
+    /* A captured child reads from its private input stream. A zero-length
+       write closes the stream after the queued bytes have been consumed. */
+    case AETHER_SYSCALL_TASK_INPUT_WRITE: {
+        int32_t child = find_handle(frame->rdi);
+        uint64_t length = frame->rdx;
+        if (find_child_slot(current, frame->rdi) < 0 || child < 0 ||
+            tasks[child].parent_handle != current->handle ||
+            !tasks[child].capture_output || tasks[child].state == TASK_ZOMBIE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+        } else if (length > AETHER_SYSCALL_MAX_WRITE) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+        } else if (length && !user_range(current, frame->rsi, length, false)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+        } else {
+            struct task_control *target = &tasks[child];
+            const volatile uint8_t *source = (const volatile uint8_t *)(uintptr_t)frame->rsi;
+            int64_t result = aether_task_input_write(&target->input, source, (uint32_t)length);
+            frame->rax = (uint64_t)result;
+            if (result >= 0 && target->state == TASK_BLOCKED &&
+                target->block_reason == TASK_BLOCK_CONSOLE) {
+                target->block_reason = TASK_BLOCK_NONE;
+                target->state = TASK_READY;
+            }
         }
         return frame;
     }

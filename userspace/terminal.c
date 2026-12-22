@@ -27,6 +27,9 @@ static char input[TERMINAL_INPUT_MAX + 1u], history[32][TERMINAL_INPUT_MAX + 1u]
 static char draft[TERMINAL_INPUT_MAX + 1u], prompt[PROMPT_MAX];
 static unsigned input_length, cursor, history_count, history_at, scroll;
 static uint64_t child;
+static char pending_input[TERMINAL_INPUT_MAX + 1u];
+static unsigned pending_length;
+static bool pending_eof;
 static char io[4096];
 static bool full_redraw = true;
 
@@ -67,8 +70,13 @@ static void clear_screen(void) {
 }
 static void make_prompt(void) {
     size_t n = 0;
-    for (size_t i = 0; cwd[i]; ++i) prompt[n++] = cwd[i];
-    prompt[n++] = ' '; prompt[n++] = '$'; prompt[n++] = ' ';
+    if (child) {
+        struct line *line = tail();
+        for (size_t i = 0; i < line->length; ++i) prompt[n++] = line->text[i];
+    } else {
+        for (size_t i = 0; cwd[i]; ++i) prompt[n++] = cwd[i];
+        prompt[n++] = ' '; prompt[n++] = '$'; prompt[n++] = ' ';
+    }
     for (unsigned i = 0; i < input_length; ++i) prompt[n++] = input[i];
     prompt[n] = 0;
 }
@@ -94,11 +102,13 @@ static bool draw(void) {
     if (columns > COL_MAX) columns = COL_MAX;
     if (rows > ROW_MAX) rows = ROW_MAX;
     if (!columns || !rows) return false;
-    if (!child) make_prompt();
+    make_prompt();
+    /* The last output line and the child's editable input share a row. */
+    unsigned output_count = child ? count - 1u : count;
     unsigned total = 0;
-    for (unsigned i = 0; i < count; ++i)
+    for (unsigned i = 0; i < output_count; ++i)
         total += row_count(lines[(first+i)%LINE_COUNT].length, columns, false);
-    unsigned prompt_rows = child ? 0 : row_count(length(prompt), columns, true);
+    unsigned prompt_rows = row_count(length(prompt), columns, true);
     total += prompt_rows;
     unsigned max_scroll = total > rows ? total - rows : 0;
     if (scroll > max_scroll) scroll = max_scroll;
@@ -108,9 +118,8 @@ static bool draw(void) {
         screen[i].text[0] = 0; screen[i].cursor = -1; screen[i].prompt = false;
     }
     unsigned visual = 0;
-    for (unsigned i = 0; i <= count; ++i) {
-        bool is_prompt = i == count;
-        if (is_prompt && child) break;
+    for (unsigned i = 0; i <= output_count; ++i) {
+        bool is_prompt = i == output_count;
         const char *s = is_prompt ? prompt : lines[(first+i)%LINE_COUNT].text;
         size_t n = is_prompt ? length(prompt) : lines[(first+i)%LINE_COUNT].length;
         unsigned nr = row_count(n, columns, is_prompt);
@@ -122,7 +131,7 @@ static bool draw(void) {
             if (take > columns) take = columns;
             for (unsigned k = 0; k < take; ++k) row->text[k] = s[offset+k];
             row->text[take] = 0; row->prompt = is_prompt;
-            size_t caret = length(cwd) + 3u + cursor;
+            size_t caret = (child ? tail()->length : length(cwd) + 3u) + cursor;
             if (is_prompt && caret / columns == j) row->cursor = (int)(caret % columns);
         }
     }
@@ -264,9 +273,42 @@ static void recall(int direction) {
     copy(input, history_at == history_count ? draft : history[history_at]);
     input_length = cursor = (unsigned)length(input);
 }
+static void submit_child(void) {
+    if (pending_length || pending_eof) return;
+    for (unsigned i = 0; i < input_length; ++i) {
+        pending_input[i] = input[i];
+        put(input[i]);
+    }
+    pending_input[input_length] = '\n';
+    pending_length = input_length + 1u;
+    put('\n');
+    input[0] = 0; input_length = cursor = 0;
+}
+static bool send_child_input(void) {
+    if (pending_length) {
+        int64_t result = aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child,
+            (uintptr_t)pending_input, pending_length);
+        if (result == -AETHER_EAGAIN) return true;
+        if (result != (int64_t)pending_length) {
+            pending_length = 0; pending_eof = false;
+            output("[Input delivery failed]\n"); return false;
+        }
+        pending_length = 0;
+    }
+    if (pending_eof) {
+        int64_t result = aether_call3(AETHER_SYS_TASK_INPUT_WRITE, child, 0, 0);
+        pending_eof = false;
+        if (result < 0) { output("[Input close failed]\n"); return false; }
+    }
+    return true;
+}
 static void key(uint32_t c) {
     if (c == 3) {
-        if (child) (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
+        if (child) {
+            input[0] = 0; input_length = cursor = 0;
+            pending_length = 0; pending_eof = false;
+            (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
+        }
         else { make_prompt(); output(prompt); output("^C\n"); input[0] = 0; input_length = cursor = 0; }
         scroll = 0; return;
     }
@@ -275,16 +317,26 @@ static void key(uint32_t c) {
         unsigned amount = (height - 32u) / ROW_HEIGHT;
         scroll = scroll > amount ? scroll - amount : 0; return;
     }
-    if (child) return;
     scroll = 0;
-    if (c == 4 && !input_length) { child = UINT64_MAX; return; }
+    if (child && (pending_length || pending_eof)) return;
+    if (c == 4 && !input_length) {
+        if (child) pending_eof = true;
+        else child = UINT64_MAX;
+        return;
+    }
     if (c == 12) { clear_screen(); return; }
     if (c == 1 || c == AETHER_KEY_HOME) { cursor = 0; return; }
     if (c == 5 || c == AETHER_KEY_END) { cursor = input_length; return; }
     if (c == AETHER_KEY_LEFT) { if (cursor) --cursor; return; }
     if (c == AETHER_KEY_RIGHT) { if (cursor < input_length) ++cursor; return; }
-    if (c == AETHER_KEY_UP || c == AETHER_KEY_DOWN) { recall(c == AETHER_KEY_UP ? -1 : 1); return; }
-    if (c == '\n' || c == '\r') { submit(); return; }
+    if (c == AETHER_KEY_UP || c == AETHER_KEY_DOWN) {
+        if (!child) recall(c == AETHER_KEY_UP ? -1 : 1);
+        return;
+    }
+    if (c == '\n' || c == '\r') {
+        if (child) submit_child(); else submit();
+        return;
+    }
     if (c == 8 || c == 127 || c == AETHER_KEY_DELETE) {
         if (c != AETHER_KEY_DELETE) { if (!cursor) return; --cursor; }
         else if (cursor == input_length) return;
@@ -331,11 +383,14 @@ int64_t aether_main(void) {
         if (child) {
             bool completed_ok = false;
             if (!drain()) return 3;
+            (void)send_child_input();
             int64_t status = aether_call1(AETHER_SYS_TASK_STATUS, child);
             if (status == AETHER_TASK_STATUS_EXITED) {
                 if (!drain()) return 3;
                 int64_t result = aether_call1(AETHER_SYS_TASK_WAIT, child);
                 child = 0;
+                pending_length = 0; pending_eof = false;
+                input[0] = 0; input_length = cursor = 0;
                 if (result < 0) output("[Program exited with an error]\n");
                 else if (result != 0) output("[Program exited with a nonzero status]\n");
                 completed_ok = result == 0;

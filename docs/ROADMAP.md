@@ -282,4 +282,5 @@ See [Signed UEFI boot slots](BOOT_SLOTS.md).
 - [x] Add a minimal windowed terminal with history, line editing, AFS commands and captured AEX output.
 - [x] Add a hover-animated desktop icon, launcher entry and F5 shortcut.
 - [x] Cover command parsing and path resolution on the host and exercise the terminal in QEMU.
-- [ ] Add interactive child input, pipes and redirection in a later shell milestone.
+- [x] Add private line-oriented child input and EOF, with QEMU coverage.
+- [ ] Add pipes and redirection in a later shell milestone.

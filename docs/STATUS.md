@@ -695,3 +695,11 @@ from the GPT system disk through both UEFI/GOP and BIOS/VBE, including
 directory creation, child output and window controls. The screenshot in
 [Terminal](TERMINAL.md) comes from QEMU. Physical AMD hardware remains
 untested. Interactive child input, pipes and redirection remain open.
+
+## 2026-12-22 — Interactive AEX input
+
+Captured tasks now receive input through a bounded, parent-owned queue.
+The terminal supports line editing, submission and EOF while a child runs.
+The included `readline` example exercises the console-read ABI. QEMU desktop
+checks cover edited input, EOF and the rendered child response. Raw input,
+password masking and inherited thread streams remain open.
