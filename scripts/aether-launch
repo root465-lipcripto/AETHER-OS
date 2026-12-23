@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Build and launch the current AETHER desktop in QEMU."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import uuid
+
+ROOT = Path(os.environ.get("AETHER_OS_ROOT", Path(__file__).resolve().parents[1])).resolve()
+sys.path.insert(0, str(ROOT / "tools"))
+import launcher_state
+
+LOCAL_QEMU = Path(os.environ.get("AETHER_QEMU_HOME",
+                  Path.home() / "Datos/Applications/qemu-fedora45")).expanduser().resolve()
+
+
+def choose_file(variable, candidates):
+    if os.environ.get(variable):
+        path = Path(os.environ[variable]).expanduser().resolve()
+        if not path.is_file():
+            raise ValueError(f"{variable}: no existe {path}")
+        return path
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def emulator():
+    if os.environ.get("AETHER_QEMU"):
+        found = shutil.which(os.environ["AETHER_QEMU"])
+        if not found:
+            raise ValueError("AETHER_QEMU no apunta a un ejecutable")
+        return Path(found).resolve()
+    local = LOCAL_QEMU / "bin/qemu-system-x86_64"
+    found = shutil.which("qemu-system-x86_64")
+    if found:
+        return Path(found).resolve()
+    if os.access(local, os.X_OK):
+        return local
+    raise ValueError("falta qemu-system-x86_64. Configura AETHER_QEMU")
+
+
+def firmware():
+    dirs = [LOCAL_QEMU / "root/usr/share/edk2/ovmf",
+            Path("/usr/share/edk2/ovmf"), Path("/usr/share/OVMF"),
+            Path("/usr/share/edk2/x64")]
+    code = choose_file("AETHER_OVMF_CODE", [d / n for d in dirs
+                       for n in ("OVMF_CODE.fd", "OVMF_CODE_4M.fd")])
+    variables = choose_file("AETHER_OVMF_VARS", [d / n for d in dirs
+                            for n in ("OVMF_VARS.fd", "OVMF_VARS_4M.fd")])
+    if not code or not variables:
+        raise ValueError("faltan OVMF_CODE y OVMF_VARS. Configura AETHER_OVMF_CODE y AETHER_OVMF_VARS")
+    return code, variables
+
+
+def qemu_path(path):
+    # QEMU's comma-separated option syntax escapes a literal comma by doubling it.
+    return str(path).replace(",", ",,")
+
+
+def build(state, destination, env):
+    log = state / "build.log"
+    env = dict(env, AETHER_BUILD_DIR=str(destination))
+    commands = [
+        [str(ROOT / "scripts/build-uefi.sh")],
+        [sys.executable, str(ROOT / "scripts/build-desktop-image.py"),
+         "--output", str(destination / "desktop.afs"), "--replace"],
+    ]
+    print("Compilando el OS y el escritorio…", flush=True)
+    with log.open("w") as output:
+        for command in commands:
+            result = subprocess.run(command, cwd=ROOT, env=env, stdout=output,
+                                    stderr=subprocess.STDOUT)
+            if result.returncode:
+                output.flush()
+                lines = log.read_text(errors="replace").splitlines()
+                print("\n".join(lines[-35:]), file=sys.stderr)
+                raise ValueError(f"falló la compilación. Registro: {log}")
+
+
+def update_build(state, env, reset):
+    """Publish a successful build without disturbing the last working one."""
+    builds = state / "builds"
+    builds.mkdir(exist_ok=True)
+    active = state / "build"
+    if active.exists() and not active.is_symlink():
+        raise ValueError(f"{active} debe ser un enlace gestionado por el launcher")
+    previous = active.resolve() if active.is_symlink() else None
+    destination = builds / uuid.uuid4().hex
+    destination.mkdir(mode=0o700)
+    link = state / (".build-" + uuid.uuid4().hex)
+    try:
+        build(state, destination, env)
+        disk, skipped = launcher_state.prepare(state, destination / "desktop.afs", reset)
+        link.symlink_to(destination.relative_to(state), target_is_directory=True)
+        os.replace(link, active)
+        launcher_state.sync_dir(state)
+    except BaseException:
+        link.unlink(missing_ok=True)
+        # Keep a completed build if publication failed after the AFS was prepared.
+        if not active.is_symlink() or active.resolve() != destination:
+            shutil.rmtree(destination)
+        raise
+    if previous and previous.parent == builds and previous != destination:
+        shutil.rmtree(previous)
+    return disk, skipped
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get(
+        "AETHER_STATE_DIR", ROOT / ".aether-state")))
+    parser.add_argument("--no-build", action="store_true", help="arrancar la última compilación y generación")
+    parser.add_argument("--fresh", action="store_true", help="crear un volumen limpio conservando la generación anterior")
+    parser.add_argument("--headless", action="store_true", help="sin ventana gráfica")
+    parser.add_argument("--bios", action="store_true", help="arrancar mediante BIOS en vez de UEFI")
+    parser.add_argument("--serial", action="store_true", help="mostrar el puerto serie en esta terminal")
+    parser.add_argument("--offline", action="store_true", help="desactivar la tarjeta de red virtual")
+    parser.add_argument("--accel", choices=("tcg", "kvm"), default=os.environ.get("AETHER_ACCEL", "tcg"))
+    parser.add_argument("--cpu", default=os.environ.get("AETHER_CPU"))
+    parser.add_argument("--memory", default=os.environ.get("AETHER_MEMORY", "512M"))
+    args = parser.parse_args()
+    if args.no_build and args.fresh:
+        parser.error("--fresh requiere una compilación")
+    state = args.state_dir.expanduser().resolve()
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    qemu = emulator()
+    fw = None if args.bios else firmware()
+    env = os.environ.copy()
+    if qemu == LOCAL_QEMU / "bin/qemu-system-x86_64":
+        env.setdefault("QEMU_MODULE_DIR", str(LOCAL_QEMU / "root/usr/lib64/qemu"))
+    with (state / "launch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"ya hay un launcher usando {state}")
+        if args.no_build:
+            generation = launcher_state.current_generation(state)
+            if not generation:
+                raise ValueError("no existe una generación. Ejecuta sin --no-build")
+            disk = generation / "desktop.afs"
+        else:
+            # Build into an isolated directory. build.sh reads this variable.
+            disk, skipped = update_build(state, env, args.fresh)
+            if skipped:
+                print("Se conservó la versión compilada de: " + ", ".join(skipped), flush=True)
+        boot = state / "build" / ("AETHER.img" if args.bios else "AETHER-UEFI.img")
+        if not boot.is_file():
+            raise ValueError(f"falta la imagen de arranque: {boot}")
+        serial = state / "serial.log"
+        command = [str(qemu), "-name", "AETHER OS", "-machine", "pc" if args.bios else "q35",
+                   "-accel", args.accel, "-cpu", args.cpu or ("host" if args.accel == "kvm" else "EPYC-v4,check=off"),
+                   "-smp", "1", "-m", args.memory, "-monitor", "none",
+                   "-display", "none" if args.headless else "gtk,show-tabs=off",
+                   "-serial", "stdio" if args.serial else "file:" + str(serial),
+                   "-drive", f"file={qemu_path(boot)},format=raw,if=ide,snapshot=on",
+                   "-drive", f"file={qemu_path(disk)},format=raw,if=none,id=afs0",
+                   "-device", "virtio-blk-pci,drive=afs0,disable-modern=on"]
+        if fw:
+            code, template = fw
+            variables = state / "OVMF_VARS.fd"
+            if not variables.exists():
+                shutil.copyfile(template, variables)
+            command += ["-drive", f"if=pflash,format=raw,readonly=on,file={qemu_path(code)}",
+                        "-drive", f"if=pflash,format=raw,file={qemu_path(variables)}"]
+        if args.offline:
+            command += ["-nic", "none"]
+        else:
+            command += ["-netdev", "user,id=net0,ipv6=on",
+                        "-device", "virtio-net-pci,netdev=net0,disable-modern=on"]
+        print(f"Volumen: {disk}", flush=True)
+        if not args.serial:
+            print(f"Serie: {serial}", flush=True)
+        print("Arrancando AETHER OS…", flush=True)
+        child = subprocess.Popen(command, env=env)
+        def forward(signum, _frame):
+            if child.poll() is None:
+                child.send_signal(signum)
+        previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            status = child.wait()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+            if child.poll() is None:
+                child.terminate()
+                child.wait()
+        return status if status >= 0 else 128 - status
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"aether: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -127,6 +127,14 @@ def main():
                                     for x in range(89,490):
                                         if screen.pixel(data,offset,x,y,width,height)==rgb: return True
                                 return False
+                            def save_capture(name):
+                                destination = os.environ.get("AETHER_BROWSER_CAPTURE")
+                                if destination:
+                                    from PIL import Image
+                                    shot = work / "capture.ppm"
+                                    action("human-monitor-command", {"command-line": f"screendump {shot}"})
+                                    with Image.open(shot) as image:
+                                        image.save(Path(destination) / (name + ".png"))
                             def pixels_at(points):
                                 shot=work/"resize.ppm"; shot.unlink(missing_ok=True)
                                 action("human-monitor-command",{"command-line":f"screendump {shot}"})
@@ -136,6 +144,7 @@ def main():
                             wait(b"AETHER USER COMPOSITOR SERVICE READY")
                             serial.sendall(b"browse\n"); wait(b"AETHER BROWSER READY",45)
                             require(color_present((24,89,169)),"local link was not rendered")
+                            save_capture("aether-browser-form")
                             def send_key(name):
                                 action("send-key",{"keys":[{"type":"qcode","data":name}],"hold-time":80})
                                 time.sleep(.3)
@@ -146,6 +155,7 @@ def main():
                             while not color_present((20,160,60)):
                                 if time.monotonic()>deadline: raise AssertionError("form submission failed")
                                 time.sleep(.1)
+                            save_capture("aether-browser-submitted")
                             send_key("b")
                             deadline=time.monotonic()+20
                             while not color_present((24,89,169)):

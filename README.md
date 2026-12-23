@@ -46,7 +46,32 @@ The console also handles basic ANSI foreground colors:
 
 See [the roadmap](docs/ROADMAP.md) for milestones and acceptance criteria, [the syscall ABI](docs/SYSCALL_ABI.md) for the current ring-3 boundary, [the AEX window UI guide](docs/USERSPACE_UI.md) for reusable client helpers and the file manager, [AEX v1](docs/AEX_V1.md) for the executable format, [the kernel image format](docs/KERNEL_IMAGE_FORMAT.md) for its header and checksum, and [development notes](docs/DEVELOPMENT.md) for build and run instructions.
 
+## Desktop examples
+
+These frames were captured from the AETHER framebuffer in QEMU. The browser
+form example uses the test fixture and shows the submitted query in the
+address bar.
+
+![AETHER desktop and taskbar](docs/assets/aether-desktop-iceberg.png)
+
+| Terminal | Arcade |
+| --- | --- |
+| ![AETHER terminal](docs/assets/aether-terminal-qemu.png) | ![AETHER Arcade](docs/assets/aether-arcade-qemu.png) |
+
+![AETHER Web after a GET form submission](docs/assets/aether-browser-submitted.png)
+
 The first storage format and tools are documented in [AFS v1](docs/AFS_V1.md). The formatter creates new image files exclusively. Ring-3 programs can read root files by offset and create or replace files through the redo journal when device `FLUSH` is available. Each call is capped at 64 KiB. AFS rights belong to each task. The root `init.aex` can delegate global rights or capabilities for exact root filenames when creating a child. AFS v1 has no nested directories, and physical storage remains untested. BIOS and UEFI startup attempt to mount an attached VirtIO or NVMe AFS volume and run its root-level `init.aex`. Raw images and validated GPT partitions are supported. Missing devices or init files fall back to the kernel console path.
+
+## Run the desktop
+
+The [development launcher](docs/LAUNCHER.md) rebuilds AETHER and opens it in a
+QEMU window. Source the Bash environment once per shell, then run `aether`.
+Guest files persist across launches and source updates.
+
+```bash
+source scripts/aether-env.sh
+aether
+```
 
 ## Build
 
