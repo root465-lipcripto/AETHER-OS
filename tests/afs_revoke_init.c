@@ -26,12 +26,23 @@ int aether_main(void) {
         return fail(3);
 
     if (aether_call2(AETHER_SYS_TASK_REVOKE_RIGHTS, child,
+                     AETHER_TASK_RIGHT_AFS_READ | AETHER_TASK_RIGHT_AFS_WRITE)
+        != -AETHER_EACCES) return fail(4);
+    uint64_t probe = 2;
+    if (aether_call3(AETHER_SYS_IPC_SEND, child, (uintptr_t)&probe,
+                     sizeof(probe)) != sizeof(probe)) return fail(5);
+    uint64_t intact = 1;
+    if (aether_call2(AETHER_SYS_IPC_RECEIVE_BLOCKING, (uintptr_t)&intact,
+                     sizeof(intact)) != sizeof(intact) || intact != 0)
+        return fail(6);
+
+    if (aether_call2(AETHER_SYS_TASK_REVOKE_RIGHTS, child,
                      AETHER_TASK_RIGHT_AFS_READ | AETHER_TASK_RIGHT_NET) != 0)
-        return fail(4);
+        return fail(7);
     uint64_t release = 1;
     if (aether_call3(AETHER_SYS_IPC_SEND, child, (uintptr_t)&release,
-                     sizeof(release)) != sizeof(release)) return fail(5);
-    if (aether_call1(AETHER_SYS_TASK_WAIT, child) != 0) return fail(6);
+                     sizeof(release)) != sizeof(release)) return fail(8);
+    if (aether_call1(AETHER_SYS_TASK_WAIT, child) != 0) return fail(9);
     aether_write("AETHER AFS REVOCATION PASS\n",
                  sizeof("AETHER AFS REVOCATION PASS\n") - 1u);
     return 0;
