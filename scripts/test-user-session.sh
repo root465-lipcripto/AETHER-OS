@@ -48,6 +48,20 @@ Path(sys.argv[1]).write_bytes(
     b"AETHER CAT HEADER\n" + b"X" * 700 + b"\nAETHER CAT CONTENT FROM AFS\n")
 PY
 python3 "$ROOT/tools/afs.py" put "$image" note "$ROOT/build/cat-fixture-$suffix.txt"
+python3 "$ROOT/tools/afs.py" mkdir "$image" "folder with spaces"
+python3 "$ROOT/tools/afs.py" put "$image" "folder with spaces/note with space" \
+    "$ROOT/build/cat-fixture-$suffix.txt"
+long_dir="$(python3 -c 'print("d" * 56 + "/" + "e" * 34)')"
+too_long_dir="$(python3 -c 'print("d" * 56 + "/" + "e" * 35)')"
+python3 "$ROOT/tools/afs.py" mkdir "$image" "${long_dir%%/*}"
+python3 "$ROOT/tools/afs.py" mkdir "$image" "$long_dir"
+python3 "$ROOT/tools/afs.py" mkdir "$image" "$too_long_dir"
+python3 "$ROOT/tools/afs.py" put "$image" "$long_dir/leaf" \
+    "$ROOT/build/cat-fixture-$suffix.txt"
+python3 "$ROOT/tools/afs.py" put "$image" "$too_long_dir/leaf" \
+    "$ROOT/build/cat-fixture-$suffix.txt"
+long_path="$long_dir/leaf"
+too_long_path="$too_long_dir/leaf"
 
 "$ROOT/scripts/build.sh"
 log="$ROOT/build/user-session-qemu.log"
@@ -88,15 +102,16 @@ args_log="$ROOT/build/user-session-args-qemu.log"
 long_arg="$(printf 'x%.0s' {1..64})"
 max_arg="$(printf 'x%.0s' {1..63})"
 wait_for_shell_prompt() {
+    local log_path="$1"
     for _ in {1..200}; do
-        if rg -q '^aether> ' "$args_log" 2>/dev/null; then return 0; fi
+        if rg -q '^aether> ' "$log_path" 2>/dev/null; then return 0; fi
         sleep 0.05
     done
     return 1
 }
 set +e
 {
-    wait_for_shell_prompt || exit 1
+    wait_for_shell_prompt "$args_log" || exit 1
     printf '%s\n' 'run shell-args "two words" escaped\ value "" "say \"hi\""'; sleep 0.15
     printf '%s\n' 'run shell-args a b c d e f g h'; sleep 0.15
     printf '%s\n' "run shell-args $max_arg"; sleep 0.15
@@ -172,6 +187,48 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
     exit 1
 fi
 printf 'Ring-3 shell cat read and printed an AFS file; serial log: %s\n' "$cat_log"
+
+paths_log="$ROOT/build/user-session-paths-qemu.log"
+: > "$paths_log"
+set +e
+{
+    wait_for_shell_prompt "$paths_log" || exit 1
+    printf '%s\n' 'ls "folder with spaces"'; sleep 0.15
+    printf '%s\n' 'cat "folder with spaces/note with space"'; sleep 0.15
+    printf '%s\n' "cat \"$long_path\""; sleep 0.15
+    printf '%s\n' "cat \"$too_long_path\""; sleep 0.15
+    printf '%s\n' 'mkdir "created folder"'; sleep 0.15
+    printf '%s\n' 'rename "folder with spaces/note with space" "folder with spaces/renamed note"'; sleep 0.15
+    printf '%s\n' 'cat "folder with spaces/renamed note"'; sleep 0.15
+    printf '%s\n' 'cat "folder with spaces/renamed note" extra'; sleep 0.15
+    printf '%s\n' 'mkdir "unterminated'; sleep 0.15
+    printf '%s\n' 'rename "folder with spaces/renamed note"'; sleep 0.15
+    printf '%s\n' 'rm "folder with spaces/renamed note" extra'; sleep 0.15
+    printf '%s\n' 'rm "folder with spaces/renamed note"'; sleep 0.15
+    printf '%s\n' 'exit'
+} | timeout 15s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$paths_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   ! rg -q '^note with space\r?$' "$paths_log" ||
+   [[ "$(rg -c '^AETHER CAT HEADER\r?$' "$paths_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c '^AETHER CAT CONTENT FROM AFS\r?$' "$paths_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c '^cat failed\r?$' "$paths_log" || true)" -ne 2 ]] ||
+   ! rg -q '^directory created\r?$' "$paths_log" ||
+   [[ "$(rg -c '^mkdir failed\r?$' "$paths_log" || true)" -ne 1 ]] ||
+   ! rg -q '^file renamed\r?$' "$paths_log" ||
+   [[ "$(rg -c '^rename failed\r?$' "$paths_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^delete failed\r?$' "$paths_log" || true)" -ne 1 ]] ||
+   ! rg -q '^file deleted\r?$' "$paths_log"; then
+    cat "$paths_log" >&2
+    echo "quoted AFS path command parsing failed" >&2
+    exit 1
+fi
+printf 'Initial shell parsed quoted AFS paths for ls, cat, mkdir, rename, and rm; serial log: %s\n' "$paths_log"
 
 run_log="$ROOT/build/user-session-run-qemu.log"
 : > "$run_log"

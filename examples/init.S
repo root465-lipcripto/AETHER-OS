@@ -200,26 +200,25 @@ _start:
 
 /* The shell accepts two space-free paths. The kernel validates both. */
 .Lrename:
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
-    addq $7, %rdi
-    movq $7, %rcx
-.Lrename_scan:
-    cmpq %r14, %rcx
-    jae .Lrename_failed
-    cmpb $32, -7(%rdi,%rcx)
-    je .Lrename_split
-    incq %rcx
-    jmp .Lrename_scan
-.Lrename_split:
-    movq %rcx, %rsi
-    subq $7, %rsi
+    movl $7, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
     jz .Lrename_failed
-    leaq 1(%rdi,%rsi), %rdx
-    movq %r14, %r10
-    subq %rcx, %r10
-    decq %r10
+    movabsq $0x0000000100050000 + (run_args - data_start), %r9
+    cmpl $1, (%r9)
+    jne .Lrename_failed
+    movl 4(%r9), %r10d
+    movabsq $0x0000000100050000 + (rename_destination - data_start), %r9
+.Lrename_call:
+    testq %r10, %r10
     jz .Lrename_failed
     movq $52, %rax
+    movq %r9, %rdx
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
+    movabsq $0x0000000100050000 + (run_args - data_start), %r10
+    movl 4(%r10), %r10d
     int $0x80
     testq %rax, %rax
     js .Lrename_failed
@@ -232,13 +231,18 @@ _start:
     movq $(rename_error_end - rename_error), %rsi
     call .Lwrite
     jmp .Lprompt
-
 .Ldelete:
+    movl $3, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Ldelete_failed
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Ldelete_failed
     movq $53, %rax
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
-    addq $3, %rdi
-    movq %r14, %rsi
-    subq $3, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
     int $0x80
     testq %rax, %rax
     js .Ldelete_failed
@@ -253,10 +257,17 @@ _start:
     jmp .Lprompt
 
 .Lmkdir:
+    movl $6, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lmkdir_failed
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lmkdir_failed
     movq $50, %rax
-    addq $6, %rdi
-    movq %r14, %rsi
-    subq $6, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
     int $0x80
     testq %rax, %rax
     js .Lmkdir_failed
@@ -461,9 +472,16 @@ _start:
     movq $1, %rsi
     jmp .Llist_call
 .Llist_path:
-    addq $3, %rdi
-    movq %r14, %rsi
-    subq $3, %rsi
+    movl $3, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lunknown
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lunknown
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
 .Llist_call:
     movq $49, %rax
     movabsq $0x0000000100050000 + (list_buffer - data_start), %rdx
@@ -490,12 +508,19 @@ _start:
     subq %rax, %r12
     jmp .Llist_write
 .Lcat:
+    movl $4, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lcat_failed
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lcat_failed
     movq $0, %r12
 .Lcat_read:
     movq $48, %rax
-    movabsq $0x0000000100050104, %rdi
-    movq %r14, %rsi
-    subq $4, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
     movq %r12, %rdx
     movabsq $0x0000000100000000 + 0x50000 + (cat_buffer - data_start), %r10
     movq $256, %r8
@@ -553,9 +578,13 @@ _start:
 
 /* Parse run NAME [ARGS...] with single/double quotes and backslash escapes. */
 .Lparse_run:
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    movl $0, (%rsi)
     movl $4, %r15d
     jmp .Lparse_aex_command
 .Lparse_start:
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    movl $0, (%rsi)
     movl $6, %r15d
     cmpl $1, %r12d
     jne .Lparse_start_net
@@ -565,6 +594,10 @@ _start:
     cmpl $2, %r12d
     jne .Lparse_aex_command
     movl $10, %r15d
+    jmp .Lparse_aex_command
+.Lparse_path_args:
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    movl $1, (%rsi)
 .Lparse_aex_command:
     cld
     movabsq $0x0000000100050000 + (run_args - data_start), %rdi
@@ -642,6 +675,13 @@ _start:
     jz .Lrun_parse_check_size
     movq $63, %rax
 .Lrun_parse_check_size:
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    cmpl $0, (%rsi)
+    je .Lrun_parse_check_token_size
+    cmpl $1, %r11d
+    ja .Lrun_parse_check_token_size
+    movq $96, %rax
+.Lrun_parse_check_token_size:
     cmpq %rax, %rcx
     jae .Lrun_parse_bad
     movabsq $0x0000000100050000 + (run_parse_char - data_start), %rsi
@@ -659,7 +699,11 @@ _start:
     jz .Lrun_parse_bad
 .Lrun_parse_check_words:
     testl %r11d, %r11d
-    jz .Lrun_parse_bad
+    jnz .Lrun_parse_good
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    cmpl $0, (%rsi)
+    je .Lrun_parse_bad
+.Lrun_parse_good:
     movq $1, %rax
     ret
 .Lrun_parse_bad:
@@ -679,6 +723,14 @@ _start:
 .Lrun_begin_argument:
     movabsq $0x0000000100050000 + (run_args - data_start), %rdx
     movl %r11d, (%rdx)
+    cmpl $1, %r11d
+    jne .Lrun_begin_standard_argument
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    cmpl $1, (%rsi)
+    jne .Lrun_begin_standard_argument
+    movabsq $0x0000000100050000 + (rename_destination - data_start), %rdx
+    jmp .Lrun_begin_active
+.Lrun_begin_standard_argument:
     leaq -1(%r11), %rax
     shlq $6, %rax
     addq $8, %rdx
@@ -702,6 +754,14 @@ _start:
     movabsq $0x0000000100050000 + (run_name_length - data_start), %rax
     movl %ecx, (%rax)
 .Lrun_finish_store:
+    cmpl $1, %r11d
+    jne .Lrun_finish_write_nul
+    movabsq $0x0000000100050000 + (parse_allow_single - data_start), %rsi
+    cmpl $1, (%rsi)
+    jne .Lrun_finish_write_nul
+    movabsq $0x0000000100050000 + (run_args - data_start), %rsi
+    movl %ecx, 4(%rsi)
+.Lrun_finish_write_nul:
     movb $0, (%rdx,%rcx)
     incl %r11d
     xorl %r13d, %r13d
@@ -836,17 +896,22 @@ _start:
     jmp .Lstart_created
 .Lstart_editor:
     /* Delegate read/write for exactly the requested path. */
-    cmpq $5, %r14
-    jbe .Lstart_failed
+    movl $5, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lstart_failed
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lstart_failed
     movabsq $0x0000000100050000 + (compositor_handle - data_start), %rdi
     cmpq $0, (%rdi)
     je .Lstart_failed
     movq $54, %rax
     movabsq $0x0000000100050000 + (editor_name - data_start), %rdi
     movq $6, %rsi
-    movabsq $0x0000000100050105, %rdx
-    movq %r14, %r10
-    subq $5, %r10
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdx
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %r10
+    movl (%r10), %r10d
     movq $3, %r8
     int $0x80
     jmp .Lstart_created
@@ -922,8 +987,8 @@ _start:
     jne .Lstart_record_child
     /* Send the byte length, followed by bounded path chunks. */
     movabsq $0x0000000100050000 + (editor_path_length - data_start), %rsi
-    movq %r14, %rax
-    subq $5, %rax
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rax
+    movl (%rax), %eax
     movq %rax, (%rsi)
     movq $36, %rax
     movq %r15, %rdi
@@ -933,15 +998,15 @@ _start:
     jne .Lstart_compositor_failed
     xorq %r13, %r13
 .Leditor_send_name:
-    movq %r14, %rdx
-    subq $5, %rdx
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rdx
+    movl (%rdx), %edx
     subq %r13, %rdx
     jz .Lstart_record_child
     cmpq $64, %rdx
     jbe .Leditor_chunk
     movq $64, %rdx
 .Leditor_chunk:
-    movabsq $0x0000000100050105, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rsi
     addq %r13, %rsi
     movq %r15, %rdi
     movq $36, %rax
@@ -1830,12 +1895,16 @@ mkdir_error:
 mkdir_error_end:
 .balign 8
 run_name:
-.space 64
+.space 128
 run_name_length:
 .long 0
 .balign 8
 run_args:
 .long 0, 0
 .space 512
+rename_destination:
+.space 128
 run_parse_char:
 .byte 0
+parse_allow_single:
+.long 0
