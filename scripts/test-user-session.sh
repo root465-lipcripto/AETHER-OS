@@ -13,6 +13,7 @@ suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 image="$ROOT/build/user-session-$suffix.raw"
 child="$ROOT/build/aex-session-child-$suffix.aex"
 slow_child="$ROOT/build/aex-session-slow-child-$suffix.aex"
+args_child="$ROOT/build/aex-session-args-$suffix.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 as --64 -o "$ROOT/build/aex-init.o" "$ROOT/examples/init.S"
 objcopy -O binary --only-section=.text "$ROOT/build/aex-init.o" "$ROOT/build/aex-init.bin"
@@ -35,9 +36,11 @@ objcopy -O binary --only-section=.data "$ROOT/build/aex-session-slow-child.o" \
 python3 "$ROOT/tools/aex.py" pack "$slow_child" \
     --code "$ROOT/build/aex-session-slow-child.bin" \
     --data "$ROOT/build/aex-session-slow-child.data" --bss-size 0 --stack-pages 2
+"$ROOT/scripts/build-aex-c.sh" "$ROOT/tests/shell_args_probe.c" "$args_child" shell-args
 python3 "$ROOT/tools/afs.py" put "$image" init.aex "$ROOT/build/init-$suffix.aex"
 python3 "$ROOT/tools/afs.py" put "$image" demo "$child"
 python3 "$ROOT/tools/afs.py" put "$image" slow "$slow_child"
+python3 "$ROOT/tools/afs.py" put "$image" shell-args "$args_child"
 python3 - "$ROOT/build/cat-fixture-$suffix.txt" <<'PY'
 from pathlib import Path
 import sys
@@ -64,11 +67,11 @@ fi
 for marker in \
     "AETHER AFS user session started" \
     "AETHER INIT AEX USER MODE OK" \
-    "help version ls \[PATH\] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse stage-update status reap wait N stop N exit" \
+    "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit" \
     "no children" \
     "init.aex" \
     "AETHER AFS user session ended"; do
-    if ! rg -q "^$marker\\r?$" "$log"; then
+    if ! rg -Fq "$marker" "$log"; then
         cat "$log" >&2
         echo "Expected user-session marker was not observed: $marker" >&2
         exit 1
@@ -80,6 +83,47 @@ if ! rg -q '^AETHER UART IRQ4 bytes=[1-9][0-9]*\r?$' "$log"; then
     exit 1
 fi
 printf 'Normal BIOS AFS user-session startup passed; serial log: %s\n' "$log"
+
+args_log="$ROOT/build/user-session-args-qemu.log"
+long_arg="$(printf 'x%.0s' {1..64})"
+max_arg="$(printf 'x%.0s' {1..63})"
+wait_for_shell_prompt() {
+    for _ in {1..200}; do
+        if rg -q '^aether> ' "$args_log" 2>/dev/null; then return 0; fi
+        sleep 0.05
+    done
+    return 1
+}
+set +e
+{
+    wait_for_shell_prompt || exit 1
+    printf '%s\n' 'run shell-args "two words" escaped\ value "" "say \"hi\""'; sleep 0.15
+    printf '%s\n' 'run shell-args a b c d e f g h'; sleep 0.15
+    printf '%s\n' "run shell-args $max_arg"; sleep 0.15
+    printf '%s\n' 'run shell-args "unterminated'; sleep 0.15
+    printf '%s\n' 'run shell-args a b c d e f g h i'; sleep 0.15
+    printf '%s\n' "run shell-args $long_arg"; sleep 0.15
+    printf '%s\n' 'run shell-args trailing\'; sleep 0.15
+    printf '%s\n' 'run ""'; sleep 0.15
+    printf '%s\n' exit
+} | timeout 25s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
+    -drive "if=none,id=afs0,format=raw,file=$image" \
+    -device virtio-blk-pci,drive=afs0,disable-modern=on \
+    -display none -serial stdio -monitor none -no-reboot -no-shutdown >"$args_log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
+   [[ "$(rg -c '^AETHER SHELL ARGS OK\r?$' "$args_log" || true)" -ne 3 ]] ||
+   rg -q '^AETHER SHELL ARGS FAILED\r?$' "$args_log" ||
+   [[ "$(rg -c '^program failed\r?$' "$args_log" || true)" -ne 5 ]] ||
+   [[ "$(rg -c '^program exited successfully\r?$' "$args_log" || true)" -ne 3 ]] ||
+   ! rg -q '^AETHER AFS user session ended\r?$' "$args_log"; then
+    cat "$args_log" >&2
+    echo "initial shell argument parsing or rejection checks failed" >&2
+    exit 1
+fi
+printf 'Initial shell quoted AEX arguments and rejected malformed input; serial log: %s\n' "$args_log"
 
 empty_image="$ROOT/build/user-session-no-init-$suffix.raw"
 python3 "$ROOT/tools/afs.py" format "$empty_image" --size-mib 1

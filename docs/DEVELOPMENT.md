@@ -31,7 +31,7 @@ make net-packet-test # host Ethernet II and IPv4 packet-validation cases
 make afs-test # host-side AFS format, inspection, and corruption checks
 make aex-test # host and kernel AEX v1 format validation
 make afs-mount-test # BIOS QEMU AFS reads/writes, recovery, AEX execution, malformed-image rejection
-make user-session-test # shell input, AFS listing/cat, AEX status/reap/wait/stop, services.cfg, and fallback cases
+make user-session-test # shell input/quoted AEX args, AFS listing/cat, task controls, services.cfg, and fallback cases
 make preemption-test # BIOS QEMU CPU-bound parent/child PIT scheduling and zombie reaping
 make blocking-input-test # BIOS QEMU blocked input, idle wake by UART IRQ4, and TASK_STATUS
 make blocking-ipc-test # BIOS QEMU ring-3 IPC receive, sleep, sender wakeup, and message copy

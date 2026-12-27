@@ -519,10 +519,17 @@ _start:
     call .Lwrite
     jmp .Lprompt
 .Lrun:
-    movq $6, %rax
-    movabsq $0x0000000100050104, %rdi
-    movq %r14, %rsi
-    subq $4, %rsi
+    call .Lparse_run
+    testq %rax, %rax
+    jz .Lrun_failed
+    movq $33, %rax
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
+    xorq %rdx, %rdx
+    xorq %r8, %r8
+    movabsq $0x0000000100050000 + (run_args - data_start), %r9
+    xorq %r10, %r10
     int $0x80
     testq %rax, %rax
     js .Lrun_failed
@@ -543,6 +550,149 @@ _start:
     movq $(run_error_end - run_error), %rsi
     call .Lwrite
     jmp .Lprompt
+
+/* Parse run NAME [ARGS...] with single/double quotes and backslash escapes. */
+.Lparse_run:
+    cld
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    xorl %eax, %eax
+    movq $65, %rcx
+    rep stosq
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %r8
+    addq $4, %r8
+    movabsq $0x0000000100050000 + (line_buffer - data_start), %r9
+    addq %r14, %r9
+    xorl %r10d, %r10d /* quote character */
+    xorl %r11d, %r11d /* word number; word zero is the AEX name */
+    xorl %r13d, %r13d /* token active */
+    xorl %ecx, %ecx   /* token length */
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdx
+.Lrun_parse_loop:
+    cmpq %r9, %r8
+    jae .Lrun_parse_end
+    movzbl (%r8), %eax
+    incq %r8
+    testl %r10d, %r10d
+    jz .Lrun_parse_unquoted
+    cmpb %r10b, %al
+    je .Lrun_parse_quote_end
+    cmpb $92, %al
+    je .Lrun_parse_escape
+    jmp .Lrun_parse_append
+.Lrun_parse_unquoted:
+    cmpb $32, %al
+    je .Lrun_parse_space
+    cmpb $9, %al
+    je .Lrun_parse_space
+    cmpb $39, %al
+    je .Lrun_parse_single_quote
+    cmpb $34, %al
+    je .Lrun_parse_double_quote
+    cmpb $92, %al
+    je .Lrun_parse_escape
+    jmp .Lrun_parse_append
+.Lrun_parse_single_quote:
+    movl $39, %r10d
+    call .Lrun_begin_token
+    testq %rax, %rax
+    jz .Lrun_parse_bad
+    jmp .Lrun_parse_loop
+.Lrun_parse_double_quote:
+    movl $34, %r10d
+    call .Lrun_begin_token
+    testq %rax, %rax
+    jz .Lrun_parse_bad
+    jmp .Lrun_parse_loop
+.Lrun_parse_quote_end:
+    xorl %r10d, %r10d
+    jmp .Lrun_parse_loop
+.Lrun_parse_space:
+    testl %r13d, %r13d
+    jz .Lrun_parse_loop
+    call .Lrun_finish_token
+    testq %rax, %rax
+    jz .Lrun_parse_bad
+    jmp .Lrun_parse_loop
+.Lrun_parse_escape:
+    cmpq %r9, %r8
+    jae .Lrun_parse_bad
+    movzbl (%r8), %eax
+    incq %r8
+.Lrun_parse_append:
+    movb %al, %r12b
+    call .Lrun_begin_token
+    testq %rax, %rax
+    jz .Lrun_parse_bad
+    movq $56, %rax
+    testl %r11d, %r11d
+    jz .Lrun_parse_check_size
+    movq $63, %rax
+.Lrun_parse_check_size:
+    cmpq %rax, %rcx
+    jae .Lrun_parse_bad
+    movb %r12b, (%rdx,%rcx)
+    incq %rcx
+    jmp .Lrun_parse_loop
+.Lrun_parse_end:
+    testl %r10d, %r10d
+    jnz .Lrun_parse_bad
+    testl %r13d, %r13d
+    jz .Lrun_parse_check_words
+    call .Lrun_finish_token
+    testq %rax, %rax
+    jz .Lrun_parse_bad
+.Lrun_parse_check_words:
+    testl %r11d, %r11d
+    jz .Lrun_parse_bad
+    movq $1, %rax
+    ret
+.Lrun_parse_bad:
+    xorq %rax, %rax
+    ret
+
+/* Start the current token and select its bounded output slot. */
+.Lrun_begin_token:
+    testl %r13d, %r13d
+    jnz .Lrun_begin_done
+    cmpl $8, %r11d
+    ja .Lrun_begin_invalid
+    testl %r11d, %r11d
+    jnz .Lrun_begin_argument
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdx
+    jmp .Lrun_begin_active
+.Lrun_begin_argument:
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdx
+    movl %r11d, (%rdx)
+    leaq -1(%r11), %rax
+    shlq $6, %rax
+    addq $8, %rdx
+    addq %rax, %rdx
+.Lrun_begin_active:
+    xorl %ecx, %ecx
+    movl $1, %r13d
+.Lrun_begin_done:
+    movq $1, %rax
+    ret
+.Lrun_begin_invalid:
+    xorq %rax, %rax
+    ret
+
+/* Terminate a token, rejecting an empty executable name. */
+.Lrun_finish_token:
+    testl %r11d, %r11d
+    jnz .Lrun_finish_store
+    testq %rcx, %rcx
+    jz .Lrun_begin_invalid
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rax
+    movl %ecx, (%rax)
+.Lrun_finish_store:
+    movb $0, (%rdx,%rcx)
+    incl %r11d
+    xorl %r13d, %r13d
+    xorl %ecx, %ecx
+    movq $1, %rax
+    ret
+
 .Lstart_read:
     movl $1, %r12d
     jmp .Lstart
@@ -1435,7 +1585,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
+.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
@@ -1655,3 +1805,12 @@ mkdir_ok_end:
 mkdir_error:
 .ascii "mkdir failed\n"
 mkdir_error_end:
+.balign 8
+run_name:
+.space 64
+run_name_length:
+.long 0
+.balign 8
+run_args:
+.long 0, 0
+.space 512
