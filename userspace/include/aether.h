@@ -9,6 +9,7 @@
 #define AETHER_SYS_CONSOLE_WRITE 1u
 #define AETHER_SYS_YIELD 2u
 #define AETHER_SYS_IPC_SEND 3u
+#define AETHER_SYS_IPC_RECEIVE_BLOCKING 22u
 #define AETHER_SYS_IPC_RECEIVE_FROM 23u
 #define AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM 24u
 #define AETHER_SYS_TASK_EXIT 5u
@@ -69,6 +70,7 @@
 #define AETHER_SYS_TASK_INPUT_WRITE 58u
 #define AETHER_SYS_TASK_CREATE_STREAM 59u
 #define AETHER_SYS_TASK_STREAM_READ 60u
+#define AETHER_SYS_TASK_REVOKE_RIGHTS 61u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -140,6 +142,9 @@ static inline int64_t aether_call1(uint64_t number, uint64_t arg1) {
 }
 static inline int64_t aether_call2(uint64_t number, uint64_t arg1, uint64_t arg2) {
     return aether_syscall6(number, arg1, arg2, 0, 0, 0, 0);
+}
+static inline int64_t aether_task_revoke_rights(uint64_t child, uint32_t rights) {
+    return aether_call2(AETHER_SYS_TASK_REVOKE_RIGHTS, child, rights);
 }
 static inline int64_t aether_call3(uint64_t number, uint64_t arg1, uint64_t arg2,
                                    uint64_t arg3) {

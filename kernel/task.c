@@ -1009,6 +1009,35 @@ static int32_t find_free_child_slot(const struct task_control *parent) {
     return -1;
 }
 
+static bool task_can_revoke_right(const struct task_control *task, uint32_t right) {
+    if (right == AETHER_TASK_RIGHT_NET) return task->network_right;
+    return task_has_any_afs_right(task, right) || (task->afs_path_rights & right) != 0;
+}
+
+static void revoke_task_subtree_rights(uint32_t slot, uint32_t rights) {
+    struct task_control *task = &tasks[slot];
+    task->afs_rights &= ~rights;
+    task->afs_path_rights &= ~rights;
+    if (rights & AETHER_TASK_RIGHT_NET) task->network_right = false;
+    for (uint32_t i = 0; i < task->afs_file_cap_count;) {
+        task->afs_file_caps[i].rights &= ~rights;
+        if (task->afs_file_caps[i].rights != 0) {
+            ++i;
+            continue;
+        }
+        for (uint32_t j = i + 1u; j < task->afs_file_cap_count; ++j)
+            task->afs_file_caps[j - 1u] = task->afs_file_caps[j];
+        clear_bytes(&task->afs_file_caps[--task->afs_file_cap_count],
+                    sizeof(task->afs_file_caps[0]));
+    }
+    /* Child relationships are acyclic and the fixed task pool bounds depth. */
+    for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i) {
+        int32_t child = find_handle(task->child_handles[i]);
+        if (child >= 0 && tasks[child].parent_handle == task->handle)
+            revoke_task_subtree_rights((uint32_t)child, rights);
+    }
+}
+
 /* Called under the kernel lock. Each thread has its own saved registers and
    guarded stack while the address space is reference counted. */
 static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
@@ -2240,6 +2269,40 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         frame->rax = size;
+        return frame;
+    }
+    case AETHER_SYSCALL_TASK_REVOKE_RIGHTS: {
+        uint64_t child_handle = frame->rdi;
+        uint64_t requested = frame->rsi;
+        int32_t child_slot = find_handle(child_handle);
+        if (!requested || (requested & ~((uint64_t)AETHER_TASK_RIGHT_ALL)) != 0) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            return frame;
+        }
+        if (child_handle == 0 || child_slot < 0 || child_slot == current_task ||
+            find_child_slot(current, child_handle) < 0 ||
+            tasks[child_slot].parent_handle != current->handle) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+            return frame;
+        }
+        for (uint32_t right = AETHER_TASK_RIGHT_AFS_READ;
+             right <= AETHER_TASK_RIGHT_AFS_DELETE; right <<= 1u) {
+            if ((requested & right) &&
+                (!task_can_revoke_right(current, right) ||
+                 !task_can_revoke_right(&tasks[child_slot], right))) {
+                frame->rax = (uint64_t)-(int64_t)(task_can_revoke_right(current, right) ?
+                    AETHER_SYSERR_EACCES : AETHER_SYSERR_EPERM);
+                return frame;
+            }
+        }
+        if ((requested & AETHER_TASK_RIGHT_NET) &&
+            (!current->network_right || !tasks[child_slot].network_right)) {
+            frame->rax = (uint64_t)-(int64_t)(current->network_right ?
+                AETHER_SYSERR_EACCES : AETHER_SYSERR_EPERM);
+            return frame;
+        }
+        revoke_task_subtree_rights((uint32_t)child_slot, (uint32_t)requested);
+        frame->rax = 0;
         return frame;
     }
     case AETHER_SYSCALL_TASK_CREATE_WITH_PATH_CAP: {
