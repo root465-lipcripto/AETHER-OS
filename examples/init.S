@@ -553,13 +553,26 @@ _start:
 
 /* Parse run NAME [ARGS...] with single/double quotes and backslash escapes. */
 .Lparse_run:
+    movl $4, %r15d
+    jmp .Lparse_aex_command
+.Lparse_start:
+    movl $6, %r15d
+    cmpl $1, %r12d
+    jne .Lparse_start_net
+    movl $11, %r15d
+    jmp .Lparse_aex_command
+.Lparse_start_net:
+    cmpl $2, %r12d
+    jne .Lparse_aex_command
+    movl $10, %r15d
+.Lparse_aex_command:
     cld
     movabsq $0x0000000100050000 + (run_args - data_start), %rdi
     xorl %eax, %eax
     movq $65, %rcx
     rep stosq
     movabsq $0x0000000100050000 + (line_buffer - data_start), %r8
-    addq $4, %r8
+    addq %r15, %r8
     movabsq $0x0000000100050000 + (line_buffer - data_start), %r9
     addq %r14, %r9
     xorl %r10d, %r10d /* quote character */
@@ -619,7 +632,8 @@ _start:
     movzbl (%r8), %eax
     incq %r8
 .Lrun_parse_append:
-    movb %al, %r12b
+    movabsq $0x0000000100050000 + (run_parse_char - data_start), %rsi
+    movb %al, (%rsi)
     call .Lrun_begin_token
     testq %rax, %rax
     jz .Lrun_parse_bad
@@ -630,7 +644,9 @@ _start:
 .Lrun_parse_check_size:
     cmpq %rax, %rcx
     jae .Lrun_parse_bad
-    movb %r12b, (%rdx,%rcx)
+    movabsq $0x0000000100050000 + (run_parse_char - data_start), %rsi
+    movb (%rsi), %al
+    movb %al, (%rdx,%rcx)
     incq %rcx
     jmp .Lrun_parse_loop
 .Lrun_parse_end:
@@ -720,22 +736,25 @@ _start:
     je .Lstart_terminal
     cmpl $10, %r12d
     je .Lstart_games
+    call .Lparse_start
+    testq %rax, %rax
+    jz .Lstart_failed
     testl %r12d, %r12d
     jz .Lstart_without_rights
-    movq $13, %rax
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
-    movq %r14, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
     cmpl $2, %r12d
     jne .Lstart_read_rights
-    addq $10, %rdi
-    subq $10, %rsi
     movq $8, %rdx
     jmp .Lstart_create_rights
 .Lstart_read_rights:
-    addq $11, %rdi
-    subq $11, %rsi
     movq $1, %rdx
 .Lstart_create_rights:
+    movq $33, %rax
+    xorq %r8, %r8
+    movabsq $0x0000000100050000 + (run_args - data_start), %r9
+    xorq %r10, %r10
     int $0x80
     jmp .Lstart_created
 .Lstart_games:
@@ -832,10 +851,14 @@ _start:
     int $0x80
     jmp .Lstart_created
 .Lstart_without_rights:
-    movq $6, %rax
-    movabsq $0x0000000100050106, %rdi
-    movq %r14, %rsi
-    subq $6, %rsi
+    movq $33, %rax
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
+    xorq %rdx, %rdx
+    xorq %r8, %r8
+    movabsq $0x0000000100050000 + (run_args - data_start), %r9
+    xorq %r10, %r10
     int $0x80
 .Lstart_created:
     testq %rax, %rax
@@ -1814,3 +1837,5 @@ run_name_length:
 run_args:
 .long 0, 0
 .space 512
+run_parse_char:
+.byte 0

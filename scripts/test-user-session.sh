@@ -105,6 +105,13 @@ set +e
     printf '%s\n' "run shell-args $long_arg"; sleep 0.15
     printf '%s\n' 'run shell-args trailing\'; sleep 0.15
     printf '%s\n' 'run ""'; sleep 0.15
+    printf '%s\n' 'start shell-args "two words" escaped\ value "" "say \"hi\""'; sleep 0.15
+    printf '%s\n' wait; sleep 0.15
+    printf '%s\n' 'start-read shell-args "two words" escaped\ value "" "say \"hi\""'; sleep 0.15
+    printf '%s\n' wait; sleep 0.15
+    printf '%s\n' 'start-net shell-args "two words" escaped\ value "" "say \"hi\""'; sleep 0.15
+    printf '%s\n' wait; sleep 0.15
+    printf '%s\n' 'start shell-args a b c d e f g h i'; sleep 0.15
     printf '%s\n' exit
 } | timeout 25s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
@@ -114,10 +121,13 @@ set +e
 status=$?
 set -e
 if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
-   [[ "$(rg -c '^AETHER SHELL ARGS OK\r?$' "$args_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c 'AETHER SHELL ARGS OK' "$args_log" || true)" -ne 6 ]] ||
    rg -q '^AETHER SHELL ARGS FAILED\r?$' "$args_log" ||
    [[ "$(rg -c '^program failed\r?$' "$args_log" || true)" -ne 5 ]] ||
    [[ "$(rg -c '^program exited successfully\r?$' "$args_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c '^child started\r?$' "$args_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c '^all children exited successfully\r?$' "$args_log" || true)" -ne 3 ]] ||
+   [[ "$(rg -c '^start failed\r?$' "$args_log" || true)" -ne 1 ]] ||
    ! rg -q '^AETHER AFS user session ended\r?$' "$args_log"; then
     cat "$args_log" >&2
     echo "initial shell argument parsing or rejection checks failed" >&2
