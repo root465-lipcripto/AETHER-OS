@@ -30,6 +30,10 @@ no DHCPv4 QEMU interoperability claim is made yet.
 renewal in BIOS and UEFI QEMU. DHCP message behavior follows
 [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
 
+`kernel/ipv4_route.c` has a host-tested route selector for local delivery,
+on-link neighbors, an on-link DHCP gateway, and destinations without a route.
+The selector is not wired into application UDP yet.
+
 ## IPv6 control service
 
 The `ipv6-control` AEX service handles Neighbor Discovery, router advertisements and solicitation, SLAAC address lifetimes, DHCPv6, neighbor resolution, DNS, UDP endpoints, and TCP streams. Its ICMPv6 handling validates checksums, destinations, hop limits for Neighbor Discovery, and option lengths. It derives link-local and per-prefix global addresses with RFC 7217 stable opaque identifiers from a persistent per-install secret and probes them with Duplicate Address Detection before use. Fragment reassembly is bounded and tested. A complete production Neighbor Discovery policy remains open. The service consumes the shared receive queue, so it must be the active network consumer.
