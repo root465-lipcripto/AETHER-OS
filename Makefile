@@ -1,5 +1,5 @@
 CRYPTO_SOURCES := userspace/sha256.c userspace/tls13_keys.c userspace/chacha20_poly1305.c userspace/tls13_record.c userspace/x25519.c
-.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test tcp-pmtu-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -265,6 +265,9 @@ ipv6-tcp-test:
 
 tcp-qemu-test:
 	python3 ./scripts/test-virtio-net.py --tcp --firmware both
+
+tcp-pmtu-qemu-test:
+	python3 ./scripts/test-virtio-net.py --tcp-pmtu --firmware both
 
 tcp-stream-test:
 	mkdir -p build

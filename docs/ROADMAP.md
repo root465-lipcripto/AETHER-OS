@@ -208,7 +208,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Retry truncated DNS replies over TCP with length framing and bounded message storage.
 - [x] Let the IPv6 service sleep for up to 100 ms between protocol work while MSI-X RX wakes it immediately; retain one-tick fallback on legacy or non-MSI-X devices.
 - [x] Derive TCP's local MSS from the validated IPv6 interface MTU, reserve room for negotiated TCP options, and re-segment retransmissions after MTU changes; verify 1280- and 1500-byte configurations on the host and through BIOS/UEFI QEMU peers.
-- [x] Validate ICMPv6 Packet Too Big quotes against active TCP tuples and outstanding sequence ranges, cache per-destination PMTU for a bounded lifetime, and promptly re-segment outstanding data; parser and stream behavior pass host tests. End-to-end PTB injection under QEMU remains open.
+- [x] Validate ICMPv6 Packet Too Big quotes against active TCP tuples and outstanding sequence ranges, cache per-destination PMTU for a bounded lifetime, and promptly re-segment outstanding data; verify parser and stream behavior on the host and inject a captured-quote PTB during an active transfer under BIOS and UEFI QEMU.
 - [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - [x] Retain released TIME-WAIT connections in a separate bounded table.
@@ -371,3 +371,13 @@ attempt persistence, fallback and torn-record checks under OVMF; `make
 update-qemu-test` passed signed-package verification and AFS staging/readback
 cases under BIOS and UEFI. These remain host/QEMU results; physical AMD boot,
 firmware Secure Boot and physical power-loss behavior remain unverified.
+
+## 2026-12-28 — TCP path MTU feedback
+
+Added an end-to-end QEMU transfer that advertises a 1500-byte interface MTU,
+captures an outbound TCP segment larger than 1280 bytes, injects a checksummed
+ICMPv6 Packet Too Big containing its IPv6 header and first eight TCP bytes,
+then verifies the stream retransmits smaller segments and reconstructs all
+1500 application bytes. `make tcp-pmtu-qemu-test` and the existing
+`make tcp-qemu-test` passed under BIOS and UEFI. The stream host test also
+covers a small initial peer window opening after application data is queued.

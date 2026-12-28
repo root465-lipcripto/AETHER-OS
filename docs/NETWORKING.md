@@ -484,9 +484,9 @@ destination, quoted IPv6/TCP tuple and quoted sequence range match an
 outstanding connection. The service keeps up to eight per-destination PMTU
 entries for ten minutes, applies the IPv6 1280-byte minimum, and resegments
 outstanding TCP data promptly after a reduction. UDP currently stays within
-the IPv6 minimum MTU. Parser and stream behavior have host coverage; the
-existing BIOS/UEFI TCP QEMU matrix checks service integration and regression,
-but does not yet inject a PTB packet end to end.
+the IPv6 minimum MTU. `make tcp-pmtu-qemu-test` injects a checksummed PTB with
+the captured IPv6/TCP quote and verifies the data is resegmented and reassembled
+under BIOS and UEFI. Parser and stream behavior also have host coverage.
 
 SYN and SYN-ACK advertise SACK permission. When the peer also advertises
 support, the receiver reports up to four ranges of buffered out-of-order

@@ -1080,6 +1080,175 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("incoming RST triggered a reset response")
 
 
+def test_tcp_pmtu_transport(connection: socket.socket, process: subprocess.Popen[bytes],
+                           selector: selectors.BaseSelector, serial: bytearray) -> None:
+    local = stable_address("2001:db8:1::")
+    link_local = stable_address("fe80::")
+    peer = ipaddress.IPv6Address("2001:db8:1::1").packed
+    peer_mac = bytes.fromhex("020000000001")
+    solicitation = frame_read(connection, 5)
+    if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
+        raise RuntimeError("PMTU TCP did not resolve its next hop")
+    advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, advertisement, 255))
+
+    last_timestamp = 0
+
+    def receive(timeout: float = 5) -> tuple[bytes, int, int, int, int, bytes, int]:
+        nonlocal last_timestamp
+        while True:
+            frame = frame_read(connection, timeout)
+            if len(frame) >= 86 and frame[12:14] == b"\x86\xdd" and frame[20] == 58 and \
+                    frame[54] == 135 and frame[62:78] == peer:
+                frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC,
+                    bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac, 255))
+                continue
+            break
+        if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
+                frame[22:38] != local or frame[38:54] != peer:
+            raise RuntimeError("invalid PMTU TCP frame")
+        tcp = frame[54:]
+        header = (tcp[12] >> 4) * 4
+        if header < 20 or header > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
+            raise RuntimeError("invalid PMTU TCP checksum or header")
+        src, dst, seq, ack = struct.unpack_from("!HHII", tcp)
+        timestamp_echo = 0
+        at = 20
+        while at < header:
+            kind = tcp[at]
+            if kind == 0: break
+            if kind == 1: at += 1; continue
+            if at + 2 > header or tcp[at + 1] < 2 or at + tcp[at + 1] > header:
+                raise RuntimeError("invalid PMTU TCP option")
+            size = tcp[at + 1]
+            if kind == 8 and size == 10:
+                last_timestamp = struct.unpack_from("!I", tcp, at + 2)[0]
+                timestamp_echo = struct.unpack_from("!I", tcp, at + 6)[0]
+            at += size
+        return frame, src, dst, seq, ack, tcp[header:], timestamp_echo
+
+    def send(seq: int, ack: int, flags: int, window: int = 4096, timestamp: int = 0) -> None:
+        options = struct.pack("!BBII", 8, 10, timestamp, last_timestamp)
+        options += bytes((-len(options)) % 4)
+        tcp = bytearray(struct.pack("!HHIIHHHH", 8080, 40300, seq & 0xffffffff, ack & 0xffffffff,
+            ((20 + len(options)) // 4 << 12) | flags, window, 0, 0) + options)
+        struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
+        header = bytearray(40)
+        header[0], header[6], header[7] = 0x60, 6, 64
+        struct.pack_into("!H", header, 4, len(tcp))
+        header[8:24], header[24:40] = peer, local
+        frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp)
+
+    syn_frame, src, dst, isn, _, payload, _ = receive()
+    if (src, dst, payload) != (40300, 8080, b""):
+        raise RuntimeError("missing PMTU TCP SYN")
+    syn_timestamp = 0
+    tcp = syn_frame[54:]
+    at = 20
+    while at < (tcp[12] >> 4) * 4:
+        kind = tcp[at]
+        if kind == 0: break
+        if kind == 1: at += 1; continue
+        size = tcp[at + 1]
+        if kind == 8 and size == 10:
+            syn_timestamp = struct.unpack_from("!I", tcp, at + 2)[0]
+            last_timestamp = syn_timestamp
+        at += size
+    advertised_mss = None
+    at = 20
+    while at < (tcp[12] >> 4) * 4:
+        kind = tcp[at]
+        if kind == 0: break
+        if kind == 1: at += 1; continue
+        size = tcp[at + 1]
+        if kind == 2 and size == 4:
+            advertised_mss = struct.unpack_from("!H", tcp, at + 2)[0]
+            break
+        at += size
+    if advertised_mss != 1440:
+        raise RuntimeError(f"1500-byte RA MTU did not produce a 1440-byte SYN MSS: {advertised_mss}")
+    peer_sequence = 0x7634ac20
+    options = struct.pack("!BBH", 2, 4, 1440) + bytes((3, 3, 0)) + b"\x04\x02" + \
+        struct.pack("!BBII", 8, 10, 7000, syn_timestamp) + b"\x01"
+    tcp_synack = bytearray(struct.pack("!HHIIHHHH", 8080, 40300, peer_sequence, isn + 1,
+        ((20 + len(options)) // 4 << 12) | 0x12, 1, 0, 0) + options)
+    struct.pack_into("!H", tcp_synack, 16,
+        checksum(peer + local + struct.pack("!I3xB", len(tcp_synack), 6) + tcp_synack))
+    header = bytearray(40)
+    header[0], header[6], header[7] = 0x60, 6, 64
+    struct.pack_into("!H", header, 4, len(tcp_synack))
+    header[8:24], header[24:40] = peer, local
+    frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp_synack)
+    wait_serial(process, selector, serial, b"AETHER TCP PMTU QUEUED", 5)
+    send(peer_sequence + 1, isn + 1, 0x10, window=1400, timestamp=7001)
+
+    first = None
+    for _ in range(8):
+        packet = receive()
+        if packet[1:3] == (40300, 8080) and packet[5]:
+            first = packet
+            break
+    if first is None:
+        raise RuntimeError("PMTU TCP client sent no data")
+    frame, src, dst, first_sequence, ack, data, _ = first
+    base_sequence = first_sequence
+    received = 0
+    if len(data) == 1 and len(frame) - 14 <= 1280:
+        if data != b"\0":
+            raise RuntimeError("unexpected TCP zero-window probe payload")
+        send(peer_sequence + 1, first_sequence + 1, 0x10, window=1400, timestamp=7002)
+        received = 1
+        for _ in range(8):
+            first = receive()
+            if first[1:3] == (40300, 8080) and first[5] and len(first[5]) > 1:
+                break
+        else:
+            raise RuntimeError("window update did not release the queued TCP data")
+        frame, src, dst, first_sequence, ack, data, _ = first
+    if (src, dst) != (40300, 8080) or first_sequence != (base_sequence + received) & 0xffffffff or \
+            len(frame) - 14 <= 1280 or len(data) < 1300 - received:
+        raise RuntimeError(f"first TCP segment did not exceed the later PMTU: frame={len(frame)} data={len(data)}")
+    if data != bytes((received + i) % 251 for i in range(len(data))):
+        raise RuntimeError("initial PMTU TCP payload pattern is invalid")
+    quote = frame[14:62]
+    pmtu = struct.pack("!BBHI", 2, 0, 0, 1280) + quote
+    frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, pmtu, 64))
+
+    reassembled = bytearray(1500)
+    present = bytearray(1500)
+    if received:
+        present[0] = 1
+    contiguous = received
+    saw_resegmented_data = False
+    timestamp = 7002 + received
+    for _ in range(16):
+        packet = receive()
+        frame, src, dst, sequence, ack, data, _ = packet
+        if (src, dst) != (40300, 8080) or not data:
+            continue
+        offset = (sequence - base_sequence) & 0xffffffff
+        if offset + len(data) > 1500 or len(data) > 1184 or \
+                data != bytes((offset + i) % 251 for i in range(len(data))):
+            raise RuntimeError(f"invalid resegmented PMTU TCP data: seq_delta={offset} length={len(data)}")
+        if offset < 1400 and len(data) > 1:
+            saw_resegmented_data = True
+        for i, value in enumerate(data):
+            reassembled[offset + i] = value
+            present[offset + i] = 1
+        while contiguous < 1500 and present[contiguous]:
+            contiguous += 1
+        send(peer_sequence + 1, base_sequence + contiguous, 0x10, timestamp=timestamp)
+        timestamp += 1
+        if contiguous == 1500:
+            break
+    if contiguous != 1500 or not saw_resegmented_data:
+        raise RuntimeError(f"PMTU TCP transfer ended at {contiguous} of 1500 bytes; "
+                           f"resegmented_data={saw_resegmented_data}")
+    if reassembled != bytes(i % 251 for i in range(1500)):
+        raise RuntimeError("PMTU TCP reassembly differs from the queued application data")
+    wait_serial(process, selector, serial, b"AETHER TCP PMTU CLIENT PASS", 10)
+
+
 def test_http_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray) -> None:
     local = stable_address("2001:db8:1::")
@@ -1200,13 +1369,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http, dhcp, dhcp_info, dhcp_dnsmasq, dnsmasq_log, dnsmasq_server, dnsmasq_rebind, kea_config, kea_env)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http, dhcp, dhcp_info, dhcp_dnsmasq, dnsmasq_log, dnsmasq_server, dnsmasq_rebind, kea_config, kea_env, tcp_pmtu)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False) -> None:
     env = dict(os.environ)
     if not dhcp_dnsmasq:
         env["AETHER_TEST_VIRTIO_NET"] = "1"
@@ -1221,9 +1390,10 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "net-deny.aex"), "net-deny"], cwd=ROOT, check=True)
     subprocess.run([str(ROOT / "scripts/build-network-service.sh"),
                     str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
-    if neighbors or udp or random_test or dhcp or dhcp_info:
+    if neighbors or udp or random_test or dhcp or dhcp_info or tcp_pmtu:
         init_source = "dhcp_init.c" if dhcp else "dhcp_info_init.c" if dhcp_info else "neighbor_init.c"
         client_source = ("dhcp_client.c" if dhcp else "dhcp_info_client.c" if dhcp_info else "random_client.c" if random_test else
+                         "tcp_pmtu_client.c" if tcp_pmtu else
                          "http_client.c" if http else "tcp_client.c" if tcp else
                          "dns_client.c" if dns else "udp_large_client.c" if large else
                          "udp_client.c" if udp else "neighbor_client.c")
@@ -1281,7 +1451,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         listener.listen(1)
         port = listener.getsockname()[1]
     command = [QEMU, "-machine", "q35" if firmware == "uefi" else "pc",
-        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test or http or dhcp else "qemu64"), "-m", "256M"]
+        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or tcp_pmtu or dns or random_test or http or dhcp else "qemu64"), "-m", "256M"]
     if firmware == "uefi":
         code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
         vars_source = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
@@ -1462,6 +1632,10 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_router_discovery(connection, global_echo=False, dns=dns, mtu=1280 if tcp else 1500)
+            if tcp_pmtu:
+                test_tcp_pmtu_transport(connection, process, selector, serial)
+                print(f"ICMPv6 Packet Too Big resegmentation passed under QEMU {firmware.upper()}")
+                return
             if http:
                 test_http_transport(connection, process, selector, serial)
                 print(f"IPv6 HTTP GET, chunked and fixed responses, and rejection passed under QEMU {firmware.upper()}")
@@ -1720,6 +1894,7 @@ def main() -> int:
     parser.add_argument("--dhcp-info", action="store_true")
     parser.add_argument("--dhcp-server", choices=("peer", "dnsmasq", "dnsmasq-rebind", "kea"), default="peer")
     parser.add_argument("--tcp", action="store_true")
+    parser.add_argument("--tcp-pmtu", action="store_true")
     parser.add_argument("--http", action="store_true")
     parser.add_argument("--random", action="store_true")
     args = parser.parse_args()
@@ -1735,8 +1910,9 @@ def main() -> int:
         run_dhcp_kea_namespace(firmware_modes)
         return 0
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.http or args.dhcp or args.dhcp_info,
-                  args.udp_large, args.dns, args.tcp, args.random, args.http, args.dhcp, args.dhcp_info)
+        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.tcp_pmtu or args.http or args.dhcp or args.dhcp_info,
+                  args.udp_large, args.dns, args.tcp, args.random, args.http, args.dhcp, args.dhcp_info,
+                  tcp_pmtu=args.tcp_pmtu)
     return 0
 
 
