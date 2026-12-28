@@ -800,5 +800,7 @@ peer's next hop before transmitting.
 `make ipv6-tcp-test tcp-stream-test tcp-qemu-test` passed. The independent
 IPv6 QEMU peer checked both reset forms over BIOS and UEFI alongside active,
 passive and simultaneous-open connections, ECN, retransmission, SACK recovery
-and close. URG handling, path-MTU discovery and full TCP conformance remain
-open. No physical NIC was used.
+and close. Expanded cases verify SYN and FIN sequence-space accounting when
+payload is present and verify that incoming RSTs do not trigger reset loops.
+URG handling, path-MTU discovery and full TCP conformance remain open. No
+physical NIC was used.

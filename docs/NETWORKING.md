@@ -535,7 +535,8 @@ It also negotiates SACK and ECN, injects a CE-marked data segment, checks the
 receiver's ECE response, observes CWR on the next data packet, checks the
 receiver's gap report and sends selective acknowledgements during bulk loss
 recovery. The independent peer also verifies the ACK and non-ACK stateless RST
-sequence rules for segments sent to closed tuples.
+sequence rules, payload/SYN/FIN sequence-space accounting, and reset-loop
+suppression for segments sent to closed tuples under both firmware paths.
 
 ## System randomness
 

@@ -974,6 +974,23 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     reset = until(0x04)
     if reset[:5] != (41001, 8080, closed_ack, 0, 0x04) or reset[5]:
         raise RuntimeError("closed TCP port did not reset an acknowledged segment")
+    syn_data_sequence = 0x10203040
+    send(8080, 41002, syn_data_sequence, 0, 0x02, b"syn-data")
+    reset = until(0x14)
+    if reset[:5] != (41002, 8080, 0, syn_data_sequence + 1 + len(b"syn-data"), 0x14):
+        raise RuntimeError("closed TCP port did not count SYN and payload in its reset acknowledgement")
+    fin_data_sequence = 0x50607080
+    send(8080, 41003, fin_data_sequence, 0, 0x01, b"fin-data")
+    reset = until(0x14)
+    if reset[:5] != (41003, 8080, 0, fin_data_sequence + 1 + len(b"fin-data"), 0x14):
+        raise RuntimeError("closed TCP port did not count FIN and payload in its reset acknowledgement")
+    send(8080, 41004, 0x11223344, 0, 0x04)
+    try:
+        frame_read(connection, 0.15)
+    except TimeoutError:
+        pass
+    else:
+        raise RuntimeError("incoming RST triggered a reset response")
 
 
 def test_http_transport(connection: socket.socket, process: subprocess.Popen[bytes],
