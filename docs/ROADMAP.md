@@ -191,7 +191,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add bounded IPv4 address conflict detection: three zero-source ARP probes, a quiet interval, announcement, conflict recognition during probing and active use, DHCPDECLINE and delayed reacquisition; passing BIOS/UEFI QEMU coverage remains open.
 - [x] Add host-tested IPv4 local/on-link/default-gateway route selection from the DHCP lease; wiring into an IPv4 neighbor cache and user UDP endpoint remains open.
 - [x] Add an eight-entry IPv4 neighbor cache with validated ARP learning, aging, bounded retries and failure state; connect pending user UDP sends to ARP resolution remains open.
-- [x] Add Ring 3 IPv4 UDP bind/close/receive and bounded send IPC, with local delivery, DHCP route selection, ARP lookup and caller-visible pending/timeout results.
+- [x] Add Ring 3 IPv4 UDP bind/close/receive and bounded send IPC, with local delivery, DHCP route selection, ARP lookup and bounded automatic retries while neighbor resolution is pending.
 - Add passing BIOS and UEFI QEMU coverage for DHCPv4, ARP resolution and bidirectional IPv4 UDP endpoint delivery.
 - Add passing BIOS and UEFI QEMU coverage for DHCPv4 DORA, lease renewal/rebinding and ARP conflict handling.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
