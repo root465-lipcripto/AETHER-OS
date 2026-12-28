@@ -76,7 +76,8 @@ def main():
                 command += ["-drive", f"if=none,id=blk,format=raw,file={disk}",
                             "-device", f"virtio-blk-pci,drive=blk,{option}"]
                 run_guest(command, b"AETHER VIRTIO BLOCK RECOVERY PASS")
-                assert disk.read_bytes()[8*512:9*512] == bytes((i*3+7) & 255 for i in range(512))
+                expected = bytes((i * 3 + (i // 512) * 29 + 7) & 255 for i in range(32 * 512))
+                assert disk.read_bytes()[64*512:96*512] == expected
                 print(f"{firmware}: {interface} reset, recovery and disk write passed", flush=True)
         net_build = BUILD / "net"
         env = dict(os.environ, AETHER_TEST_VIRTIO_NET="2", AETHER_BUILD_DIR=str(net_build))

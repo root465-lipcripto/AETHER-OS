@@ -878,3 +878,15 @@ passed with QEMU's EPYC-v4 CPU model: BIOS smoke and corruption checks, E820
 truncation, a larger BIOS kernel, UEFI smoke and GOP pixel checks, plus
 rejection of empty, truncated and altered UEFI kernel files. This remains
 emulator evidence; physical AMD validation was not performed.
+
+## 2026-12-28 — 32-sector VirtIO block transfers
+
+The VirtIO block driver now accepts up to 32 contiguous 512-byte sectors in a
+single request. Its driver-owned DMA, read-ahead cache and asynchronous read
+buffers share that bound. The self-test rejects zero and 33-sector requests,
+reads a zeroed 32-sector region, writes a deterministic 16 KiB pattern, flushes
+when supported and reads it back. The host then compares the persisted bytes.
+Legacy and Modern QEMU block interfaces passed this check. The full recovery
+matrix passed for Legacy, Transitional and Modern devices under BIOS and UEFI;
+`make test` also passed. AFS still uses one 4 KiB block per request, and physical
+storage remains untested.

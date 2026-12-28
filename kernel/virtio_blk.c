@@ -41,9 +41,9 @@ static struct aether_virtio_pci transport;
 static struct virtio_blk_header request_header __attribute__((aligned(16)));
 static volatile uint8_t request_status __attribute__((aligned(16)));
 /* The device never receives a pointer into a caller's stack or buffer. */
-static uint8_t request_data[4096] __attribute__((aligned(16)));
-static uint8_t cache_data[4096] __attribute__((aligned(16)));
-static uint8_t async_data[4096] __attribute__((aligned(16)));
+static uint8_t request_data[32u * 512u] __attribute__((aligned(16)));
+static uint8_t cache_data[32u * 512u] __attribute__((aligned(16)));
+static uint8_t async_data[32u * 512u] __attribute__((aligned(16)));
 static bool pending, pending_prefetch, pending_async, cached;
 static bool async_done, async_ok, async_read, irq_active, msix_unavailable, destination_set;
 static uint64_t async_owner;
@@ -404,7 +404,7 @@ static bool drain_request(void) {
 }
 
 static bool valid_range(uint64_t sector, size_t count) {
-    return ready && count && count <= 8u && sector < capacity_sectors &&
+    return ready && count && count <= 32u && sector < capacity_sectors &&
            count <= capacity_sectors - sector;
 }
 
@@ -665,18 +665,23 @@ bool aether_virtio_blk_recovery_test(void) {
 #endif
 
 bool aether_virtio_blk_test(void) {
-    uint8_t expected[512];
-    uint8_t output[512];
-    if (!ready || capacity_sectors < 9 || !aether_virtio_blk_read_sector(7, output)) return false;
+    static uint8_t expected[32u * 512u];
+    static uint8_t output[32u * 512u];
+    if (!ready || capacity_sectors < 96 || !aether_virtio_blk_read_sector(7, output) ||
+        aether_virtio_blk_read_sectors(64, output, 0) ||
+        aether_virtio_blk_read_sectors(64, output, 33)) return false;
     for (uint32_t i = 0; i < 512; ++i) {
-        expected[i] = (uint8_t)(i ^ 0xa5u);
-        if (output[i] != expected[i]) return false;
+        if (output[i] != (uint8_t)(i ^ 0xa5u)) return false;
     }
-    for (uint32_t i = 0; i < 512; ++i) expected[i] = (uint8_t)(i * 3u + 7u);
-    if (!aether_virtio_blk_write_sector(8, expected) ||
+    if (!aether_virtio_blk_read_sectors(64, output, 32)) return false;
+    for (uint32_t i = 0; i < sizeof(output); ++i)
+        if (output[i]) return false;
+    for (uint32_t i = 0; i < sizeof(expected); ++i)
+        expected[i] = (uint8_t)(i * 3u + (i / 512u) * 29u + 7u);
+    if (!aether_virtio_blk_write_sectors(64, expected, 32) ||
         (flush_supported && !aether_virtio_blk_flush()) ||
-        !aether_virtio_blk_read_sector(8, output)) return false;
-    for (uint32_t i = 0; i < 512; ++i)
+        !aether_virtio_blk_read_sectors(64, output, 32)) return false;
+    for (uint32_t i = 0; i < sizeof(expected); ++i)
         if (expected[i] != output[i]) return false;
     return true;
 }

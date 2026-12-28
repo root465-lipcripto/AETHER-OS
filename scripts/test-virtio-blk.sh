@@ -45,8 +45,8 @@ python3 - "$image" <<'PY'
 from pathlib import Path
 import sys
 image = Path(sys.argv[1]).read_bytes()
-expected = bytes((i * 3 + 7) & 0xff for i in range(512))
-assert image[8 * 512:9 * 512] == expected, "sector 8 write did not persist"
-print("VirtIO block host-side persistence check passed")
+expected = bytes((i * 3 + (i // 512) * 29 + 7) & 0xff for i in range(32 * 512))
+assert image[64 * 512:96 * 512] == expected, "32-sector write did not persist"
+print("VirtIO block 32-sector host-side persistence check passed")
 PY
 printf 'VirtIO block QEMU test passed; serial log: %s\n' "$log"

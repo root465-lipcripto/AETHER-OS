@@ -25,8 +25,8 @@ The physical page allocator still manages RAM below 4 GiB.
 
 ## Devices and limits
 
-Block uses one queue and transfers up to eight 512-byte sectors per request.
-AFS reads and writes its 4 KiB blocks in a single request. The driver can
+Block uses one queue and transfers up to 32 512-byte sectors per request in
+one contiguous DMA data descriptor. AFS reads and writes its 4 KiB blocks in a single request. The driver can
 leave one read-ahead request outstanding and retain its result in a
 kernel-owned cache. AFS requests the next block within a file's extent.
 Writes and flushes invalidate the cache after completing any outstanding
