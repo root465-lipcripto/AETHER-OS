@@ -172,6 +172,89 @@ static struct aether_tcp_sent *retransmit_range(struct aether_tcp_stream *s,
     *offset = 0; *length = s->segments[0].length;
     return &s->segments[0];
 }
+static uint16_t sendable(const struct aether_tcp_stream *s);
+static struct aether_tcp_sent *sent_record_at(struct aether_tcp_stream *s, uint32_t offset,
+                                               uint32_t *end) {
+    for (unsigned i = 0; i < s->sent_count; ++i) {
+        uint32_t start = s->segments[i].sequence - s->snd_una;
+        uint32_t stop = start + s->segments[i].length;
+        if (offset >= start && offset < stop) {
+            *end = stop;
+            return &s->segments[i];
+        }
+    }
+    return 0;
+}
+static bool sack_retransmit_range(struct aether_tcp_stream *s, uint32_t *offset,
+                                  uint16_t *length, bool *rescue) {
+    if (s->rescue_rxt == s->snd_una - 1) {
+        uint32_t first = 0;
+        while (first < s->tx_offset && is_sacked(s, s->snd_una + first)) ++first;
+        if (first == s->tx_offset) return false;
+        uint32_t end;
+        struct aether_tcp_sent *seg = sent_record_at(s, first, &end);
+        if (!seg) return false;
+        uint32_t mss = minimum(s->peer_mss, AETHER_TCP_IPV6_MSS - 36u);
+        uint32_t limit = minimum(end, first + mss), stop = first;
+        while (stop < limit && !is_sacked(s, s->snd_una + stop)) ++stop;
+        if (first == stop) return false;
+        *offset = first; *length = (uint16_t)(stop - first); *rescue = false;
+        return true;
+    }
+    uint32_t high_sacked = 0, lost = UINT32_MAX, fallback = UINT32_MAX;
+    uint32_t sacked_above = 0, runs_above = 0;
+    bool higher_is_sacked = false, have_sack = false;
+    for (uint32_t i = s->tx_offset; i-- > 0;) {
+        bool sacked = is_sacked(s, s->snd_una + i);
+        if (sacked && !have_sack) { high_sacked = i; have_sack = true; }
+        if (!sacked && have_sack && i < high_sacked && after(s->snd_una + i, s->high_rxt)) {
+            if (sacked_above > (TCP_DUP_THRESH - 1u) * s->peer_mss ||
+                runs_above >= TCP_DUP_THRESH) lost = i;
+            else fallback = i;
+        }
+        if (sacked) {
+            ++sacked_above;
+            if (!higher_is_sacked) ++runs_above;
+        }
+        higher_is_sacked = sacked;
+    }
+    uint32_t start = lost, rescue_end = 0;
+    *rescue = false;
+    if (start == UINT32_MAX) {
+        /* NextSeg rule 2 (new data) takes priority over optimistic recovery. */
+        if (sendable(s)) return false;
+        start = fallback;
+    }
+    if (start == UINT32_MAX) {
+        uint32_t high_ack = s->snd_una - 1;
+        if (!after(high_ack, s->rescue_rxt)) return false;
+        uint32_t highest = UINT32_MAX;
+        for (uint32_t i = s->tx_offset; i-- > 0;)
+            if (!is_sacked(s, s->snd_una + i)) { highest = i; break; }
+        if (highest == UINT32_MAX) return false;
+        start = highest;
+        rescue_end = highest + 1;
+        while (start && !is_sacked(s, s->snd_una + start - 1)) --start;
+        uint32_t mss = s->peer_mss;
+        if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
+        if (highest - start + 1 > mss) start = highest + 1 - mss;
+        *rescue = true;
+    }
+    uint32_t end;
+    struct aether_tcp_sent *seg = sent_record_at(s, start, &end);
+    if (!seg) return false;
+    uint32_t mss = s->peer_mss;
+    if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
+    uint32_t stop = start;
+    if (*rescue) stop = minimum(rescue_end, start + mss);
+    else {
+        uint32_t limit = minimum(end, start + mss);
+        while (stop < limit && !is_sacked(s, s->snd_una + stop)) ++stop;
+    }
+    if (start >= stop) return false;
+    *offset = start; *length = (uint16_t)(stop - start);
+    return true;
+}
 static void congestion_loss(struct aether_tcp_stream *s) {
     s->ssthresh = maximum(s->tx_offset / 2u, 2u * s->peer_mss);
     if (s->ssthresh > AETHER_TCP_TX_CAPACITY) s->ssthresh = AETHER_TCP_TX_CAPACITY;
@@ -260,7 +343,7 @@ static void duplicate_ack(struct aether_tcp_stream *s) {
     } else if (s->fast_recovery) {
         if (s->peer_sack) {
             s->pipe = sack_pipe(s);
-            s->retransmit = s->pipe < s->cwnd && sack_lost(s);
+            s->retransmit = s->pipe < s->cwnd;
         } else if (s->duplicate_acks > 3) {
             s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + s->peer_mss);
             if (sack_lost(s)) s->retransmit = true;
@@ -688,28 +771,67 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
             }
         } else if (s->sent_count && (s->retransmit || now - s->data_timer >= s->rto)) {
             bool timeout = now - s->data_timer >= s->rto;
-            if (timeout) {
-                if (s->data_retries >= MAX_RETRIES) { s->state = AETHER_TCP_FAILED; return false; }
-                ++s->data_retries;
-                congestion_loss(s); s->cwnd = s->peer_mss;
-                s->fast_recovery = false; s->duplicate_acks = 0;
-                s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
-                clear_sacks(s);
-                s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
-            }
+            bool sack_recovery = s->peer_sack && s->fast_recovery && !timeout;
+            bool rescue = false;
             uint32_t offset = 0;
             uint16_t length = s->segments[0].length;
-            struct aether_tcp_sent *seg = timeout ? &s->segments[0] : retransmit_range(s, &offset, &length);
-            out->sequence = s->snd_una + offset; out->length = length; out->payload = s->tx + offset;
-            seg->retransmitted = true;
-            s->retransmit = false;
-            if (s->peer_sack && s->fast_recovery) {
-                uint32_t last = out->sequence + length - 1u;
-                if (after(last, s->high_rxt)) s->high_rxt = last;
-                s->pipe = sack_pipe(s);
+            struct aether_tcp_sent *seg = &s->segments[0];
+            bool selected = false;
+            if (sack_recovery && s->retransmit &&
+                (s->pipe < s->cwnd || s->rescue_rxt == s->snd_una - 1))
+                selected = sack_retransmit_range(s, &offset, &length, &rescue);
+            if (sack_recovery && !selected) s->retransmit = false;
+            if (!timeout && sack_recovery && !selected) {
+                uint16_t available = sendable(s);
+                if (available) {
+                    struct aether_tcp_sent *new_seg = &s->segments[s->sent_count++];
+                    new_seg->sequence = s->snd_nxt; new_seg->length = available;
+                    new_seg->sent_at = now; new_seg->retransmitted = false;
+                    out->sequence = s->snd_nxt; out->length = available;
+                    out->payload = s->tx + s->tx_offset;
+                    for (unsigned i = 0; i < available; ++i) mark_sacked(s, s->snd_nxt + i, false);
+                    s->tx_offset += available; s->snd_nxt += available; s->pipe += available;
+                    data = true;
+                }
             }
-            if (!offset) s->data_timer = now;
-            data = true;
+            if (!data && !timeout && sack_recovery && !selected) {
+                s->retransmit = false;
+            } else if (!data) {
+                if (timeout) {
+                    if (s->data_retries >= MAX_RETRIES) { s->state = AETHER_TCP_FAILED; return false; }
+                    ++s->data_retries;
+                    congestion_loss(s); s->cwnd = s->peer_mss;
+                    s->fast_recovery = false; s->duplicate_acks = 0;
+                    s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
+                    clear_sacks(s);
+                    s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
+                }
+                if (!timeout && sack_recovery) {
+                    uint32_t record_end;
+                    seg = sent_record_at(s, offset, &record_end);
+                } else if (!timeout) seg = retransmit_range(s, &offset, &length);
+                if (!seg) return false;
+                out->sequence = s->snd_una + offset; out->length = length; out->payload = s->tx + offset;
+                bool first_recovery_retransmit = sack_recovery && s->rescue_rxt == s->snd_una - 1;
+                if (sack_recovery) {
+                    uint32_t range_end = offset + length;
+                    for (unsigned i = 0; i < s->sent_count; ++i) {
+                        uint32_t start = s->segments[i].sequence - s->snd_una;
+                        uint32_t end = start + s->segments[i].length;
+                        if (start < range_end && end > offset) s->segments[i].retransmitted = true;
+                    }
+                } else seg->retransmitted = true;
+                s->retransmit = false;
+                if (sack_recovery) {
+                    uint32_t last = out->sequence + length - 1u;
+                    if (!rescue && after(last, s->high_rxt)) s->high_rxt = last;
+                    if (rescue) s->rescue_rxt = s->recover - 1;
+                    else if (first_recovery_retransmit) s->rescue_rxt = last;
+                    s->pipe = sack_pipe(s);
+                }
+                if (!offset) s->data_timer = now;
+                data = true;
+            }
         } else {
             uint16_t count = sendable(s);
             if (count) {

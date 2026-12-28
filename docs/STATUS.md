@@ -849,12 +849,14 @@ three duplicate ACKs arrive. Host coverage proves that two ranges do not
 trigger this path and three do. `make tcp-stream-test tcp-qemu-test` passed,
 including loss recovery in BIOS and UEFI QEMU with the EPYC-v4 profile.
 `make http-qemu-test dns-qemu-test` also passed under both firmware modes.
-RFC 6675 `SetPipe` now estimates outstanding bytes from the scoreboard and
-`HighRxt`, and the estimate gates additional SACK recovery sends. `NextSeg`
-ordering, rescue retransmission and complete recovery transitions remain
-unimplemented, so this is not a claim of complete SACK conformance. DSACK
-receive reporting has host coverage, and the independent QEMU peer asserts
-both the out-of-order and cumulatively acknowledged wire representations.
+RFC 6675 `SetPipe` estimates outstanding bytes from the scoreboard and
+`HighRxt`. `NextSeg` now prioritizes lost holes, then available new data,
+fallback holes and one bounded rescue retransmission. Host tests cover
+multi-hole choice, fallback, rescue and pipe accounting. The independent QEMU
+peer exercises loss recovery under BIOS and UEFI. Limited Transmit and
+recovery after an RTO remain open, so this is not a claim of complete SACK
+conformance. DSACK receive reporting has host coverage, and the independent
+QEMU peer asserts both out-of-order and cumulatively acknowledged cases.
 
 ## 2026-12-28 — Host and firmware regression pass
 

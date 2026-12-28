@@ -503,9 +503,10 @@ a duplicate out-of-order byte appears as the first SACK block, followed by its
 containing receive range; bytes already covered by the cumulative ACK appear
 as a single DSACK block. Recovery now computes RFC 6675 `pipe` from unsacked
 octets, `IsLost`, and `HighRxt`, and uses that estimate when accounting
-retransmissions and allowing new data. The complete `NextSeg` ordering, rescue
-retransmission and full recovery state machine remain open, along with broader
-TCP conformance.
+retransmissions and allowing new data. `NextSeg` selects proven lost ranges,
+then available new data, then fallback holes, with one rescue retransmission
+when recovery would otherwise stall. Limited Transmit and recovery after an
+RTO still need work, along with broader TCP conformance.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

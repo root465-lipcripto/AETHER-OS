@@ -10,6 +10,10 @@ static struct aether_tcp_segment input(uint32_t seq, uint32_t ack, uint8_t flags
     p.length = data ? strlen(data) : 0;
     return p;
 }
+static void mark_scoreboard(struct aether_tcp_stream *s, uint32_t sequence) {
+    unsigned index = sequence & (AETHER_TCP_TX_CAPACITY - 1u);
+    s->sacked[index / 8] |= (uint8_t)(1u << (index % 8));
+}
 static void established(struct aether_tcp_stream *s, uint32_t remote) {
     struct aether_tcp_segment out, p = input(remote - 1, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
     aether_tcp_open(s, 100);
@@ -257,6 +261,36 @@ static void test_sack_discontiguous_loss(void) {
     assert(aether_tcp_poll(&s, 2, &out) && out.sequence == 100 && out.length == 4 &&
            s.high_rxt == 103 && s.pipe == 16);
 }
+static void test_sack_nextseg_fallback_and_rescue(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment out;
+    aether_tcp_listen(&s, 0);
+    s.state = AETHER_TCP_ESTABLISHED;
+    s.snd_una = 100; s.snd_nxt = 120; s.rcv_nxt = 500;
+    s.tx_length = s.tx_offset = 20; s.peer_mss = 6; s.peer_window = 2048;
+    s.cwnd = 200; s.peer_sack = s.fast_recovery = true;
+    s.recover = 120; s.high_rxt = s.rescue_rxt = 103; s.pipe = 0;
+    s.data_timer = 1; s.retransmit = true; s.sent_count = 5;
+    for (unsigned i = 0; i < s.sent_count; ++i)
+        s.segments[i] = (struct aether_tcp_sent){.sequence = 100 + i * 4, .length = 4};
+    for (uint32_t seq = 112; seq < 116; ++seq) mark_scoreboard(&s, seq);
+    assert(aether_tcp_poll(&s, 2, &out) && out.sequence == 104 && out.length == 4 &&
+           s.high_rxt == 107);
+
+    aether_tcp_listen(&s, 0);
+    s.state = AETHER_TCP_ESTABLISHED;
+    s.snd_una = 105; s.snd_nxt = 125; s.rcv_nxt = 500;
+    s.tx_length = s.tx_offset = 20; s.peer_mss = 6; s.peer_window = 2048;
+    s.cwnd = 200; s.peer_sack = s.fast_recovery = true;
+    s.recover = 125; s.high_rxt = 114; s.rescue_rxt = 103; s.pipe = 0;
+    s.data_timer = 1; s.retransmit = true; s.sent_count = 5;
+    for (unsigned i = 0; i < s.sent_count; ++i)
+        s.segments[i] = (struct aether_tcp_sent){.sequence = 105 + i * 4, .length = 4};
+    for (uint32_t seq = 105; seq < 120; ++seq) mark_scoreboard(&s, seq);
+    assert(aether_tcp_poll(&s, 2, &out) && out.sequence == 120 && out.length == 5 &&
+           s.high_rxt == 114 && s.rescue_rxt == 124 && s.segments[3].retransmitted &&
+           s.segments[4].retransmitted);
+}
 static void test_window_scaling(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -483,6 +517,7 @@ int main(void) {
     test_persist();
     test_sack();
     test_sack_discontiguous_loss();
+    test_sack_nextseg_fallback_and_rescue();
     test_window_scaling();
     test_ecn();
     test_simultaneous_open();
