@@ -185,7 +185,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 ## Milestone 8 — Networking and secure updates
 
 - [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
-- [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, polling completion, and checked frame ownership; verify both directions through QEMU's framed socket backend.
+- [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
 - [x] Reassemble bounded IPv6 fragment sets out of order, reject overlap and invalid ECN combinations, expire incomplete sets, and verify UDP delivery under BIOS and UEFI QEMU.
@@ -206,6 +206,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add system-selected DNS IDs and source ports using the hardware random syscall.
 - [x] Add an optional bounded positive DNS cache with TTL expiry and per-server keys.
 - [x] Retry truncated DNS replies over TCP with length framing and bounded message storage.
+- [x] Let the IPv6 service sleep for up to 100 ms between protocol work while MSI-X RX wakes it immediately; retain one-tick fallback on legacy or non-MSI-X devices.
 - [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - [x] Retain released TIME-WAIT connections in a separate bounded table.

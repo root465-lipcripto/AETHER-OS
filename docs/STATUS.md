@@ -523,6 +523,17 @@ reinitialization after a simulated driver timeout, and polling fallback
 after a simulated vector-assignment rejection. Physical devices and
 interrupt remapping remain unverified.
 
+## 2026-12-28 — Lower idle wake rate for the IPv6 service
+
+The IPv6 service now requests a 100 ms `NET_WAIT` deadline while waiting for
+frames or progressing duplicate-address detection. Modern and transitional
+VirtIO RX interrupts still wake it immediately through MSI-X, so protocol
+timers retain their cadence without polling the receive queue 100 times per
+second. Legacy and non-MSI-X devices continue to use the kernel's one-tick
+fallback. TX remains synchronous. BIOS and UEFI QEMU tests cover interrupt
+wakeups, fallback behavior, and network service exchanges; no physical NIC was
+tested.
+
 ## 2026-12-17 — VirtIO block read-ahead
 
 AFS now transfers each 4 KiB block in one VirtIO request. A read of a

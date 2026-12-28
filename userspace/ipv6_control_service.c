@@ -15,6 +15,8 @@
 #include "include/router_protocol.h"
 #include "include/udp_protocol.h"
 
+#define AETHER_NET_SERVICE_WAIT_TICKS (AETHER_CLOCK_HZ / 10u)
+
 static unsigned send_udp(const struct aether_udp_outgoing *datagram, const uint8_t mac[6],
                           const uint8_t peer[6], uint8_t hop_limit, uint8_t *frame, size_t capacity) {
     size_t size = aether_udp_frame(mac, peer, datagram->source, datagram->destination,
@@ -182,7 +184,11 @@ int aether_main(void) {
             int64_t result = aether_call3(AETHER_SYS_NET_FRAME_RECEIVE, (uintptr_t)incoming,
                                           sizeof(incoming), (uintptr_t)&length);
             if (result == -AETHER_EAGAIN) {
-                (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
+                /* MSI-X wakes this task immediately; the 100 ms deadline
+                   keeps protocol timers moving without a 100 Hz idle poll.
+                   The kernel keeps the one-tick fallback without MSI-X. */
+                (void)aether_call1(AETHER_SYS_NET_WAIT,
+                                   AETHER_NET_SERVICE_WAIT_TICKS);
                 continue;
             }
             if (result < 0 || (uint64_t)result != length) return 1;
@@ -459,7 +465,8 @@ int aether_main(void) {
                                       (uintptr_t)incoming, sizeof(incoming),
                                       (uintptr_t)&length);
         if (result == -AETHER_EAGAIN) {
-            (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
+            (void)aether_call1(AETHER_SYS_NET_WAIT,
+                               AETHER_NET_SERVICE_WAIT_TICKS);
             continue;
         }
         if (result < 0 || (uint64_t)result != length) {
