@@ -498,9 +498,10 @@ one RFC 2883 DSACK range for the first duplicate run in the segment being
 acknowledged. This covers duplicate bytes below the cumulative ACK and
 overlaps with queued out-of-order data; for the latter, the containing receive
 range follows as a regular SACK block. Host tests cover both forms, including
-sequence wraparound. The QEMU TCP suite remains a regression check and does
-not yet assert DSACK packets from an independent peer. The complete RFC 6675
-pipe algorithm and broader TCP conformance remain open.
+sequence wraparound. The independent BIOS/UEFI QEMU peer checks that a
+duplicate out-of-order byte is the first SACK block and that the containing
+receive range follows it. The complete RFC 6675 pipe algorithm and broader TCP
+conformance remain open.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

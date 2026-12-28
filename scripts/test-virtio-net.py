@@ -838,6 +838,11 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing TCP selective acknowledgement for gap")
     if struct.unpack_from("!I", last_options[8], 4)[0] != 5001:
         raise RuntimeError("out-of-order TCP timestamp replaced the echo")
+    send(8080, 40000, peer_seq + 4, syn[2] + 6, 0x18, b"l")
+    duplicate_ack = until(0x10)
+    if duplicate_ack[3] != peer_seq + 1 or last_options.get(5) != struct.pack(
+            "!IIII", peer_seq + 4, peer_seq + 5, peer_seq + 3, peer_seq + 6):
+        raise RuntimeError("missing DSACK for duplicate out-of-order TCP data")
     send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"xx", timestamp=4999)
     stale_ack = until(0x10)
     if stale_ack[3] != peer_seq + 1:
