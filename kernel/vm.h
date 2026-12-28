@@ -6,6 +6,7 @@
 #include "boot_info.h"
 
 #define AETHER_VM_DIRECT_MAP_LIMIT UINT64_C(0x100000000)
+#define AETHER_VM_EFI_IDENTITY_LIMIT UINT64_C(0x8000000000)
 #define AETHER_VM_PAGE_SIZE UINT64_C(4096)
 #define AETHER_VM_WRITE (UINT64_C(1) << 1)
 #define AETHER_VM_EXECUTE (UINT64_C(1) << 9)
@@ -50,6 +51,9 @@ bool aether_vm_init(const struct aether_boot_info *boot_info,
                     uint64_t kernel_start, uint64_t kernel_size,
                     const struct aether_vm_kernel_layout *kernel_layout);
 bool aether_vm_efi_runtime_ready(void);
+bool aether_vm_efi_runtime_translate(uint64_t virtual_address,
+                                    uint64_t *physical_address,
+                                    uint64_t *flags);
 bool aether_vm_selftest(void);
 bool aether_vm_space_selftest(void);
 bool aether_vm_kernel_region_selftest(void);

@@ -323,7 +323,7 @@ loader validates the record against the trial generation, slot and sequence,
 then durably confirms the slot before removing the variable. OVMF/QEMU testing
 covered the trial boot, Runtime Services mapping, variable persistence across
 restart, and automatic promotion to the confirmed slot. Runtime Services must
-fit the current 0–4 GiB identity map; unavailable or failed variable writes
+fit the current 0–512 GiB identity map; unavailable or failed variable writes
 leave the trial subject to its regular attempt limit and fallback. The record
 and disk state do not provide authenticated anti-rollback against a malicious
 kernel or firmware.

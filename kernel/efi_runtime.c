@@ -50,8 +50,8 @@ bool aether_efi_trial_acknowledge(const struct aether_boot_info *boot_info) {
         !(boot_info->boot_trial_flags & AETHER_BOOT_TRIAL_ACTIVE) ||
         boot_info->boot_trial_slot >= 2u || !boot_info->boot_trial_generation ||
         !boot_info->boot_trial_sequence || !aether_vm_efi_runtime_ready() ||
-        boot_info->efi_runtime_services >= AETHER_VM_DIRECT_MAP_LIMIT ||
-        boot_info->efi_runtime_services > AETHER_VM_DIRECT_MAP_LIMIT - 136u)
+        boot_info->efi_runtime_services >= AETHER_VM_EFI_IDENTITY_LIMIT ||
+        boot_info->efi_runtime_services > AETHER_VM_EFI_IDENTITY_LIMIT - 136u)
         return false;
 
     struct efi_runtime_services *services =
@@ -63,9 +63,9 @@ bool aether_efi_trial_acknowledge(const struct aether_boot_info *boot_info) {
     uintptr_t function = (uintptr_t)set_variable;
     if (!function || function >= AETHER_VM_DIRECT_MAP_LIMIT) return false;
     uint64_t physical = 0, flags = 0;
-    if (!aether_vm_translate(function, &physical, &flags) || physical != function ||
+    if (!aether_vm_efi_runtime_translate(function, &physical, &flags) || physical != function ||
         (flags & AETHER_VM_NX) ||
-        !aether_vm_translate(boot_info->efi_runtime_services, &physical, &flags) ||
+        !aether_vm_efi_runtime_translate(boot_info->efi_runtime_services, &physical, &flags) ||
         physical != boot_info->efi_runtime_services || !(flags & AETHER_VM_NX))
         return false;
 

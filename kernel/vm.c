@@ -138,6 +138,56 @@ static bool efi_runtime_permissions(uint32_t type, uint64_t attributes,
     return type == EFI_RUNTIME_CODE || type == EFI_RUNTIME_DATA;
 }
 
+static uint64_t *efi_runtime_directory_entry(uint64_t address, bool create) {
+    if (address >= AETHER_VM_EFI_IDENTITY_LIMIT) return 0;
+    uint32_t pdpt_index = (uint32_t)(address >> 30);
+    uint64_t entry = pdpt[pdpt_index];
+    if (!(entry & VM_PRESENT)) {
+        if (!create) return 0;
+        uint64_t directory_address = aether_page_alloc();
+        if (!directory_address || directory_address >= AETHER_VM_DIRECT_MAP_LIMIT)
+            return 0;
+        uint64_t *directory = (uint64_t *)(uintptr_t)directory_address;
+        for (uint32_t i = 0; i < VM_DIRECTORY_COUNT; ++i) directory[i] = 0;
+        pdpt[pdpt_index] = directory_address | VM_PARENT_FLAGS;
+        entry = pdpt[pdpt_index];
+    }
+    uint64_t *directory = table_pointer(entry);
+    if (!directory) return 0;
+    uint32_t index = (uint32_t)((address >> 21) & 0x1ffu);
+    return &directory[index];
+}
+
+static bool efi_runtime_map_range(uint64_t base, uint64_t end,
+                                  uint64_t permissions) {
+    if (base >= end || (base & (VM_PAGE_SIZE - 1u)) ||
+        (end & (VM_PAGE_SIZE - 1u)) || end > AETHER_VM_EFI_IDENTITY_LIMIT)
+        return false;
+    bool changed = false;
+    for (uint64_t address = base; address < end; address += VM_PAGE_SIZE) {
+        uint64_t *pde = efi_runtime_directory_entry(address, true);
+        if (!pde) return false;
+        if (!(*pde & VM_PRESENT)) {
+            uint64_t table_address = aether_page_alloc();
+            if (!table_address || table_address >= AETHER_VM_DIRECT_MAP_LIMIT)
+                return false;
+            uint64_t *new_table = (uint64_t *)(uintptr_t)table_address;
+            for (uint32_t i = 0; i < VM_DIRECTORY_COUNT; ++i) new_table[i] = 0;
+            *pde = table_address | VM_PARENT_FLAGS;
+        }
+        if ((*pde & VM_LARGE) && !split_large_page(pde)) return false;
+        uint64_t *table = table_pointer(*pde);
+        if (!table) return false;
+        uint32_t index = (uint32_t)((address >> 12) & 0x1ffu);
+        uint64_t pte = table[index];
+        if ((pte & VM_PRESENT) && (pte & VM_ADDRESS_MASK) != address) return false;
+        table[index] = address | VM_PRESENT | permissions;
+        changed = true;
+    }
+    if (changed) aether_tlb_flush();
+    return true;
+}
+
 /* Keep firmware Runtime Services identity-mapped with their UEFI code/data
    permissions. This loader does not call SetVirtualAddressMap. */
 static bool prepare_efi_runtime(const struct aether_boot_info *boot_info) {
@@ -160,8 +210,8 @@ static bool prepare_efi_runtime(const struct aether_boot_info *boot_info) {
         if (!efi_runtime_permissions(*type, attributes, &permissions)) return false;
         if (!pages || (base & (AETHER_VM_PAGE_SIZE - 1u)) ||
             pages > (UINT64_MAX - base) / AETHER_VM_PAGE_SIZE ||
-            base >= AETHER_VM_DIRECT_MAP_LIMIT ||
-            pages * AETHER_VM_PAGE_SIZE > AETHER_VM_DIRECT_MAP_LIMIT - base)
+            base >= AETHER_VM_EFI_IDENTITY_LIMIT ||
+            pages * AETHER_VM_PAGE_SIZE > AETHER_VM_EFI_IDENTITY_LIMIT - base)
             return false;
         uint64_t end = base + pages * AETHER_VM_PAGE_SIZE;
         if (*type == EFI_RUNTIME_CODE) found_code = true;
@@ -182,14 +232,71 @@ static bool prepare_efi_runtime(const struct aether_boot_info *boot_info) {
         if (!(attributes & runtime_attribute)) continue;
         uint64_t permissions;
         if (!efi_runtime_permissions(*type, attributes, &permissions)) return false;
-        if (!protect_identity_range(base, base + pages * AETHER_VM_PAGE_SIZE,
-                                    permissions)) return false;
+        if (!efi_runtime_map_range(base, base + pages * AETHER_VM_PAGE_SIZE,
+                                   permissions)) return false;
     }
     return true;
 }
 
 bool aether_vm_efi_runtime_ready(void) {
     return initialized && efi_runtime_ready;
+}
+
+bool aether_vm_efi_runtime_translate(uint64_t virtual_address,
+                                     uint64_t *physical_address,
+                                     uint64_t *flags) {
+    if (!initialized || !efi_runtime_ready ||
+        virtual_address >= AETHER_VM_EFI_IDENTITY_LIMIT) return false;
+    uint64_t pdpt_entry = pdpt[virtual_address >> 30];
+    if (!(pdpt_entry & VM_PRESENT)) return false;
+    uint64_t *directory = table_pointer(pdpt_entry);
+    if (!directory) return false;
+    uint64_t pde = directory[(virtual_address >> 21) & 0x1ffu];
+    if (!(pde & VM_PRESENT)) return false;
+    if (pde & VM_LARGE) {
+        if (physical_address)
+            *physical_address = (pde & VM_LARGE_ADDRESS_MASK) +
+                                (virtual_address & (VM_LARGE_PAGE_SIZE - 1u));
+        if (flags) *flags = pde & VM_ENTRY_FLAGS;
+        return true;
+    }
+    uint64_t *table = table_pointer(pde);
+    if (!table) return false;
+    uint64_t pte = table[(virtual_address >> 12) & 0x1ffu];
+    if (!(pte & VM_PRESENT)) return false;
+    if (physical_address)
+        *physical_address = (pte & VM_ADDRESS_MASK) |
+                            (virtual_address & (VM_PAGE_SIZE - 1u));
+    if (flags) *flags = pte & VM_ENTRY_FLAGS;
+    return true;
+}
+
+static bool efi_runtime_high_identity_selftest(void) {
+    if (!efi_runtime_ready) return true;
+    uint32_t pdpt_index = 4u;
+    while (pdpt_index < VM_DIRECTORY_COUNT && (pdpt[pdpt_index] & VM_PRESENT))
+        ++pdpt_index;
+    if (pdpt_index == VM_DIRECTORY_COUNT) return true;
+
+    uint64_t address = ((uint64_t)pdpt_index << 30) + VM_PAGE_SIZE;
+    if (!efi_runtime_map_range(address, address + VM_PAGE_SIZE,
+                               VM_WRITABLE | VM_NX)) return false;
+    uint64_t physical = 0, flags = 0;
+    bool valid = aether_vm_efi_runtime_translate(address, &physical, &flags) &&
+                 physical == address && (flags & (VM_WRITABLE | VM_NX)) ==
+                     (VM_WRITABLE | VM_NX);
+
+    uint64_t *directory = table_pointer(pdpt[pdpt_index]);
+    uint32_t directory_index = (uint32_t)((address >> 21) & 0x1ffu);
+    if (!directory || (directory[directory_index] & VM_LARGE)) return false;
+    uint64_t page_table = directory[directory_index] & VM_ADDRESS_MASK;
+    uint64_t page_directory = pdpt[pdpt_index] & VM_ADDRESS_MASK;
+    pdpt[pdpt_index] = 0;
+    __asm__ volatile("mfence" : : : "memory");
+    aether_tlb_flush();
+    if (!aether_page_free(page_table)) valid = false;
+    if (!aether_page_free(page_directory)) valid = false;
+    return valid;
 }
 
 static uint64_t *directory_entry(uint64_t virtual_address) {
@@ -1283,6 +1390,7 @@ bool aether_vm_selftest(void) {
     valid = aether_vm_translate(AETHER_VM_DIRECT_MAP_LIMIT - VM_PAGE_SIZE,
                                 &physical, &flags) &&
             physical == AETHER_VM_DIRECT_MAP_LIMIT - VM_PAGE_SIZE && valid;
+    valid = efi_runtime_high_identity_selftest() && valid;
     return valid;
 }
 

@@ -103,7 +103,7 @@ python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
 
 Never modify the ESP while the guest is running. Automatic acknowledgement
 requires the firmware's Runtime Services code and data to fit in AETHER's
-current identity-mapped 0–4 GiB range. If the kernel cannot validate that
+current identity-mapped 0–512 GiB range. If the kernel cannot validate that
 mapping or `SetVariable` fails, the trial remains unconfirmed and its normal
 attempt limit and fallback apply.
 
