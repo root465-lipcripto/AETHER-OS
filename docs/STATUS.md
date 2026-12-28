@@ -301,8 +301,8 @@ in an acknowledged segment, covering bytes below the cumulative ACK and
 overlaps with queued out-of-order data. Host tests cover both forms and
 sequence wraparound. The independent BIOS/UEFI QEMU peer checks the DSACK-first
 block order and the following containing SACK range for duplicate out-of-order
-data. The full RFC 6675 pipe algorithm and broader TCP conformance remain
-open.
+data, plus a DSACK block below the cumulative ACK. The full RFC 6675 pipe
+algorithm and broader TCP conformance remain open.
 
 ## 2026-12-16 — TCP window scaling
 
@@ -851,8 +851,8 @@ including loss recovery in BIOS and UEFI QEMU with the EPYC-v4 profile.
 `make http-qemu-test dns-qemu-test` also passed under both firmware modes.
 The full RFC 6675 pipe algorithm remains unimplemented; this is not a claim of
 complete SACK conformance. DSACK receive reporting has host coverage, and the
-independent QEMU peer asserts its wire representation for duplicate
-out-of-order data.
+independent QEMU peer asserts both the out-of-order and cumulatively
+acknowledged wire representations.
 
 ## 2026-12-28 — Host and firmware regression pass
 

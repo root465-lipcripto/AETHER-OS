@@ -852,6 +852,11 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
         raise RuntimeError("invalid TCP FIN")
     first_fin_ack = fin[2] + 1
+    send(8080, 40000, peer_seq + 1, first_fin_ack, 0x18, b"wo")
+    old_duplicate_ack = until(0x10)
+    if old_duplicate_ack[3] != peer_seq + 6 or last_options.get(5) != struct.pack(
+            "!II", peer_seq + 1, peer_seq + 3):
+        raise RuntimeError("missing DSACK below cumulative TCP acknowledgement")
     send(8080, 40000, peer_seq + 6, fin[2] + 1, 0x11)
     final = until(0x10)
     if final[3] != peer_seq + 7:

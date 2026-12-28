@@ -498,9 +498,10 @@ one RFC 2883 DSACK range for the first duplicate run in the segment being
 acknowledged. This covers duplicate bytes below the cumulative ACK and
 overlaps with queued out-of-order data; for the latter, the containing receive
 range follows as a regular SACK block. Host tests cover both forms, including
-sequence wraparound. The independent BIOS/UEFI QEMU peer checks that a
-duplicate out-of-order byte is the first SACK block and that the containing
-receive range follows it. The complete RFC 6675 pipe algorithm and broader TCP
+sequence wraparound. The independent BIOS/UEFI QEMU peer checks both forms:
+a duplicate out-of-order byte appears as the first SACK block, followed by its
+containing receive range; bytes already covered by the cumulative ACK appear
+as a single DSACK block. The complete RFC 6675 pipe algorithm and broader TCP
 conformance remain open.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
