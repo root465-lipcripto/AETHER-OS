@@ -31,6 +31,12 @@ static bool write_text(const char *text, unsigned n) {
     return exchange(n + 1, AETHER_TCP_WRITE_RESULT) == 4 && reply[1] == AETHER_TCP_OK &&
            reply[2] == 0 && reply[3] == n;
 }
+static bool write_urgent_text(const char *text, unsigned n) {
+    message[0] = AETHER_TCP_WRITE_URGENT;
+    for (unsigned i = 0; i < n; ++i) message[1 + i] = (uint8_t)text[i];
+    return exchange(n + 1, AETHER_TCP_WRITE_URGENT_RESULT) == 4 && reply[1] == AETHER_TCP_OK &&
+           reply[2] == 0 && reply[3] == n;
+}
 static bool read_text(const char *text, unsigned length) {
     unsigned used = 0;
     uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
@@ -89,7 +95,8 @@ int aether_main(void) {
     message[0] = AETHER_TCP_LISTEN_REQUEST; put16(message + 1, 40001);
     if (!ok(3, AETHER_TCP_LISTEN_RESULT)) return 1;
     aether_write("AETHER TCP LISTEN READY\n", 24);
-    if (!wait_state(AETHER_TCP_ESTABLISHED) || !read_text("ping", 4) || !write_text("pong", 4)) return 1;
+    if (!wait_state(AETHER_TCP_ESTABLISHED) || !read_text("ping", 4) ||
+        !write_urgent_text("pong", 4)) return 1;
     message[0] = AETHER_TCP_CLOSE;
     if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
     message[0] = AETHER_TCP_RELEASE;

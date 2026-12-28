@@ -729,9 +729,10 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     last_options: dict[int, bytes] = {}
     peer_timestamp = 5000
     last_traffic_class = 0
+    last_urgent_pointer = 0
 
     def receive() -> tuple[int, int, int, int, int, bytes]:
-        nonlocal last_options, last_traffic_class
+        nonlocal last_options, last_traffic_class, last_urgent_pointer
         while True:
             frame = frame_read(connection, 5)
             if len(frame) >= 86 and frame[12:14] == b"\x86\xdd" and frame[20] == 58 and \
@@ -748,6 +749,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
                                f"ip_dst={frame[38:54].hex() if len(frame) >= 54 else ''}")
         tcp = frame[54:]
         last_traffic_class = ((frame[14] & 0x0f) << 4) | (frame[15] >> 4)
+        last_urgent_pointer = struct.unpack_from("!H", tcp, 18)[0]
         header = (tcp[12] >> 4) * 4
         if header < 20 or header > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
             raise RuntimeError("invalid outbound TCP checksum or header")
@@ -856,7 +858,8 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("invalid passive TCP handshake")
     send(8081, 40001, 7001, synack[2] + 1, 0x18, b"ping")
     pong = until(data=True)
-    if pong[:4] != (40001, 8081, (synack[2] + 1) & 0xffffffff, 7005) or pong[5] != b"pong":
+    if pong[:4] != (40001, 8081, (synack[2] + 1) & 0xffffffff, 7005) or pong[5] != b"pong" or \
+            not pong[4] & 0x20 or last_urgent_pointer != 4:
         raise RuntimeError("invalid passive TCP data")
     send(8081, 40001, 7005, pong[2] + 4, 0x10)
     fin = until(1)

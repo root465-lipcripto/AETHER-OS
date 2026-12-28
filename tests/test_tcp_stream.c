@@ -81,6 +81,27 @@ static void test_urgent_pointer(void) {
     assert(aether_tcp_read(&s, data, 1) == 1 && data[0] == 'i');
     assert(!aether_tcp_urgent_offset(&s, &offset));
 }
+static void test_urgent_send(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    established(&s, 1000);
+    assert(aether_tcp_write(&s, (const uint8_t *)"ab", 2) == 2);
+    assert(aether_tcp_write_urgent(&s, (const uint8_t *)"cde", 3) == 3);
+    assert(aether_tcp_poll(&s, 2, &out) && out.sequence == 101 && out.length == 4 &&
+           (out.flags & AETHER_TCP_URG) && out.urgent_pointer == 5);
+    assert(aether_tcp_poll(&s, 3, &out) && out.sequence == 105 && out.length == 1 &&
+           (out.flags & AETHER_TCP_URG) && out.urgent_pointer == 1);
+    p = input(1000, 101, AETHER_TCP_ACK, 0);
+    for (unsigned i = 0; i < 3; ++i) aether_tcp_input(&s, &p, 4 + i);
+    assert(s.retransmit && aether_tcp_poll(&s, 7, &out) && out.sequence == 101 && out.length == 4 &&
+           (out.flags & AETHER_TCP_URG) && out.urgent_pointer == 5);
+    p = input(1000, 106, AETHER_TCP_ACK, 0);
+    aether_tcp_input(&s, &p, 8);
+    assert(!s.urgent_send_valid);
+    assert(aether_tcp_write(&s, (const uint8_t *)"f", 1) == 1);
+    assert(aether_tcp_poll(&s, 9, &out) && out.length == 1 && !(out.flags & AETHER_TCP_URG) &&
+           out.urgent_pointer == 0);
+}
 static void test_congestion(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -417,6 +438,7 @@ int main(void) {
     assert(s.state == AETHER_TCP_FAILED);
     test_reorder();
     test_urgent_pointer();
+    test_urgent_send();
     test_congestion();
     test_persist();
     test_sack();

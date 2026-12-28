@@ -160,6 +160,12 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         put16(reply + 2, (unsigned)n);
         return 4;
     }
+    if (op == AETHER_TCP_WRITE_URGENT && size >= 2 && size <= 64) {
+        size_t n = aether_tcp_write_urgent(s, m + 1, size - 1);
+        reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
+        put16(reply + 2, (unsigned)n);
+        return 4;
+    }
     if (op == AETHER_TCP_READ && size == 1) {
         size_t n = aether_tcp_read(s, reply + 2, 62);
         reply[1] = n ? AETHER_TCP_OK : s->state == AETHER_TCP_FAILED ? AETHER_TCP_ERROR :

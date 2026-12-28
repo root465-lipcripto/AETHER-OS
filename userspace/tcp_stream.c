@@ -160,6 +160,8 @@ static void acknowledge_data(struct aether_tcp_stream *s, uint32_t amount, uint6
     for (unsigned i = amount; i < s->tx_length; ++i) s->tx[i - amount] = s->tx[i];
     s->tx_length -= (uint16_t)amount; s->tx_offset -= (uint16_t)amount;
     s->snd_una += amount; s->data_timer = now; s->data_retries = s->duplicate_acks = 0;
+    if (s->urgent_send_valid && !after(s->urgent_send_mark, s->snd_una))
+        s->urgent_send_valid = false;
     s->retransmit = false;
     if (sampled && !ambiguous && !s->timestamps) update_rtt(s, sample);
     if (s->fast_recovery) {
@@ -472,6 +474,14 @@ size_t aether_tcp_write(struct aether_tcp_stream *s, const uint8_t *data, size_t
     s->tx_length += (uint16_t)length;
     return length;
 }
+size_t aether_tcp_write_urgent(struct aether_tcp_stream *s, const uint8_t *data, size_t length) {
+    size_t count = aether_tcp_write(s, data, length);
+    if (count) {
+        s->urgent_send_mark = s->snd_una + s->tx_length;
+        s->urgent_send_valid = true;
+    }
+    return count;
+}
 size_t aether_tcp_read(struct aether_tcp_stream *s, uint8_t *data, size_t capacity) {
     if (!s || !data || !capacity) return 0;
     size_t count = s->rx_length < capacity ? s->rx_length : capacity;
@@ -611,6 +621,14 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
         if (!s->ack_pending) return false;
         out->sequence = s->snd_nxt;
         out->flags = AETHER_TCP_ACK; out->payload = 0; out->length = 0; out->mss = 0;
+    }
+    out->urgent_pointer = 0;
+    if (out->length && s->urgent_send_valid) {
+        int32_t distance = (int32_t)(s->urgent_send_mark - out->sequence);
+        if (distance > 0 && distance <= UINT16_MAX) {
+            out->flags |= AETHER_TCP_URG;
+            out->urgent_pointer = (uint16_t)distance;
+        }
     }
     out->acknowledgement = s->rcv_nxt;
     out->window = (uint16_t)(AETHER_TCP_RX_CAPACITY - s->rx_length);

@@ -18,6 +18,8 @@
 #define AETHER_TCP_ABORT_RESULT 50u
 #define AETHER_TCP_URGENT 51u
 #define AETHER_TCP_URGENT_RESULT 52u
+#define AETHER_TCP_WRITE_URGENT 53u
+#define AETHER_TCP_WRITE_URGENT_RESULT 54u
 /* Request is one byte. Result is [op, status, pending, offset_be16]. */
 #define AETHER_TCP_OK 0u
 #define AETHER_TCP_INVALID 1u

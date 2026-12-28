@@ -810,10 +810,11 @@ physical NIC was used.
 The IPv6 TCP codec now retains the 16-bit urgent pointer and the stream tracks
 the marker as an absolute sequence boundary. The TCP service exposes a bounded
 query returning the marker offset from the first unread byte, including when
-the boundary is ahead of currently contiguous data. A ring-3 client and an
-independent peer verify out-of-order urgent data, offset movement as bytes are
-read, and marker clearance after the read cursor passes it. Host codec and
-stream tests and `make tcp-qemu-test` passed under BIOS and UEFI. The API is
-poll-based; asynchronous urgent notifications and transmit-side urgent data
-remain unimplemented. Full TCP conformance and physical NIC behavior remain
-open.
+the boundary is ahead of currently contiguous data. The user service can also
+append urgent data; the send stream computes the pointer for split segments and
+retransmissions, then clears it after acknowledgement. A ring-3 client and an
+independent peer verify out-of-order receive data, offset movement, marker
+clearance, and the transmitted URG flag and pointer. Host tests and
+`make tcp-qemu-test` passed under BIOS and UEFI. The receive API is poll-based;
+asynchronous urgent notifications remain unimplemented. Full TCP conformance
+and physical NIC behavior remain open.

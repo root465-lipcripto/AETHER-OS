@@ -526,8 +526,10 @@ offset from the first unread byte. Its five-byte result contains operation,
 status, pending flag and big-endian 16-bit offset; the offset can point ahead
 of contiguous buffered data but stays inside the bounded receive window.
 Applications can poll this boundary as they consume data. Asynchronous urgent
-notifications and sending urgent data are not implemented, so this is partial
-URG support.
+notifications are not implemented. `AETHER_TCP_WRITE_URGENT` appends urgent
+bytes and marks the end of the accepted data; the stream adjusts the pointer
+for each segment and retransmission, then clears it when acknowledged. URG
+support remains partial because receive notifications are poll-based.
 An unmatched tuple now receives a sequence-correct stateless RST unless the
 incoming segment is itself a reset. The service generates initial sequence
 numbers internally and returns `AETHER_TCP_NO_ENTROPY` if its key cannot be
@@ -549,7 +551,9 @@ suppression for segments sent to closed tuples under both firmware paths. Its
 urgent-data exchange checks that the application sees the marker three bytes
 past the first unread byte after out-of-order data is assembled and that the
 marker clears after the application reads past the boundary. Host tests also
-check offset movement as the read cursor advances.
+check offset movement as the read cursor advances, urgent send offsets across
+MSS segmentation, retransmission and acknowledgement. The passive QEMU exchange
+checks the outgoing URG flag and pointer from the independent peer.
 
 ## System randomness
 
