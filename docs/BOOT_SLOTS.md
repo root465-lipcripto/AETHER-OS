@@ -131,7 +131,9 @@ transition bounds, conflicting generations, torn records and kernel
 preflight validation. `make secure-uefi-test` builds an isolated loader with
 an ephemeral key, stages a trial through the AFS candidate bridge, and boots it
 under OVMF/QEMU. It exercises confirmed and
-trial boots, read-only media, external confirmation, attempt exhaustion,
-corrupt and malformed signed packages, recovery from a damaged confirmed
-slot using a valid trial, and damaged records. Test private keys are held in
-memory and are not installed in the image.
+trial boots, read-only media, automatic confirmation across restart, rejection
+of an acknowledgement for a different trial generation, offline operator
+confirmation, attempt exhaustion, corrupt and malformed signed packages,
+recovery from a damaged confirmed slot using a valid trial, and damaged
+records. Test private keys are held in memory and are not installed in the
+image.

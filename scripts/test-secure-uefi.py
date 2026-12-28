@@ -143,6 +143,20 @@ def main():
              variables=work / "trial-vars.fd")
         state = refresh()
         assert state.trial_sequence == 42 and state.attempts == 2
+        # Re-publish the same trial at a newer generation while retaining the
+        # old EFI acknowledgement. The loader must reject the stale record.
+        current, state = slots.read_state(directory)
+        slots.publish(directory, current, state.next())
+        for name in slots.RECORDS:
+            copy_to(name)
+        boot("AETHER signed trial boot",
+             serial_expected=("AETHER UEFI signed trial handoff slot=1 sequence=42",
+                              "AETHER UEFI signed trial health acknowledgement stored"),
+             runtime_expected=True,
+             variables=work / "trial-vars.fd")
+        state = refresh()
+        assert state.confirmed_sequence == 41 and state.trial_sequence == 42
+        assert state.attempts == 1
         boot("AETHER signed trial health acknowledged; state confirmed",
              variables=work / "trial-vars.fd")
         state = refresh()
@@ -226,7 +240,7 @@ def main():
         (directory / slots.RECORDS[current]).write_bytes(bytes(72))
         copy_to(slots.RECORDS[current])
         boot("AETHER boot state invalid", success=False)
-        print("UEFI: signed slots, durable attempts, confirmation, fallback and torn records verified")
+        print("UEFI: signed slots, durable attempts, stale-ack rejection, confirmation, fallback and torn records verified")
 
 
 if __name__ == "__main__":
