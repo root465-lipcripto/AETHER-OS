@@ -788,3 +788,17 @@ bios-system-disk-qemu-test` passed desktop interaction, storage identity,
 persistence and damaged-image rejection over UEFI and BIOS. Networking stays
 fail-closed while the key remains zero. This is QEMU evidence, not physical AMD
 validation.
+
+## 2026-12-27 — TCP closed-port resets
+
+The TCP service now queues bounded stateless RST responses for unmatched
+non-RST segments. ACK-bearing input copies its ACK into the reset sequence;
+other input receives an RST|ACK acknowledging sequence plus payload, SYN and
+FIN length. It ignores incoming RSTs to prevent reset loops and resolves the
+peer's next hop before transmitting.
+
+`make ipv6-tcp-test tcp-stream-test tcp-qemu-test` passed. The independent
+IPv6 QEMU peer checked both reset forms over BIOS and UEFI alongside active,
+passive and simultaneous-open connections, ECN, retransmission, SACK recovery
+and close. URG handling, path-MTU discovery and full TCP conformance remain
+open. No physical NIC was used.

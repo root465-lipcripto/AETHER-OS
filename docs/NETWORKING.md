@@ -517,11 +517,13 @@ mark with ECE, reduces the congestion window on ECE, and sets CWR on the next
 data packet. It does not mark pure ACKs or handshake packets ECN-capable.
 The behavior follows the TCP mechanism in
 [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168); newer ECN extensions and a
-full conformance suite remain open. Simultaneous open, IP fragmentation and
-path-MTU discovery are also unimplemented. Closed ports currently discard
-segments. The service generates initial sequence numbers internally and
-returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The
-implementation remains an early bounded transport.
+full conformance suite remain open. IPv6 fragment reassembly runs before TCP;
+path-MTU discovery is not implemented. The transport still drops URG-marked
+segments and does not report urgent-pointer advances to applications. An
+unmatched tuple now receives a sequence-correct stateless RST unless the
+incoming segment is itself a reset. The service generates initial sequence
+numbers internally and returns `AETHER_TCP_NO_ENTROPY` if its key cannot be
+initialized. The implementation remains an early bounded transport.
 
 `make ipv6-tcp-test` checks framing and checksums. `make tcp-stream-test`
 checks state transitions, sequence wraparound, partial ACKs, zero windows,
@@ -532,7 +534,8 @@ drops a segment and checks retransmission after three duplicate ACKs.
 It also negotiates SACK and ECN, injects a CE-marked data segment, checks the
 receiver's ECE response, observes CWR on the next data packet, checks the
 receiver's gap report and sends selective acknowledgements during bulk loss
-recovery.
+recovery. The independent peer also verifies the ACK and non-ACK stateless RST
+sequence rules for segments sent to closed tuples.
 
 ## System randomness
 

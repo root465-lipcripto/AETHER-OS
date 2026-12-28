@@ -963,6 +963,18 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     if ack[:2] != (port, 8080) or ack[2] != client or ack[3] != remote + 2:
         raise RuntimeError("TIME-WAIT did not acknowledge duplicate FIN")
 
+    # A tuple without a listener or connection must receive a stateless reset.
+    closed_sequence = 0x31415926
+    send(8080, 41000, closed_sequence, 0, 0x02)
+    reset = until(0x14)
+    if reset[:5] != (41000, 8080, 0, closed_sequence + 1, 0x14) or reset[5]:
+        raise RuntimeError("closed TCP port did not acknowledge an unacknowledged SYN with RST")
+    closed_ack = 0x27182818
+    send(8080, 41001, 0x01020304, closed_ack, 0x10, b"x")
+    reset = until(0x04)
+    if reset[:5] != (41001, 8080, closed_ack, 0, 0x04) or reset[5]:
+        raise RuntimeError("closed TCP port did not reset an acknowledged segment")
+
 
 def test_http_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray) -> None:
@@ -1353,7 +1365,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if tcp:
                 test_tcp_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER TCP CLIENT PASS", 10)
-                print(f"IPv6 TCP active/passive connections, ECN CE/ECE/CWR, retransmission and close passed under QEMU {firmware.upper()}")
+                print(f"IPv6 TCP active/passive connections, ECN, retransmission, close and closed-port resets passed under QEMU {firmware.upper()}")
                 return
             if dns:
                 test_dns_transport(connection, process, selector, serial)

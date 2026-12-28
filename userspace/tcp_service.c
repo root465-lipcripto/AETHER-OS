@@ -6,6 +6,7 @@
 
 #define TCP_SLOTS 4u
 #define TCP_TIME_WAIT_SLOTS 32u
+#define TCP_RESET_SLOTS 4u
 struct tcp_slot {
     uint64_t owner, probe_at, detached_at;
     uint16_t local_port, peer_port;
@@ -24,7 +25,21 @@ struct time_wait_entry {
     bool used, ack_pending, timestamps;
 };
 static struct time_wait_entry time_wait[TCP_TIME_WAIT_SLOTS];
+struct reset_entry {
+    uint64_t probe_at;
+    uint32_t sequence, acknowledgement;
+    uint16_t local_port, peer_port;
+    uint8_t local[16], peer[16], probe_hop[16];
+    unsigned probes;
+    uint8_t flags;
+    bool used;
+};
+static struct reset_entry resets[TCP_RESET_SLOTS];
 static unsigned next_slot;
+static void cancel_resets(uint16_t local_port) {
+    for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i)
+        if (resets[i].used && resets[i].local_port == local_port) resets[i].used = false;
+}
 static void copy(uint8_t *d, const uint8_t *s, size_t n) {
     for (size_t i = 0; i < n; ++i) d[i] = s[i];
 }
@@ -113,6 +128,7 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
             slot->peer_port = 0;
             aether_tcp_listen(&slot->stream, 0);
         }
+        cancel_resets(port);
         slot->owner = owner; slot->local_port = port; slot->used = true; slot->probes = 0;
         reply[1] = AETHER_TCP_OK;
         return 2;
@@ -159,6 +175,32 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
 size_t aether_tcp_service_tick(const struct aether_router_state *routers,
     const struct aether_slaac *slaac, struct aether_neighbor_cache *cache,
     const uint8_t mac[6], const uint8_t local[16], uint64_t now, uint8_t *frame, size_t capacity) {
+    for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i) {
+        struct reset_entry *r = &resets[i];
+        if (!r->used) continue;
+        uint8_t source[16], hop[16], peer[6], local_source[16], local_hop[16];
+        if (aether_ipv6_route(routers, slaac, local, r->peer, now, source, hop) != AETHER_ROUTE_OK ||
+            aether_ipv6_route(routers, slaac, local, r->local, now, local_source, local_hop) != AETHER_ROUTE_LOCAL) {
+            r->used = false; continue;
+        }
+        if (!aether_neighbor_lookup(cache, hop, now, peer)) {
+            if (!r->probes || !equal(r->probe_hop, hop, 16)) {
+                copy(r->probe_hop, hop, 16); r->probes = 0;
+            }
+            if (r->probes && now - r->probe_at < AETHER_NEIGHBOR_RETRY_TICKS) continue;
+            if (r->probes >= AETHER_NEIGHBOR_MAX_PROBES) { r->used = false; continue; }
+            size_t length = aether_neighbor_solicit(mac, local, hop, frame, capacity);
+            if (!length) continue;
+            ++r->probes; r->probe_at = now;
+            return length;
+        }
+        struct aether_tcp_segment segment = {.source_port = r->local_port,
+            .destination_port = r->peer_port, .sequence = r->sequence,
+            .acknowledgement = r->acknowledgement, .flags = r->flags};
+        copy(segment.source, r->local, 16); copy(segment.destination, r->peer, 16);
+        size_t length = aether_tcp_frame(mac, peer, &segment, routers->hop_limit, frame, capacity);
+        if (length) { r->used = false; return length; }
+    }
     for (unsigned i = 0; i < TCP_TIME_WAIT_SLOTS; ++i) {
         struct time_wait_entry *w = &time_wait[i];
         if (!w->used) continue;
@@ -240,6 +282,15 @@ size_t aether_tcp_service_tick(const struct aether_router_state *routers,
 }
 bool aether_tcp_service_neighbor(struct aether_neighbor_cache *cache, const uint8_t *frame,
     size_t length, const uint8_t mac[6], const uint8_t local[16], uint64_t now) {
+    for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i) {
+        struct reset_entry *r = &resets[i];
+        uint8_t peer[6];
+        if (!r->used || !r->probes ||
+            !aether_neighbor_advertisement(frame, length, mac, local, r->probe_hop, peer)) continue;
+        aether_neighbor_confirm(cache, r->probe_hop, peer, now);
+        r->probes = 0;
+        return true;
+    }
     for (unsigned i = 0; i < TCP_TIME_WAIT_SLOTS; ++i) {
         struct time_wait_entry *w = &time_wait[i];
         uint8_t peer[6];
@@ -293,7 +344,7 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
         if (slot->stream.state == AETHER_TCP_LISTEN) {
             if (!(p->flags & AETHER_TCP_SYN) || (p->flags & (AETHER_TCP_ACK | AETHER_TCP_RST | AETHER_TCP_FIN)) ||
                 p->length || aether_ipv6_route(routers, slaac, local, p->source, now, source, hop) != AETHER_ROUTE_OK)
-                return;
+                break;
             copy(slot->local, p->destination, 16); copy(slot->peer, p->source, 16);
             slot->peer_port = p->source_port;
             aether_tcp_listen(&slot->stream, initial_sequence(slot->local, slot->peer,
@@ -303,4 +354,21 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
         aether_tcp_input(&slot->stream, p, now);
         return;
     }
+    if (p->flags & AETHER_TCP_RST) return;
+    struct reset_entry *r = 0;
+    for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i)
+        if (!resets[i].used) { r = &resets[i]; break; }
+    if (!r) return;
+    r->local_port = p->destination_port; r->peer_port = p->source_port;
+    copy(r->local, p->destination, 16); copy(r->peer, p->source, 16);
+    r->probes = 0; r->probe_at = 0;
+    if (p->flags & AETHER_TCP_ACK) {
+        r->sequence = p->acknowledgement; r->acknowledgement = 0; r->flags = AETHER_TCP_RST;
+    } else {
+        r->sequence = 0;
+        r->acknowledgement = p->sequence + (uint32_t)p->length +
+            ((p->flags & AETHER_TCP_SYN) != 0) + ((p->flags & AETHER_TCP_FIN) != 0);
+        r->flags = AETHER_TCP_RST | AETHER_TCP_ACK;
+    }
+    r->used = true;
 }

@@ -215,6 +215,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Negotiate classic TCP ECN, preserve IPv6 ECN codepoints, echo CE with ECE, reduce congestion on ECE and acknowledge it with CWR; verify CE/ECE/CWR against an independent QEMU peer on BIOS and UEFI.
 - [x] Handle simultaneous TCP open without advancing or retransmitting the local SYN sequence incorrectly; verify it against an independent peer under BIOS and UEFI while retaining active HTTP/HTTPS and passive-listener coverage.
 - [x] Provide an IPv6 HTTP/1.1 GET client with bounded response parsing and BIOS/UEFI integration tests. See [HTTP.md](HTTP.md).
+- [x] Send sequence-correct stateless RST replies for unmatched non-RST TCP segments; verify ACK and non-ACK cases with an independent IPv6 peer under BIOS and UEFI QEMU.
 - Extend TCP with more options and conformance testing.
 - [x] Add bounded DHCPv6 Solicit, Request and Information-request builders plus strict Advertise/Reply parsing for DUID-LL, IA_NA/IAADDR, DNS and search options; cover valid and malformed messages with host tests.
 - [x] Connect DHCPv6 Solicit/Advertise/Request/Reply and Information-request/Reply to validated RA M/O policy, retry active exchanges, run DAD before exposing IA_NA addresses, merge DHCP DNS/search options into router IPC, and verify stateful and O-only exchanges under BIOS/UEFI QEMU.
