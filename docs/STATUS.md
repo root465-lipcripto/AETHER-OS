@@ -534,6 +534,20 @@ fallback. TX remains synchronous. BIOS and UEFI QEMU tests cover interrupt
 wakeups, fallback behavior, and network service exchanges; no physical NIC was
 tested.
 
+## 2026-12-28 — TCP MSS follows the IPv6 interface MTU
+
+TCP streams now choose their local MSS from the current validated interface
+MTU: 1220 bytes at IPv6's 1280-byte minimum and up to 1440 bytes at a
+1500-byte MTU. Data packets reserve space for SACK and timestamp options.
+Active streams pick up a changed Router Advertisement MTU, and timeout
+retransmissions are segmented again to fit the new bound. Host tests cover
+both MTUs and a reduction with outstanding data. `make tcp-stream-test
+ipv6-tcp-test tcp-qemu-test http-qemu-test dns-qemu-test` passed; the QEMU
+TCP peer explicitly checks the 1220-byte MSS after a 1280-byte advertisement,
+and HTTP/DNS passed at the default 1500-byte MTU in BIOS and UEFI. Path MTU
+learning from ICMPv6 Packet Too Big remains unimplemented; no physical NIC was
+tested.
+
 ## 2026-12-17 — VirtIO block read-ahead
 
 AFS now transfers each 4 KiB block in one VirtIO request. A read of a

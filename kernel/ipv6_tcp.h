@@ -14,6 +14,7 @@
 #define AETHER_TCP_CWR 0x80u
 #define AETHER_TCP_MAX_PAYLOAD 1440u
 #define AETHER_TCP_IPV6_MSS 1220u
+#define AETHER_TCP_IPV6_MAX_MSS AETHER_TCP_MAX_PAYLOAD
 #define AETHER_TCP_MAX_SACK 4u
 
 struct aether_tcp_sack { uint32_t left, right; };

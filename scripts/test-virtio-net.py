@@ -236,7 +236,7 @@ def check_dad_probe(connection: socket.socket, address: str | bytes | None = Non
 
 
 def test_router_discovery(connection: socket.socket, global_echo: bool = True, dns: bool = False,
-                          local: bytes | None = None) -> None:
+                          local: bytes | None = None, mtu: int = 1500) -> None:
     local = local if local is not None else stable_address("fe80::")
     routers = ipaddress.IPv6Address("ff02::2").packed
     frame = frame_read(connection, 5)
@@ -263,7 +263,7 @@ def test_router_discovery(connection: socket.socket, global_echo: bool = True, d
         names = b"\x04test\x00" + b"\x3f" + b"a" * 63 + b"\x04test\x00"
         padded = names + bytes((-len(names)) % 8)
         dnssl = bytes((31, (8 + len(padded)) // 8, 0, 0)) + struct.pack("!I", 120) + padded
-    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", 1500) + rdnss + dnssl + pio
+    ra += bytes((1, 1)) + peer_mac + bytes((5, 1, 0, 0)) + struct.pack("!I", mtu) + rdnss + dnssl + pio
     bad = bytearray(ra); bad[17] = 0
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), bad, 255))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 254))
@@ -807,7 +807,8 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("expected TCP segment not received")
 
     syn = until(2)
-    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 0xc2) or syn[5] or 4 not in last_options or \
+    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 0xc2) or syn[5] or \
+            last_options.get(2) != struct.pack("!H", 1220) or 4 not in last_options or \
             last_options.get(3) != b"\x00" or len(last_options.get(8, b"")) != 8:
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
@@ -1460,7 +1461,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         if udp:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
-            test_router_discovery(connection, global_echo=False, dns=dns)
+            test_router_discovery(connection, global_echo=False, dns=dns, mtu=1280 if tcp else 1500)
             if http:
                 test_http_transport(connection, process, selector, serial)
                 print(f"IPv6 HTTP GET, chunked and fixed responses, and rejection passed under QEMU {firmware.upper()}")

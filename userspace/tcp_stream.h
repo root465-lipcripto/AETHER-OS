@@ -35,7 +35,7 @@ struct aether_tcp_stream {
     uint32_t recent_received, peer_window, dsack_left, dsack_right;
     uint32_t ts_offset, ts_recent, last_ts_sent, last_ack_sent;
     uint64_t ts_recent_at;
-    uint16_t peer_mss, tx_length, tx_offset, rx_start, rx_length;
+    uint16_t local_mss, peer_mss, tx_length, tx_offset, rx_start, rx_length;
     uint16_t reorder_head, reorder_count;
     uint32_t fin_sequence;
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries, peer_window_scale;
@@ -54,6 +54,8 @@ struct aether_tcp_stream {
 /* The caller supplies the initial sequence number. */
 void aether_tcp_open(struct aether_tcp_stream *stream, uint32_t initial_sequence);
 void aether_tcp_listen(struct aether_tcp_stream *stream, uint32_t initial_sequence);
+/* Select an interface MTU from a validated Router Advertisement. */
+bool aether_tcp_set_local_mtu(struct aether_tcp_stream *stream, uint32_t mtu);
 void aether_tcp_input(struct aether_tcp_stream *stream, const struct aether_tcp_segment *segment, uint64_t now);
 size_t aether_tcp_write(struct aether_tcp_stream *stream, const uint8_t *data, size_t length);
 size_t aether_tcp_write_urgent(struct aether_tcp_stream *stream, const uint8_t *data, size_t length);

@@ -4,6 +4,7 @@
 #define MAX_RTO 6000u
 #define MAX_RETRIES 6u
 #define TCP_DUP_THRESH 3u
+static uint32_t minimum(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void copy(uint8_t *d, const uint8_t *s, size_t n) {
     for (size_t i = 0; i < n; ++i) d[i] = s[i];
 }
@@ -15,7 +16,8 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->snd_wl1 = s->snd_wl2 = 0;
     s->rto = INITIAL_RTO; s->srtt = s->rttvar = 0;
     s->sent_at = s->time_wait_since = s->state_since = s->last_probe = 0;
-    s->peer_window = 65535; s->peer_mss = AETHER_TCP_IPV6_MSS;
+    s->peer_window = 65535; s->local_mss = AETHER_TCP_IPV6_MSS;
+    s->peer_mss = AETHER_TCP_IPV6_MSS;
     s->tx_length = s->tx_offset = s->rx_start = s->rx_length = 0;
     s->reorder_head = s->reorder_count = 0; s->fin_sequence = 0; s->fin_pending = false;
     s->data_timer = s->last_data_sent = 0;
@@ -51,6 +53,21 @@ void aether_tcp_open(struct aether_tcp_stream *s, uint32_t isn) {
 void aether_tcp_listen(struct aether_tcp_stream *s, uint32_t isn) {
     if (s) reset(s, isn, AETHER_TCP_LISTEN);
 }
+bool aether_tcp_set_local_mtu(struct aether_tcp_stream *s, uint32_t mtu) {
+    if (!s || mtu < 1280u || mtu > 1500u) return false;
+    uint32_t mss = mtu - 60u;
+    if (mss > AETHER_TCP_IPV6_MAX_MSS) mss = AETHER_TCP_IPV6_MAX_MSS;
+    if (s->local_mss == mss) return true;
+    s->local_mss = (uint16_t)mss;
+    uint32_t initial_window = 2u * minimum(s->local_mss, s->peer_mss);
+    if (s->cwnd > initial_window) s->cwnd = initial_window;
+    return true;
+}
+static uint16_t data_mss(const struct aether_tcp_stream *s) {
+    uint32_t option_reserve = s->peer_sack ? 36u : (s->timestamps ? 12u : 0u);
+    uint32_t local = s->local_mss > option_reserve ? s->local_mss - option_reserve : 1u;
+    return (uint16_t)minimum(local, s->peer_mss);
+}
 static void time_wait(struct aether_tcp_stream *s, uint64_t now) {
     s->state = AETHER_TCP_TIME_WAIT; s->time_wait_since = now;
 }
@@ -66,7 +83,6 @@ static void update_rtt(struct aether_tcp_stream *s, uint64_t elapsed) {
     uint32_t rto = s->srtt + 4 * s->rttvar;
     s->rto = rto < INITIAL_RTO ? INITIAL_RTO : rto > MAX_RTO ? MAX_RTO : rto;
 }
-static uint32_t minimum(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static uint32_t maximum(uint32_t a, uint32_t b) { return a > b ? a : b; }
 _Static_assert((AETHER_TCP_TX_CAPACITY & (AETHER_TCP_TX_CAPACITY - 1u)) == 0, "power of two send buffer");
 static bool is_sacked(const struct aether_tcp_stream *s, uint32_t sequence) {
@@ -155,7 +171,7 @@ static struct aether_tcp_sent *retransmit_range(struct aether_tcp_stream *s,
             if (is_sacked(s, s->snd_una + i)) { have_sacks = true; break; }
     }
     if (!have_sacks) {
-        *offset = 0; *length = s->segments[0].length;
+        *offset = 0; *length = (uint16_t)minimum(s->segments[0].length, data_mss(s));
         return &s->segments[0];
     }
     for (unsigned pass = 0; pass < 2; ++pass) {
@@ -167,11 +183,11 @@ static struct aether_tcp_sent *retransmit_range(struct aether_tcp_stream *s,
             if (start == end) continue;
             uint32_t stop = start + 1;
             while (stop < end && !is_sacked(s, s->snd_una + stop)) ++stop;
-            *offset = start; *length = (uint16_t)(stop - start);
+            *offset = start; *length = (uint16_t)minimum(stop - start, data_mss(s));
             return seg;
         }
     }
-    *offset = 0; *length = s->segments[0].length;
+    *offset = 0; *length = (uint16_t)minimum(s->segments[0].length, data_mss(s));
     return &s->segments[0];
 }
 static uint16_t sendable(const struct aether_tcp_stream *s);
@@ -196,7 +212,7 @@ static bool sack_retransmit_range(struct aether_tcp_stream *s, uint32_t *offset,
         uint32_t end;
         struct aether_tcp_sent *seg = sent_record_at(s, first, &end);
         if (!seg) return false;
-        uint32_t mss = minimum(s->peer_mss, AETHER_TCP_IPV6_MSS - 36u);
+        uint32_t mss = data_mss(s);
         uint32_t limit = minimum(end, first + mss), stop = first;
         while (stop < limit && !is_sacked(s, s->snd_una + stop)) ++stop;
         if (first == stop) return false;
@@ -238,7 +254,7 @@ static bool sack_retransmit_range(struct aether_tcp_stream *s, uint32_t *offset,
         rescue_end = highest + 1;
         while (start && !is_sacked(s, s->snd_una + start - 1)) --start;
         uint32_t mss = s->peer_mss;
-        if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
+        mss = minimum(mss, data_mss(s));
         if (highest - start + 1 > mss) start = highest + 1 - mss;
         *rescue = true;
     }
@@ -246,7 +262,7 @@ static bool sack_retransmit_range(struct aether_tcp_stream *s, uint32_t *offset,
     struct aether_tcp_sent *seg = sent_record_at(s, start, &end);
     if (!seg) return false;
     uint32_t mss = s->peer_mss;
-    if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
+    mss = minimum(mss, data_mss(s));
     uint32_t stop = start;
     if (*rescue) stop = minimum(rescue_end, start + mss);
     else {
@@ -348,8 +364,7 @@ static void duplicate_ack(struct aether_tcp_stream *s, bool new_sack) {
         s->duplicate_acks <= 2 && (!s->peer_sack || new_sack) &&
         s->limited_transmit_pending < 2) {
         uint32_t mss = s->peer_mss;
-        if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
-        else if (s->timestamps) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 12u);
+        mss = data_mss(s);
         uint32_t limit = s->cwnd + 2u * mss;
         uint32_t reserved = (uint32_t)s->limited_transmit_pending * mss;
         if (mss && (uint32_t)s->sent_count + s->limited_transmit_pending < AETHER_TCP_MAX_FLIGHT &&
@@ -383,8 +398,8 @@ static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_se
     s->peer_window = p->window;
     s->snd_wl1 = p->sequence; s->snd_wl2 = p->acknowledgement;
     if (!p->window) { s->last_probe = now; s->probe_interval = s->rto; }
-    s->peer_mss = p->mss ? (uint16_t)minimum(p->mss, AETHER_TCP_IPV6_MSS) : AETHER_TCP_IPV6_MSS;
-    s->cwnd = 2u * s->peer_mss;
+    s->peer_mss = p->mss ? (uint16_t)minimum(p->mss, AETHER_TCP_IPV6_MAX_MSS) : AETHER_TCP_IPV6_MSS;
+    s->cwnd = 2u * minimum(s->peer_mss, s->local_mss);
     s->peer_sack = p->sack_permitted;
     s->window_scaling = p->window_scale_present;
     s->peer_window_scale = p->window_scale > 14 ? 14 : p->window_scale;
@@ -734,20 +749,14 @@ static uint16_t sendable(const struct aether_tcp_stream *s) {
     uint32_t in_flight = s->fast_recovery && s->peer_sack ? s->pipe : s->tx_offset;
     if (s->sent_count >= AETHER_TCP_MAX_FLIGHT || s->tx_offset >= s->tx_length ||
         in_flight >= s->cwnd || s->tx_offset >= s->peer_window) return 0;
-    uint32_t count = minimum(s->tx_length - s->tx_offset, s->peer_mss);
-    /* Reserve room for the largest padded SACK option on later retransmits.
-       This keeps IPv6 packets within the 1280-byte minimum MTU. */
-    if (s->peer_sack) count = minimum(count, AETHER_TCP_IPV6_MSS - 36u);
-    else if (s->timestamps) count = minimum(count, AETHER_TCP_IPV6_MSS - 12u);
+    uint32_t count = minimum(s->tx_length - s->tx_offset, data_mss(s));
     count = minimum(count, s->cwnd - in_flight);
     return (uint16_t)minimum(count, s->peer_window - s->tx_offset);
 }
 static uint16_t limited_sendable(const struct aether_tcp_stream *s) {
     if (!s->limited_transmit_pending || s->sent_count >= AETHER_TCP_MAX_FLIGHT ||
         s->tx_offset >= s->tx_length || s->tx_offset >= s->peer_window) return 0;
-    uint32_t mss = s->peer_mss;
-    if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
-    else if (s->timestamps) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 12u);
+    uint32_t mss = data_mss(s);
     uint32_t limit = s->cwnd + 2u * mss;
     if (!mss || s->tx_offset >= limit) return 0;
     uint32_t count = minimum(s->tx_length - s->tx_offset, mss);
@@ -790,7 +799,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
         s->sent = true; s->sent_at = now;
         out->sequence = s->flight_seq; out->flags = s->flight_flags;
         out->payload = 0; out->length = 0;
-        out->mss = (out->flags & AETHER_TCP_SYN) ? AETHER_TCP_IPV6_MSS : 0;
+        out->mss = (out->flags & AETHER_TCP_SYN) ? s->local_mss : 0;
     } else if (!s->flight && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_CLOSE_WAIT)) {
         if (!s->tx_offset && s->have_sent_data && now - s->last_data_sent >= s->rto) {
             s->cwnd = minimum(s->cwnd, 2u * s->peer_mss);
@@ -853,6 +862,8 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                     s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
                     clear_sacks(s);
                     s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
+                    length = (uint16_t)minimum(length, data_mss(s));
+                    s->cwnd = minimum(s->cwnd, minimum(s->peer_mss, s->local_mss));
                 }
                 if (!timeout && sack_recovery) {
                     uint32_t record_end;

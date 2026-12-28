@@ -135,9 +135,11 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
             copy(slot->local, source, 16); copy(slot->peer, m + 3, 16);
             slot->peer_port = get16(m + 19);
             aether_tcp_open(&slot->stream, initial_sequence(source, slot->peer, port, slot->peer_port, now));
+            (void)aether_tcp_set_local_mtu(&slot->stream, routers->mtu);
         } else {
             slot->peer_port = 0;
             aether_tcp_listen(&slot->stream, 0);
+            (void)aether_tcp_set_local_mtu(&slot->stream, routers->mtu);
         }
         cancel_resets(port);
         slot->owner = owner; slot->local_port = port; slot->used = true; slot->probes = 0;
@@ -278,6 +280,7 @@ size_t aether_tcp_service_tick(const struct aether_router_state *routers,
         struct tcp_slot *slot = &slots[i];
         if (!slot->used) continue;
         struct aether_tcp_stream *s = &slot->stream;
+        (void)aether_tcp_set_local_mtu(s, routers->mtu);
         if (slot->owner && aether_call1(AETHER_SYS_IPC_PEER_ALIVE, slot->owner) != 1) {
             if (s->state == AETHER_TCP_TIME_WAIT) slot->owner = 0;
             else { slot->used = false; continue; }
@@ -389,6 +392,7 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
             slot->peer_port = p->source_port;
             aether_tcp_listen(&slot->stream, initial_sequence(slot->local, slot->peer,
                                                                slot->local_port, slot->peer_port, now));
+            (void)aether_tcp_set_local_mtu(&slot->stream, routers->mtu);
         } else if (slot->peer_port != p->source_port || !equal(slot->local, p->destination, 16) ||
                    !equal(slot->peer, p->source, 16)) continue;
         aether_tcp_input(&slot->stream, p, now);

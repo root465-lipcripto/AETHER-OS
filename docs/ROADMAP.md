@@ -207,6 +207,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add an optional bounded positive DNS cache with TTL expiry and per-server keys.
 - [x] Retry truncated DNS replies over TCP with length framing and bounded message storage.
 - [x] Let the IPv6 service sleep for up to 100 ms between protocol work while MSI-X RX wakes it immediately; retain one-tick fallback on legacy or non-MSI-X devices.
+- [x] Derive TCP's local MSS from the validated IPv6 interface MTU, reserve room for negotiated TCP options, and re-segment retransmissions after MTU changes; verify 1280- and 1500-byte configurations on the host and through BIOS/UEFI QEMU peers.
 - [x] Implement bounded TCP over IPv6 with active and passive handshakes, retransmission, flow control and close. Verify both firmware paths against an independent peer.
 - [x] Generate TCP initial sequence numbers in the service using a hardware-generated key.
 - [x] Retain released TIME-WAIT connections in a separate bounded table.

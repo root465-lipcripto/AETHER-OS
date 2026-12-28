@@ -167,6 +167,32 @@ static void test_persist(void) {
     p.window = 2048; aether_tcp_input(&s, &p, now);
     assert(s.peer_window == 2048 && s.probe_interval == 100);
 }
+static void test_advertised_mtu(void) {
+    static struct aether_tcp_stream s;
+    static uint8_t data[4096];
+    struct aether_tcp_segment out, p;
+
+    aether_tcp_open(&s, 100);
+    assert(aether_tcp_set_local_mtu(&s, 1500));
+    assert(!aether_tcp_set_local_mtu(&s, 1279) && !aether_tcp_set_local_mtu(&s, 1501));
+    assert(aether_tcp_poll(&s, 0, &out) && out.mss == 1440);
+    p = input(999, 101, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
+    p.mss = 1440; p.sack_permitted = true; p.timestamp_present = true;
+    aether_tcp_input(&s, &p, 1);
+    assert(aether_tcp_poll(&s, 1, &out));
+    s.cwnd = 4000;
+    assert(aether_tcp_set_local_mtu(&s, 1500) && s.cwnd == 4000);
+    assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
+    assert(aether_tcp_poll(&s, 2, &out) && out.length == 1404);
+    assert(aether_tcp_set_local_mtu(&s, 1280));
+    assert(aether_tcp_poll(&s, s.data_timer + s.rto, &out) && out.length == 1184);
+
+    aether_tcp_listen(&s, 0);
+    assert(aether_tcp_set_local_mtu(&s, 1280));
+    p = input(500, 0, AETHER_TCP_SYN, 0); p.mss = 1440;
+    aether_tcp_input(&s, &p, 1);
+    assert(aether_tcp_poll(&s, 1, &out) && out.mss == 1220);
+}
 static void test_sack(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -609,6 +635,7 @@ int main(void) {
     test_urgent_send();
     test_congestion();
     test_persist();
+    test_advertised_mtu();
     test_sack();
     test_sack_discontiguous_loss();
     test_sack_nextseg_fallback_and_rescue();

@@ -485,9 +485,13 @@ data, with the most recently received range first. The sender records
 selectively acknowledged bytes until a cumulative ACK releases them.
 During fast recovery it can retransmit a later hole while skipping
 acknowledged ranges. A retransmission timeout clears this record so that
-data discarded by the receiver can be sent again. With SACK enabled, data
-segments reserve 36 bytes for the largest padded SACK option to keep IPv6
-packets within 1280 bytes. See
+data discarded by the receiver can be sent again. The service selects a local
+IPv6 MTU from 1280 through 1500 bytes, defaulting to 1500 before Router
+Advertisement configuration. TCP advertises `MTU - 60` as its local MSS,
+capped at 1440 bytes; data segmentation reserves room for negotiated SACK and
+timestamp options so packets stay within that MTU. A path MTU learned from
+ICMPv6 Packet Too Big is not implemented, so this bound is not tracked per
+destination. See
 [RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018) and
 [RFC 6675](https://datatracker.ietf.org/doc/html/rfc6675). Loss detection
 uses a bounded byte scoreboard and the RFC 6675 loss threshold: more than
