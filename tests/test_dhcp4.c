@@ -134,6 +134,26 @@ int main(void) {
     CHECK(!aether_dhcp4_client_receive(&client, mac, message, length, 10, 1));
     CHECK(client.phase == AETHER_DHCP4_DISCOVERING);
 
-    puts("DHCPv4 encoding, validation, lease timers and transitions passed");
+    aether_dhcp4_start(&client, 0xabcddcba, 0);
+    CHECK(aether_dhcp4_client_tick(&client, mac, 0, 0x123, message, sizeof(message)) > 0);
+    length = response(message, 2, 0xabcddcba, mac, address, server, true);
+    CHECK(aether_dhcp4_client_receive(&client, mac, message, length, 0x123, 1));
+    CHECK(aether_dhcp4_client_tick(&client, mac, 1, 0x123, message, sizeof(message)) > 0);
+    length = response(message, 5, 0xabcddcba, mac, address, server, true);
+    CHECK(aether_dhcp4_client_receive(&client, mac, message, length, 0x123, 2));
+    aether_dhcp4_client_decline(&client, 10);
+    CHECK(client.phase == AETHER_DHCP4_DECLINING);
+    length = aether_dhcp4_client_tick(&client, mac, 10, 0xface0001, message, sizeof(message));
+    CHECK(length == AETHER_DHCP4_MESSAGE_MAX && message[10] == 0x80);
+    CHECK(option_value(message, 53, value, &size) && size == 1 && value[0] == 4);
+    CHECK(option_value(message, 50, value, &size) && size == 4 && value[3] == address[3]);
+    CHECK(option_value(message, 54, value, &size) && size == 4 && value[3] == server[3]);
+    CHECK(aether_dhcp4_client_tick(&client, mac, 1009, 0xface0001, message, sizeof(message)) == 0);
+    length = aether_dhcp4_client_tick(&client, mac, 1010, 0xface0001, message, sizeof(message));
+    CHECK(length == AETHER_DHCP4_MESSAGE_MAX && client.phase == AETHER_DHCP4_DISCOVERING);
+    CHECK(client.transaction_id == 0xface0001);
+    CHECK(option_value(message, 53, value, &size) && value[0] == 1);
+
+    puts("DHCPv4 encoding, validation, lease timers, conflict decline and reacquisition passed");
     return 0;
 }

@@ -538,8 +538,10 @@ int aether_main(void) {
         }
         struct aether_arp_packet arp_packet;
         if (aether_arp_parse(frame, frame_length, &arp_packet)) {
-            if (aether_ipv4_acd_receive(&ipv4_acd, mac, &arp_packet))
+            if (aether_ipv4_acd_receive(&ipv4_acd, mac, &arp_packet)) {
                 aether_write("AETHER DHCP4 ADDRESS CONFLICT\n", sizeof("AETHER DHCP4 ADDRESS CONFLICT\n") - 1);
+                aether_dhcp4_client_decline(&dhcp4, now);
+            }
             continue;
         }
         size_t reassembled_length = 0;

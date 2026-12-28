@@ -23,9 +23,9 @@ present. `make dhcp4-test` covers these cases and malformed input. The
 `ipv6-control` network service sends and receives DHCPv4 over the IPv4 UDP
 codec and the raw VirtIO-net interface. After an ACK it runs three ARP address
 probes, waits two seconds, and sends an ARP announcement before reporting the
-lease ready. A detected conflict blocks that address, but DHCPDECLINE and
-automatic reacquisition are not implemented yet. Normal IPv4 routing and UDP
-endpoints remain open; no DHCPv4 QEMU interoperability claim is made yet.
+lease ready. A detected conflict sends DHCPDECLINE and starts a new discovery
+after a ten-second cooldown. Normal IPv4 routing and UDP endpoints remain open;
+no DHCPv4 QEMU interoperability claim is made yet.
 `make dhcp4-qemu-test` scripts the Discover/Offer/Request/Ack exchange and T1
 renewal in BIOS and UEFI QEMU. DHCP message behavior follows
 [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).

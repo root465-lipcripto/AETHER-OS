@@ -27,7 +27,8 @@ enum aether_dhcp4_phase {
     AETHER_DHCP4_REQUESTING,
     AETHER_DHCP4_BOUND,
     AETHER_DHCP4_RENEWING,
-    AETHER_DHCP4_REBINDING
+    AETHER_DHCP4_REBINDING,
+    AETHER_DHCP4_DECLINING
 };
 
 struct aether_dhcp4_client {
@@ -46,6 +47,9 @@ struct aether_dhcp4_client {
 
 void aether_dhcp4_start(struct aether_dhcp4_client *client, uint32_t transaction_id,
                         uint64_t now);
+/* Rejects the current offered address and schedules a fresh discovery after
+ * the RFC-required cooldown. The caller must have detected an address conflict. */
+void aether_dhcp4_client_decline(struct aether_dhcp4_client *client, uint64_t now);
 /* Emits one due DHCP message, or zero while waiting. A fresh transaction ID
  * is consumed when entering renewal, rebinding or restarting after expiry. */
 size_t aether_dhcp4_client_tick(struct aether_dhcp4_client *client,

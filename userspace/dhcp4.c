@@ -6,6 +6,7 @@ enum {
     DHCP4_DISCOVER = 1,
     DHCP4_OFFER = 2,
     DHCP4_REQUEST = 3,
+    DHCP4_DECLINE = 4,
     DHCP4_ACK = 5,
     DHCP4_NAK = 6,
     OPT_PAD = 0,
@@ -100,7 +101,8 @@ static size_t build_request(const struct aether_dhcp4_client *client, const uint
     write16(out + 8, elapsed > UINT16_MAX ? UINT16_MAX : (uint16_t)elapsed);
     bool broadcast = client->phase == AETHER_DHCP4_DISCOVERING ||
                      client->phase == AETHER_DHCP4_REQUESTING ||
-                     client->phase == AETHER_DHCP4_REBINDING;
+                     client->phase == AETHER_DHCP4_REBINDING ||
+                     client->phase == AETHER_DHCP4_DECLINING;
     if (broadcast) write16(out + 10, 0x8000);
     if (client->phase == AETHER_DHCP4_RENEWING || client->phase == AETHER_DHCP4_REBINDING)
         copy(out + 12, client->config.address, 4);
@@ -108,13 +110,13 @@ static size_t build_request(const struct aether_dhcp4_client *client, const uint
     out[236] = 99; out[237] = 130; out[238] = 83; out[239] = 99;
 
     size_t offset = DHCP_OPTIONS_OFFSET;
-    uint8_t message_type = client->phase == AETHER_DHCP4_DISCOVERING
-        ? DHCP4_DISCOVER : DHCP4_REQUEST;
+    uint8_t message_type = client->phase == AETHER_DHCP4_DISCOVERING ? DHCP4_DISCOVER :
+        client->phase == AETHER_DHCP4_DECLINING ? DHCP4_DECLINE : DHCP4_REQUEST;
     if (!append_option(out, capacity, &offset, OPT_MESSAGE_TYPE, &message_type, 1)) return 0;
     uint8_t client_id[7] = {1};
     copy(client_id + 1, mac, 6);
     if (!append_option(out, capacity, &offset, OPT_CLIENT_ID, client_id, sizeof(client_id))) return 0;
-    if (client->phase == AETHER_DHCP4_REQUESTING) {
+    if (client->phase == AETHER_DHCP4_REQUESTING || client->phase == AETHER_DHCP4_DECLINING) {
         if (!append_option(out, capacity, &offset, OPT_REQUESTED_IP,
                            client->offer.address, 4) ||
             !append_option(out, capacity, &offset, OPT_SERVER_ID,
@@ -241,6 +243,17 @@ void aether_dhcp4_start(struct aether_dhcp4_client *client, uint32_t xid, uint64
     begin_exchange(client, now);
 }
 
+void aether_dhcp4_client_decline(struct aether_dhcp4_client *client, uint64_t now) {
+    if (!client || (client->phase != AETHER_DHCP4_BOUND &&
+                    client->phase != AETHER_DHCP4_RENEWING &&
+                    client->phase != AETHER_DHCP4_REBINDING)) return;
+    client->phase = AETHER_DHCP4_DECLINING;
+    client->exchange_started = now;
+    client->next_transmission = now;
+    client->transmissions = 0;
+    client->retransmission_ticks = 0;
+}
+
 static void set_lease_times(struct aether_dhcp4_client *client, uint64_t now) {
     uint64_t duration = (uint64_t)client->config.lease_seconds * AETHER_DHCP4_TICKS_PER_SECOND;
     client->lease_expires = now + duration;
@@ -253,6 +266,11 @@ size_t aether_dhcp4_client_tick(struct aether_dhcp4_client *client,
                                 uint32_t next_xid,
                                 uint8_t *message, size_t capacity) {
     if (!client || !mac || !message || client->phase == AETHER_DHCP4_IDLE) return 0;
+    if (client->phase == AETHER_DHCP4_DECLINING && client->transmissions &&
+        now >= client->next_transmission) {
+        if (next_xid == client->transaction_id) ++next_xid;
+        aether_dhcp4_start(client, next_xid, now);
+    }
     if ((client->phase == AETHER_DHCP4_BOUND || client->phase == AETHER_DHCP4_RENEWING ||
          client->phase == AETHER_DHCP4_REBINDING) && now >= client->lease_expires) {
         if (next_xid == client->transaction_id) ++next_xid;
@@ -279,6 +297,11 @@ size_t aether_dhcp4_client_tick(struct aether_dhcp4_client *client,
     if (!length) return 0;
     uint32_t delay = client->retransmission_ticks ? client->retransmission_ticks : 100;
     client->next_transmission = now + delay;
+    if (client->phase == AETHER_DHCP4_DECLINING) {
+        client->next_transmission = now + 10u * AETHER_DHCP4_TICKS_PER_SECOND;
+        client->transmissions = 1;
+        return length;
+    }
     if (delay < 6400) {
         delay *= 2;
         client->retransmission_ticks = delay > 6400 ? 6400 : delay;
