@@ -227,7 +227,7 @@ static void test_sack(void) {
 }
 static void test_sack_discontiguous_loss(void) {
     static struct aether_tcp_stream s;
-    struct aether_tcp_segment p = input(500, 100, AETHER_TCP_ACK, 0);
+    struct aether_tcp_segment p = input(500, 100, AETHER_TCP_ACK, 0), out;
     aether_tcp_listen(&s, 0);
     s.state = AETHER_TCP_ESTABLISHED;
     s.snd_una = 100; s.snd_nxt = 120; s.rcv_nxt = 500;
@@ -252,7 +252,10 @@ static void test_sack_discontiguous_loss(void) {
     p.sacks[2] = (struct aether_tcp_sack){113, 114};
     p.window = 1024;
     aether_tcp_input(&s, &p, 1);
-    assert(s.duplicate_acks == 1 && s.fast_recovery && s.retransmit);
+    assert(s.duplicate_acks == 1 && s.fast_recovery && s.retransmit && s.pipe == 12 && s.cwnd == 200 &&
+           s.high_rxt == 99 && s.recover == 120);
+    assert(aether_tcp_poll(&s, 2, &out) && out.sequence == 100 && out.length == 4 &&
+           s.high_rxt == 103 && s.pipe == 16);
 }
 static void test_window_scaling(void) {
     static struct aether_tcp_stream s;

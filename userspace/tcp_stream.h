@@ -26,6 +26,7 @@ struct aether_tcp_sent {
 struct aether_tcp_stream {
     enum aether_tcp_state state;
     uint32_t snd_una, snd_nxt, rcv_nxt, flight_seq, snd_wl1, snd_wl2, urgent_mark, urgent_send_mark;
+    uint32_t high_rxt, rescue_rxt, pipe;
     uint32_t rto, srtt, rttvar;
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint64_t data_timer, last_data_sent;

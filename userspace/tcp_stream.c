@@ -22,6 +22,7 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->probe_interval = INITIAL_RTO;
     s->cwnd = 2u * AETHER_TCP_IPV6_MSS; s->ssthresh = AETHER_TCP_TX_CAPACITY;
     s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
+    s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
     s->fast_recovery = s->retransmit = s->have_sent_data = false;
     s->peer_sack = s->have_recent = s->dsack_pending = false; s->recent_received = 0;
     s->dsack_left = s->dsack_right = 0;
@@ -116,6 +117,26 @@ static bool segment_sack_lost(const struct aether_tcp_stream *s,
     }
     return above > (TCP_DUP_THRESH - 1u) * s->peer_mss || runs >= TCP_DUP_THRESH;
 }
+/* RFC 6675 SetPipe. The reverse walk keeps the count and run total for
+   SACKed octets strictly above the current sequence number. */
+static uint32_t sack_pipe(const struct aether_tcp_stream *s) {
+    uint32_t pipe = 0, sacked_above = 0, sack_runs_above = 0;
+    bool higher_is_sacked = false;
+    for (uint32_t i = s->tx_offset; i-- > 0;) {
+        bool lost = sacked_above > (TCP_DUP_THRESH - 1u) * s->peer_mss ||
+                    sack_runs_above >= TCP_DUP_THRESH;
+        bool sacked = is_sacked(s, s->snd_una + i);
+        if (!sacked) {
+            if (!lost) ++pipe;
+            if (!after(s->snd_una + i, s->high_rxt)) ++pipe;
+        } else {
+            ++sacked_above;
+            if (!higher_is_sacked) ++sack_runs_above;
+        }
+        higher_is_sacked = sacked;
+    }
+    return pipe;
+}
 static bool sack_lost(const struct aether_tcp_stream *s) {
     if (!s->peer_sack) return false;
     for (unsigned i = 0; i < s->sent_count; ++i)
@@ -185,6 +206,10 @@ static void acknowledge_data(struct aether_tcp_stream *s, uint32_t amount, uint6
     if (s->fast_recovery) {
         if (!after(s->recover, s->snd_una)) {
             s->fast_recovery = false; s->cwnd = s->ssthresh;
+            s->pipe = 0;
+        } else if (s->peer_sack) {
+            s->pipe = sack_pipe(s);
+            s->retransmit = s->pipe < s->cwnd && sack_lost(s);
         } else {
             s->cwnd = minimum(AETHER_TCP_TX_CAPACITY,
                 maximum(s->ssthresh, s->cwnd > amount ? s->cwnd - amount : 0) + s->peer_mss);
@@ -224,11 +249,22 @@ static void duplicate_ack(struct aether_tcp_stream *s) {
     bool first_lost = s->peer_sack && segment_sack_lost(s, &s->segments[0]);
     if (!s->fast_recovery && (s->duplicate_acks >= TCP_DUP_THRESH || first_lost)) {
         congestion_loss(s);
-        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
+        s->cwnd = s->peer_sack ? s->ssthresh :
+            minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
         s->recover = s->snd_nxt; s->fast_recovery = true; s->retransmit = true;
-    } else if (s->duplicate_acks > 3 && s->fast_recovery) {
-        s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + s->peer_mss);
-        if (sack_lost(s)) s->retransmit = true;
+        if (s->peer_sack) {
+            s->high_rxt = s->snd_una - 1;
+            s->rescue_rxt = s->high_rxt;
+            s->pipe = sack_pipe(s);
+        }
+    } else if (s->fast_recovery) {
+        if (s->peer_sack) {
+            s->pipe = sack_pipe(s);
+            s->retransmit = s->pipe < s->cwnd && sack_lost(s);
+        } else if (s->duplicate_acks > 3) {
+            s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->cwnd + s->peer_mss);
+            if (sack_lost(s)) s->retransmit = true;
+        }
     }
 }
 static void peer_options(struct aether_tcp_stream *s, const struct aether_tcp_segment *p, uint64_t now) {
@@ -583,14 +619,15 @@ void aether_tcp_expire(struct aether_tcp_stream *s, uint64_t now) {
         s->state = AETHER_TCP_FAILED;
 }
 static uint16_t sendable(const struct aether_tcp_stream *s) {
+    uint32_t in_flight = s->fast_recovery && s->peer_sack ? s->pipe : s->tx_offset;
     if (s->sent_count >= AETHER_TCP_MAX_FLIGHT || s->tx_offset >= s->tx_length ||
-        s->tx_offset >= s->cwnd || s->tx_offset >= s->peer_window) return 0;
+        in_flight >= s->cwnd || s->tx_offset >= s->peer_window) return 0;
     uint32_t count = minimum(s->tx_length - s->tx_offset, s->peer_mss);
     /* Reserve room for the largest padded SACK option on later retransmits.
        This keeps IPv6 packets within the 1280-byte minimum MTU. */
     if (s->peer_sack) count = minimum(count, AETHER_TCP_IPV6_MSS - 36u);
     else if (s->timestamps) count = minimum(count, AETHER_TCP_IPV6_MSS - 12u);
-    count = minimum(count, s->cwnd - s->tx_offset);
+    count = minimum(count, s->cwnd - in_flight);
     return (uint16_t)minimum(count, s->peer_window - s->tx_offset);
 }
 bool aether_tcp_ready(const struct aether_tcp_stream *s, uint64_t now) {
@@ -656,6 +693,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 ++s->data_retries;
                 congestion_loss(s); s->cwnd = s->peer_mss;
                 s->fast_recovery = false; s->duplicate_acks = 0;
+                s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
                 clear_sacks(s);
                 s->rto = s->rto > MAX_RTO / 2 ? MAX_RTO : s->rto * 2;
             }
@@ -665,6 +703,11 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
             out->sequence = s->snd_una + offset; out->length = length; out->payload = s->tx + offset;
             seg->retransmitted = true;
             s->retransmit = false;
+            if (s->peer_sack && s->fast_recovery) {
+                uint32_t last = out->sequence + length - 1u;
+                if (after(last, s->high_rxt)) s->high_rxt = last;
+                s->pipe = sack_pipe(s);
+            }
             if (!offset) s->data_timer = now;
             data = true;
         } else {
@@ -676,6 +719,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 if (!s->tx_offset) s->data_timer = now;
                 for (unsigned i = 0; i < count; ++i) mark_sacked(s, s->snd_nxt + i, false);
                 s->tx_offset += count; s->snd_nxt += count; data = true;
+                if (s->fast_recovery && s->peer_sack) s->pipe += count;
             }
         }
         if (data) {
