@@ -432,6 +432,29 @@ def test_dhcp6_exchange(connection: socket.socket) -> None:
     check_dad_probe(connection, str(ipaddress.IPv6Address(address)))
 
 
+def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: bytes,
+                         guest_mac: bytes, guest_ip: bytes, server_ip: bytes) -> bool:
+    if len(frame) >= 42 and frame[12:14] == b"\x08\x06" and frame[20:22] == b"\x00\x01" and \
+            frame[38:42] == server_ip:
+        arp = (b"\x00\x01\x08\x00\x06\x04\x00\x02" + peer_mac + server_ip +
+               frame[22:28] + frame[28:32])
+        frame_write(connection, frame[6:12] + peer_mac + b"\x08\x06" + arp)
+        return False
+    if len(frame) >= 42 and frame[12:14] == b"\x08\x00" and frame[23] == 17 and \
+            struct.unpack_from("!HH", frame, 34) == (9000, 9001):
+        ip_length = struct.unpack_from("!H", frame, 16)[0]
+        udp_length = struct.unpack_from("!H", frame, 38)[0]
+        if frame[26:30] != guest_ip or frame[30:34] != server_ip or ip_length != 20 + udp_length or \
+                udp_length < 12 or 14 + ip_length > len(frame) or checksum(frame[14:34]) != 0 or checksum(
+                frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
+                frame[34:34 + udp_length]) != 0 or frame[42:34 + udp_length] != b"PING":
+            raise RuntimeError("guest IPv4 UDP request failed checksum or payload validation")
+        frame_write(connection, ipv4_udp_frame(server_ip, guest_ip, peer_mac, guest_mac,
+                                               9001, 9000, b"PONG"))
+        return True
+    return False
+
+
 def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray,
                         ipv4_udp: bool = False) -> None:
@@ -443,22 +466,7 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
 
     def answer_ipv4_peer(frame: bytes) -> None:
         nonlocal udp_client_pass
-        if len(frame) >= 42 and frame[12:14] == b"\x08\x06" and frame[20:22] == b"\x00\x01" and \
-                frame[38:42] == server:
-            arp = (b"\x00\x01\x08\x00\x06\x04\x00\x02" + peer_mac + server +
-                   frame[22:28] + frame[28:32])
-            frame_write(connection, frame[6:12] + peer_mac + b"\x08\x06" + arp)
-            return
-        if len(frame) >= 42 and frame[12:14] == b"\x08\x00" and frame[23] == 17 and \
-                struct.unpack_from("!HH", frame, 34) == (9000, 9001):
-            udp_length = struct.unpack_from("!H", frame, 38)[0]
-            if checksum(frame[14:34]) != 0 or checksum(
-                    frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
-                    frame[34:34 + udp_length]) != 0 or frame[42:34 + udp_length] != b"PING":
-                raise RuntimeError("guest IPv4 UDP request failed checksum or payload validation")
-            frame_write(connection, ipv4_udp_frame(server, address, peer_mac, MAC,
-                                                   9001, 9000, b"PONG"))
-            udp_client_pass = True
+        udp_client_pass |= answer_ipv4_udp_peer(connection, frame, peer_mac, MAC, address, server)
 
     def read_request(timeout: float = 6) -> tuple[bytes, dict[int, list[bytes]]]:
         frame = frame_read(connection, timeout, include_dhcp4=True,
