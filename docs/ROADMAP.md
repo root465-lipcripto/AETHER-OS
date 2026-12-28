@@ -119,6 +119,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 - [x] Cache the bounded root directory and inode table after mount. Publish cache changes only after journal completion and rebuild after recovery.
 - [x] Support hierarchical AFS paths, journaled directory creation, file writes, file moves and deletion of empty directories. Verify BIOS and UEFI recovery and expose navigation in Files.
+- [x] Batch contiguous file reads into up to four AFS blocks per VirtIO request while retaining single-block read-ahead; verify maximum-size and unaligned reads with counted host I/O and the 9,000-byte file in BIOS QEMU.
 - [x] Suspend individual tasks during AFS data and journal writes and flushes. Preserve ordered publication and complete a prepared transaction after its caller exits.
 - [x] Specify AFS v1 on-disk layout before kernel writes; document that it is an initial, not yet frozen format.
 - [x] Implement host-side image formatting, inspection, and corruption tests before kernel writes are enabled.

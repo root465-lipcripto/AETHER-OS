@@ -22,6 +22,7 @@ static const uint8_t directory_magic[4] = {'A','D','I','R'};
 static const uint8_t journal_magic[8] = {'A','F','S','J','N','L','1',0};
 static uint8_t superblock[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t scratch[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+static uint8_t file_read_batch[4u * AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t directory_copy[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t path_directory[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
 static uint8_t mutation_directories[3][AFS_BLOCK_SIZE] __attribute__((aligned(16)));
@@ -1880,19 +1881,29 @@ bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
         uint64_t file_offset = offset + copied;
         uint64_t block_index = file_offset / AFS_BLOCK_SIZE;
         uint32_t within_block = (uint32_t)(file_offset % AFS_BLOCK_SIZE);
-        if (block_index >= extent_blocks ||
-            !read_fs_block(extent_start + block_index, scratch)) return false;
-        /* The next block is read into driver-owned memory. Writes and flushes
-           invalidate the cache before changing disk contents. */
-        if (block_index + 1u < extent_blocks &&
+        if (block_index >= extent_blocks) return false;
+        uint64_t needed = ((uint64_t)within_block + wanted - copied +
+                           AFS_BLOCK_SIZE - 1u) / AFS_BLOCK_SIZE;
+        uint64_t available = extent_blocks - block_index;
+        uint32_t batch_blocks = (uint32_t)(needed < 4u ? needed : 4u);
+        if (batch_blocks > available) batch_blocks = (uint32_t)available;
+        if (!batch_blocks ||
+            !aether_block_read_sectors((extent_start + block_index) *
+                                       AFS_SECTORS_PER_BLOCK,
+                                       file_read_batch,
+                                       (size_t)batch_blocks * AFS_SECTORS_PER_BLOCK))
+            return false;
+        /* One-block reads can overlap the following block through the
+           driver's read-ahead cache. Multi-block requests already include it. */
+        if (batch_blocks == 1u && block_index + 1u < extent_blocks &&
             block_index + 1u <= (size - 1u) / AFS_BLOCK_SIZE)
             (void)aether_block_prefetch(
                 (extent_start + block_index + 1u) * AFS_SECTORS_PER_BLOCK,
                 AFS_SECTORS_PER_BLOCK);
-        uint32_t chunk = AFS_BLOCK_SIZE - within_block;
+        uint32_t chunk = batch_blocks * AFS_BLOCK_SIZE - within_block;
         if (chunk > wanted - copied) chunk = wanted - copied;
         for (uint32_t i = 0; i < chunk; ++i)
-            out[copied + i] = scratch[within_block + i];
+            out[copied + i] = file_read_batch[within_block + i];
         copied += chunk;
     }
     *bytes_read_out = copied;
@@ -1901,7 +1912,7 @@ bool aether_afs_file_read(const struct aether_afs_file *file, uint64_t offset,
 
 bool aether_afs_file_selftest(void) {
     static const char expected_name[] = "payload.bin";
-    static uint8_t buffer[AFS_BLOCK_SIZE] __attribute__((aligned(16)));
+    static uint8_t buffer[4u * AFS_BLOCK_SIZE] __attribute__((aligned(16)));
     struct aether_afs_file file;
     if (!aether_afs_file_lookup(expected_name, &file) || file.size != 9000 ||
         aether_afs_file_lookup("missing.bin", &file)) return false;

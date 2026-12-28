@@ -890,3 +890,16 @@ Legacy and Modern QEMU block interfaces passed this check. The full recovery
 matrix passed for Legacy, Transitional and Modern devices under BIOS and UEFI;
 `make test` also passed. AFS still uses one 4 KiB block per request, and physical
 storage remains untested.
+
+AFS file reads now combine up to four adjacent 4 KiB blocks in a single
+request, both in synchronous kernel reads and task-local asynchronous ring-3
+reads. Short one-block reads retain the driver's existing read-ahead path.
+`make afs-test` verifies that a 32 KiB read takes two 32-sector requests and
+that an unaligned range uses the exact 24-sector request. BIOS QEMU's 9,000-byte
+AFS file self-test passed through the batched path. The storage-write suite
+passed all 28 normal, delayed and error configurations across BIOS/UEFI,
+Legacy/Modern, and one/four CPUs; the 8,193-byte ring-3 read-back and persistence
+checks passed. `make virtio-prefetch-qemu-test` passed its BIOS/UEFI mode and
+fallback checks. The full `afs-mount-test` still stalls later in its combined
+AEX scheduler test, after the AFS read marker; that stall also occurs with the
+previous single-block AFS read path and remains open. No physical disk was used.

@@ -1320,11 +1320,13 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
         if (result < 0)
             return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
         if (result > 0) {
-            uint64_t block = (read->offset + read->progress) / 4096u;
+            uint64_t position = read->offset + read->progress;
+            uint64_t last_block = (position + read->chunk - 1u) / 4096u;
+            bool one_block = read->within + read->chunk <= 4096u;
             read->progress += read->chunk;
             read->submitted = false;
-            if (block < (read->file_size - 1u) / 4096u)
-                (void)aether_block_prefetch((read->extent + block + 1u) * 8u, 8);
+            if (one_block && last_block < (read->file_size - 1u) / 4096u)
+                (void)aether_block_prefetch((read->extent + last_block + 1u) * 8u, 8);
             aether_task_storage_ready();
             if (read->progress == read->total)
                 return storage_finish(task, frame, read->total);
@@ -1333,11 +1335,12 @@ static struct aether_exception_frame *storage_read_resume(struct task_control *t
     if (!read->submitted) {
         uint64_t position = read->offset + read->progress;
         read->within = (uint32_t)(position % 4096u);
-        read->chunk = 4096u - read->within;
+        read->chunk = 4u * 4096u - read->within;
         if (read->chunk > read->total - read->progress)
             read->chunk = read->total - read->progress;
         uint64_t sector = (read->extent + position / 4096u) * 8u;
-        int result = aether_block_async_start(task->handle, sector, 8);
+        size_t sectors = ((size_t)read->within + read->chunk + 4095u) / 4096u * 8u;
+        int result = aether_block_async_start(task->handle, sector, sectors);
         if (result < 0)
             return storage_finish(task, frame, -(int64_t)AETHER_SYSERR_EIO);
         read->submitted = result > 0;

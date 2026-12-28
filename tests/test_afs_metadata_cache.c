@@ -6,6 +6,7 @@
 
 static FILE *disk;
 static uint64_t sectors, reads, writes;
+static size_t largest_read;
 static int fail_read;
 
 uint64_t aether_block_sector_count(void) { return sectors; }
@@ -15,6 +16,7 @@ bool aether_block_recover(void) { return true; }
 
 bool aether_block_read_sectors(uint64_t sector, void *buffer, size_t count) {
     ++reads;
+    if (count > largest_read) largest_read = count;
     if (fail_read || sector > sectors || count > sectors - sector) return false;
     return fseek(disk, (long)(sector * 512), SEEK_SET) == 0 &&
         fread(buffer, 512, count, disk) == count;
@@ -59,6 +61,24 @@ int main(int argc, char **argv) {
     check_file("file00", "");
     check_file("file35", "");
     assert(reads == before);
+    struct aether_afs_file bulk;
+    static uint8_t bulk_data[32768];
+    assert(aether_afs_file_lookup("bulk", &bulk) && bulk.size == sizeof(bulk_data));
+    largest_read = 0;
+    before = reads;
+    uint32_t actual = 0;
+    assert(aether_afs_file_read(&bulk, 0, bulk_data, sizeof(bulk_data), &actual));
+    assert(actual == sizeof(bulk_data) && reads == before + 2 && largest_read == 32);
+    for (size_t i = 0; i < sizeof(bulk_data); ++i)
+        assert(bulk_data[i] == (uint8_t)(i * 17u + 31u));
+    uint8_t unaligned[8192];
+    largest_read = 0;
+    before = reads;
+    assert(aether_afs_file_read(&bulk, 4095, unaligned, sizeof(unaligned), &actual));
+    assert(actual == sizeof(unaligned) && reads == before + 1 && largest_read == 24);
+    for (size_t i = 0; i < sizeof(unaligned); ++i)
+        assert(unaligned[i] == (uint8_t)((i + 4095u) * 17u + 31u));
+    before = reads;
     /* Inode 37 is in the second inode-table block. */
     assert(aether_afs_file_write("file35", "first", 5));
     assert(aether_afs_file_write("file34", "second", 6));
@@ -105,6 +125,6 @@ int main(int argc, char **argv) {
     assert(aether_afs_mount());
     check_file("reused", "again");
     assert(fclose(disk) == 0);
-    puts("AFS metadata cache, multi-block inode updates and remount passed");
+    puts("AFS metadata cache, batched file reads, multi-block inode updates and remount passed");
     return 0;
 }
