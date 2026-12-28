@@ -25,11 +25,76 @@ struct pending_reply {
 };
 static struct pending_reply replies[AETHER_SERVICE_MAX];
 static size_t service_count, log_length;
+static int64_t iid_secret_error_code;
 static char config[AETHER_SERVICE_CONFIG_MAX + 1u], log_data[LOG_MAX + 256u];
 static const char config_name[] = "supervisor.cfg", log_name[] = "supervisor.log";
 static const char acl_name[] = "supervisor.acl";
+static const char iid_secret_name[] = "ipv6-iid.key";
+#define IID_SECRET_SIZE 32u
 
 static size_t length(const char *s) { size_t n = 0; while (s[n]) ++n; return n; }
+static bool equal(const char *left, const char *right) {
+    size_t i = 0;
+    while (left[i] && left[i] == right[i]) ++i;
+    return left[i] == right[i];
+}
+static bool all_zero(const uint8_t *bytes, size_t count) {
+    uint8_t aggregate = 0;
+    for (size_t i = 0; i < count; ++i) aggregate |= bytes[i];
+    return aggregate == 0;
+}
+static void clear_secret(uint8_t *bytes, size_t count) {
+    volatile uint8_t *target = bytes;
+    while (count--) *target++ = 0;
+}
+static const char *provision_iid_secret(void) {
+    uint8_t secret[IID_SECRET_SIZE], verify[IID_SECRET_SIZE];
+    int64_t got = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)iid_secret_name,
+        sizeof(iid_secret_name) - 1u, 0, (uintptr_t)secret, sizeof(secret), 0);
+    if (got != (int64_t)sizeof(secret)) {
+        iid_secret_error_code = got;
+        clear_secret(secret, sizeof(secret));
+        return "READ FAILED";
+    }
+    if (!all_zero(secret, sizeof(secret))) {
+        clear_secret(secret, sizeof(secret));
+        return 0;
+    }
+    if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)secret, sizeof(secret)) !=
+            (int64_t)sizeof(secret) || all_zero(secret, sizeof(secret))) {
+        iid_secret_error_code = -AETHER_ENODEV;
+        clear_secret(secret, sizeof(secret));
+        return "RANDOM SOURCE FAILED";
+    }
+    int64_t written = aether_syscall6(AETHER_SYS_AFS_WRITE,
+        (uintptr_t)iid_secret_name, sizeof(iid_secret_name) - 1u,
+        (uintptr_t)secret, sizeof(secret), 0, 0);
+    if (written != (int64_t)sizeof(secret)) {
+        iid_secret_error_code = written;
+        clear_secret(secret, sizeof(secret));
+        return "WRITE FAILED";
+    }
+    got = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)iid_secret_name,
+        sizeof(iid_secret_name) - 1u, 0, (uintptr_t)verify, sizeof(verify), 0);
+    bool valid = got == (int64_t)sizeof(verify);
+    iid_secret_error_code = valid ? 0 : got;
+    uint8_t difference = 0;
+    if (valid) for (size_t i = 0; i < sizeof(secret); ++i)
+        difference |= secret[i] ^ verify[i];
+    clear_secret(secret, sizeof(secret));
+    clear_secret(verify, sizeof(verify));
+    return valid && difference == 0 ? 0 : "READBACK FAILED";
+}
+static bool needs_iid_secret(void) {
+    for (size_t i = 0; i < service_count; ++i)
+        for (uint32_t j = 0; j < services[i].spec.file_cap_count; ++j) {
+            const struct aether_task_file_cap *cap = &services[i].spec.file_caps[j];
+            if (cap->name_length == sizeof(iid_secret_name) - 1u &&
+                equal(cap->name, iid_secret_name) &&
+                (cap->rights & AETHER_TASK_RIGHT_AFS_READ)) return true;
+        }
+    return false;
+}
 static void print(const char *s) {
     size_t n = length(s);
     while (n) {
@@ -86,8 +151,11 @@ static void schedule(struct service *s, uint64_t now, bool failure) {
     s->state = S_RETRY;
 }
 static void start(struct service *s, uint64_t now) {
-    int64_t handle = aether_syscall6(AETHER_SYS_TASK_CREATE_WITH_ARGS,
-        (uintptr_t)s->spec.image, s->spec.image_length, s->spec.rights, 0, 0,
+    uint64_t create = s->spec.file_cap_count
+        ? AETHER_SYS_TASK_CREATE_WITH_CAPS_AND_ARGS : AETHER_SYS_TASK_CREATE_WITH_ARGS;
+    int64_t handle = aether_syscall6(create, (uintptr_t)s->spec.image,
+        s->spec.image_length, s->spec.rights,
+        (uintptr_t)s->spec.file_caps, s->spec.file_cap_count,
         (uintptr_t)&s->spec.args);
     if (handle < 0) {
         s->last = handle; log_event(s->spec.name, "start-failed", handle);
@@ -238,6 +306,16 @@ int aether_main(int argc, char **argv, uint64_t parent) {
         !aether_service_config_parse(config, (size_t)n, specs, AETHER_SERVICE_MAX, &service_count)) {
         print("AETHER SERVICE CONFIG INVALID\n"); return 2;
     }
+    for (size_t i = 0; i < service_count; ++i) services[i].spec = specs[i];
+    bool provision_secret = needs_iid_secret();
+    const char *secret_error = provision_secret ? provision_iid_secret() : 0;
+    if (secret_error) {
+        char error_number[24];
+        (void)number(error_number, iid_secret_error_code);
+        print("AETHER IID SECRET "); print(secret_error); print(" ");
+        print(error_number); print("\n"); return 5;
+    }
+    if (provision_secret) print("AETHER IID SECRET READY\n");
     n = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)acl_name, sizeof(acl_name) - 1u,
                         0, (uintptr_t)config, sizeof(config), 0);
     if (n == -AETHER_ENOENT) n = 0;
@@ -252,7 +330,6 @@ int aether_main(int argc, char **argv, uint64_t parent) {
         print("AETHER SERVICE LOG READ FAILED\n"); return 3;
     }
     for (size_t i = 0; i < service_count; ++i) {
-        services[i].spec = specs[i];
         start(&services[i], ticks());
     }
     print("AETHER SERVICE SUPERVISOR READY\n");

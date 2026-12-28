@@ -15,6 +15,7 @@ TEST_JOURNAL_FAIL="${AETHER_TEST_JOURNAL_FAIL:-0}"
 TEST_JOURNAL_HOLD="${AETHER_TEST_JOURNAL_HOLD:-0}"
 TEST_NVME_FAULT="${AETHER_TEST_NVME_FAULT:-0}"
 TEST_NVME_DELAY="${AETHER_TEST_NVME_DELAY:-0}"
+TEST_NVME_NO_MSIX="${AETHER_TEST_NVME_NO_MSIX:-0}"
 TEST_BIOS_PADDING="${AETHER_TEST_BIOS_PADDING:-0}"
 TEST_BIOS_PADDING_BYTES="${AETHER_TEST_BIOS_PADDING_BYTES:-131072}"
 FORCE_PIC="${AETHER_FORCE_PIC:-0}"
@@ -89,6 +90,9 @@ if [[ "$TEST_NVME_FAULT" != 0 && "$TEST_NVME_FAULT" != 1 && "$TEST_NVME_FAULT" !
 fi
 if [[ "$TEST_NVME_DELAY" != 0 && "$TEST_NVME_DELAY" != 1 ]]; then
 	echo "AETHER_TEST_NVME_DELAY must be 0 or 1" >&2; exit 1
+fi
+if [[ "$TEST_NVME_NO_MSIX" != 0 && "$TEST_NVME_NO_MSIX" != 1 ]]; then
+    echo "AETHER_TEST_NVME_NO_MSIX must be 0 or 1" >&2; exit 1
 fi
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -175,7 +179,8 @@ for source in block nvme gpt bios_boot; do
     gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -mno-red-zone -mcmodel=small -nostdlib -DAETHER_TEST_NVME_FAULT="$TEST_NVME_FAULT" \
-        -DAETHER_TEST_NVME_DELAY="$TEST_NVME_DELAY" -c "$ROOT/kernel/$source.c" \
+        -DAETHER_TEST_NVME_DELAY="$TEST_NVME_DELAY" \
+        -DAETHER_TEST_NVME_NO_MSIX="$TEST_NVME_NO_MSIX" -c "$ROOT/kernel/$source.c" \
         -o "$BUILD/kernel-$source.o"
 done
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \

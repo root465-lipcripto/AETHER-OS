@@ -1,7 +1,13 @@
 #include "nvme.h"
+#include "lapic.h"
 #include "memory.h"
 #include "pci.h"
 #include "vm.h"
+#include "virtio_pci.h"
+
+#ifndef AETHER_TEST_NVME_NO_MSIX
+#define AETHER_TEST_NVME_NO_MSIX 0
+#endif
 
 /* One admin queue, one I/O queue, one outstanding command per queue. */
 #define DEPTH 16u
@@ -30,11 +36,13 @@ struct queue {
     uint8_t phase;
 };
 static struct queue adminq, ioq;
+static struct aether_virtio_pci irq_transport;
 static uintptr_t regs;
 static uint64_t bar_base, bar_size;
 static uint64_t dma, capacity, owner;
 static uint32_t lba_size, nsid;
 static bool ready, quarantined, pending, done, success, reading, read_only;
+static bool irq_active, irq_unavailable;
 static size_t transfer_bytes;
 #if AETHER_TEST_NVME_FAULT != 0
 static unsigned pending_opcode;
@@ -81,6 +89,11 @@ static bool wait_ready(bool expected) {
 /* Do not release any DMA pages until the controller acknowledges disable. */
 static bool disable(void) {
     ready = false;
+    irq_active = false;
+    if (irq_transport.msix_cap) {
+        aether_virtio_pci_msix_mask(&irq_transport);
+        aether_virtio_pci_msix_disable(&irq_transport);
+    }
     if (!regs) return true;
     put32(CC, reg32(CC) & ~1u);
     if (!wait_ready(false)) { quarantined = true; return false; }
@@ -179,6 +192,17 @@ static bool start_controller(void) {
     zero((uint8_t *)(uintptr_t)dma, PAGES * 4096u);
     setup_queue(&adminq, 0, dma, dma + 4096u, db[0], db[1]);
     setup_queue(&ioq, 1, dma + 8192u, dma + 12288u, db[2], db[3]);
+    bool irq_prepared = false;
+#if AETHER_TEST_NVME_NO_MSIX == 1
+    irq_unavailable = true;
+#else
+    uint8_t irq_destination = aether_lapic_id();
+    if (!irq_unavailable && aether_lapic_timer_active() && irq_destination != 0xff) {
+        irq_prepared = aether_virtio_pci_msix_prepare(
+            &irq_transport, &controller, irq_destination, AETHER_NVME_VECTOR);
+        if (!irq_prepared) irq_unavailable = true;
+    }
+#endif
     put32(AQA, (DEPTH - 1u) | ((DEPTH - 1u) << 16));
     put64(ASQ, dma); put64(ACQ, dma + 4096u);
     __asm__ volatile("sfence" ::: "memory");
@@ -228,7 +252,8 @@ static bool start_controller(void) {
     cmd.dw[0] = 0x05; /* Create I/O completion queue, physically contiguous. */
     cmd.dw[6] = (uint32_t)(dma + 12288u);
     cmd.dw[7] = (uint32_t)((dma + 12288u) >> 32);
-    cmd.dw[10] = 1u | ((DEPTH - 1u) << 16); cmd.dw[11] = 1;
+    cmd.dw[10] = 1u | ((DEPTH - 1u) << 16);
+    cmd.dw[11] = 1u | (irq_prepared ? 2u : 0u); /* PC, IEN, IV=0 */
     if (!admin(&cmd)) return false;
     cmd = (struct command){0};
     cmd.dw[0] = 0x01; /* Create I/O submission queue, paired with CQ 1. */
@@ -237,6 +262,13 @@ static bool start_controller(void) {
     cmd.dw[10] = 1u | ((DEPTH - 1u) << 16); cmd.dw[11] = 1u | (1u << 16);
     if (!admin(&cmd)) return false;
     ready = true;
+    if (irq_prepared && aether_virtio_pci_msix_enable(&irq_transport)) {
+        irq_active = true;
+        irq_unavailable = false;
+    } else if (irq_prepared) {
+        aether_virtio_pci_msix_disable(&irq_transport);
+        irq_unavailable = true;
+    }
     if (!bound) {
         bound_controller = controller;
         bound_nsid = nsid; bound_capacity = capacity; bound_lba_size = lba_size;
@@ -301,6 +333,12 @@ uint32_t aether_nvme_lba_size(void) { return ready ? lba_size : 0; }
 const char *aether_nvme_model(void) { return ready ? model : ""; }
 const char *aether_nvme_error(void) { return error ? error : ""; }
 bool aether_nvme_flush_supported(void) { return ready && !read_only; }
+bool aether_nvme_irq_active(void) { return ready && irq_active; }
+bool aether_nvme_handle_irq(void) {
+    if (!aether_nvme_irq_active() || !pending) return false;
+    aether_nvme_poll();
+    return done;
+}
 
 static int begin(uint64_t token, uint64_t sector, size_t count, const void *input,
                  unsigned opcode) {

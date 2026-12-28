@@ -87,7 +87,9 @@ enum aether_http_result aether_https_get_ipv6(uint64_t service, const uint8_t ad
         if (parsed==AETHER_HTTP_LIMIT) status=AETHER_HTTP_TOO_LARGE;
         else if (parsed==AETHER_HTTP_INVALID) status=AETHER_HTTP_BAD_RESPONSE;
         else {
-            response->status=parser.status; response->length=parser.length; status=AETHER_HTTP_OK;
+            response->status=parser.status; response->length=parser.length;
+            for (size_t i=0; i<sizeof(response->location); ++i) response->location[i]=parser.location[i];
+            status=AETHER_HTTP_OK;
         }
         break;
     }

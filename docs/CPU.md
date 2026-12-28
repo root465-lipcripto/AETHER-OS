@@ -35,13 +35,21 @@ mode, invariant TSC, AMD SVM, AVX, RDSEED and PSE.
 Run `make cpu-test` for synthetic AMD and Intel CPUID fixtures, missing
 features, malformed topology and fallback. Run `make cpu-qemu-test` for
 BIOS and UEFI boots with EPYC-v4 and Nehalem CPU models and a BIOS boot
-without NX. The QEMU tests check the actual reported vendor, family,
-baseline and topology.
+without NX. On an AMD Linux host with KVM, `make host-kvm-test` checks that
+BIOS and UEFI boots receive the host's brand, family, model and stepping and
+bring four virtual CPUs online. It enables `topoext` and configures a
+two-core/two-thread guest topology to exercise the AMD leaf decoder. QEMU
+generates those guest topology values; they are not a physical core map.
+These QEMU tests check the reported vendor, family, baseline and topology.
+On 2026-12-27, the host-KVM test passed BIOS and UEFI on an AMD Ryzen Z2 A
+(family 23, model 144, stepping 2), with four virtual CPUs and AMD
+TopologyExtensions enabled.
 
-The tested QEMU TCG build does not expose AMD TopologyExtensions. Its EPYC
-runs exercise the standard extended topology fallback. The AMD-specific
-leaf is covered by the synthetic fixture. Physical AMD processor behavior
-remains unverified.
+The QEMU TCG and default Ryzen Z2 A KVM configurations use the standard
+extended topology fallback. The explicit host-KVM target exposes QEMU's AMD
+TopologyExtensions leaf and checks the decoder against a configured 2x2
+guest. The synthetic fixture separately covers malformed AMD topology data.
+Bare-metal AMD processor behavior remains unverified.
 
 ## References
 

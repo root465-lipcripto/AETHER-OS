@@ -243,6 +243,7 @@ extern uintptr_t aether_mouse_link_address[];
 extern uintptr_t aether_lapic_link_addresses[];
 extern uintptr_t aether_virtio_net_link_address[];
 extern uintptr_t aether_virtio_blk_link_address[];
+extern uintptr_t aether_nvme_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -359,6 +360,13 @@ void aether_install_exceptions(void) {
         .offset_low = (uint16_t)blk_irq_address, .selector = 0x08u,
         .attributes = 0x8eu, .offset_middle = (uint16_t)(blk_irq_address >> 16),
         .offset_high = (uint32_t)(blk_irq_address >> 32)
+    };
+    uintptr_t nvme_irq_address = image_base +
+        (aether_nvme_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[AETHER_NVME_VECTOR] = (struct aether_idt_gate){
+        .offset_low = (uint16_t)nvme_irq_address, .selector = 0x08u,
+        .attributes = 0x8eu, .offset_middle = (uint16_t)(nvme_irq_address >> 16),
+        .offset_high = (uint32_t)(nvme_irq_address >> 32)
     };
 
     uintptr_t syscall_address = image_base +
@@ -519,6 +527,25 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         bool woke = aether_task_storage_ready();
         if (completion && woke && !wake_observed) {
             serial_puts("AETHER storage task woken by MSI-X\n");
+            wake_observed = true;
+        }
+        struct aether_exception_frame *next = aether_task_idle_wake(frame);
+        if (!next) return 0;
+        if (next != frame && (next->cs & 3u) == 3u)
+            set_current_kernel_stack(aether_task_kernel_stack_top());
+        return (uint64_t)(uintptr_t)next;
+    }
+    if (frame->vector == AETHER_NVME_VECTOR) {
+        static bool observed, wake_observed;
+        bool completion = aether_nvme_handle_irq();
+        if (completion && !observed) {
+            serial_puts("AETHER NVMe MSI-X completion observed\n");
+            observed = true;
+        }
+        aether_lapic_eoi();
+        bool woke = aether_task_storage_ready();
+        if (completion && woke && !wake_observed) {
+            serial_puts("AETHER NVMe storage task woken by MSI-X\n");
             wake_observed = true;
         }
         struct aether_exception_frame *next = aether_task_idle_wake(frame);
@@ -1381,6 +1408,8 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_puts(" LBA bytes="); serial_put_u64(aether_nvme_lba_size());
                 serial_puts(" sectors="); serial_put_u64(aether_nvme_sector_count());
                 serial_puts("\n");
+                serial_puts("AETHER NVMe completion: ");
+                serial_puts(aether_nvme_irq_active() ? "MSI-X\n" : "polling\n");
             } else if (block_ready)
                 serial_puts(aether_virtio_blk_modern() ? "VirtIO block transport: PCI modern\n" :
                                                        "VirtIO block transport: PCI legacy\n");

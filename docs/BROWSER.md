@@ -71,14 +71,17 @@ device.
 - `q` closes the browser when no form control is focused.
 
 HTTP supports hostnames resolved through the system's advertised IPv6 DNS
-servers and bracketed IPv6 literals, with an optional port. The default ports
+servers and bracketed IPv6 literals, with an optional port. GET navigation
+follows HTTP 301, 302, 303, 307 and 308 responses, resolving relative
+`Location` values and preserving a fragment when the redirect omits one. A
+navigation stops after five redirects. The default ports
 are 80 for HTTP and 443 for HTTPS. HTTPS currently accepts DNS names only.
 It requires a supported `tls-roots.atb` file in AFS, a valid system clock and
 the kernel random source. See [TLS protocol components](TLS_PROTOCOL.md) for
 the restricted certificate profile and provisioning instructions. HTTPS fails
 closed when authentication fails. No public roots are installed by default.
-Redirects, HTTP authentication and compressed responses are not implemented.
-Use HTTP only for content that does not require confidentiality or
+HTTP authentication and compressed responses are not implemented. Use HTTP
+only for content that does not require confidentiality or
 authenticated origin.
 
 ## Rendering scope
@@ -87,7 +90,9 @@ The document parser separates elements and text, decodes a small set of named
 and numeric character references, and skips script content. Supported elements
 include headings, paragraphs, divisions, spans, links, line breaks, lists,
 preformatted text, bold and italic text. Forms support text and search inputs,
-checkboxes, hidden inputs and submit buttons. GET submissions encode names
+checkboxes, radio groups, hidden inputs and submit buttons. Radio choices are
+mutually exclusive by form and exact name; arrow keys move within a group, and
+the selected value is the only radio value sent. GET submissions encode names
 and values as UTF-8 form data, omit disabled and unchecked controls, and
 validate required text fields and checkboxes. A form may contain up to 32
 supported controls per document. Individual values are limited to 127 bytes
@@ -112,18 +117,28 @@ History retains 16 entries. The graphical window supports up to 480 by 300
 client pixels. Fetching currently waits for a worker thread, so input is
 processed again when the request finishes or times out.
 
+The browser starts its network child while the local page renders, so router
+discovery and address validation can finish before a remote request. It grants
+the child the network right and read access to the single `ipv6-iid.key` file
+needed for stable IPv6 address derivation. It does not grant general AFS access.
+
 ## Verification
 
 `make html-test` checks parsing, entities, styling, layout, links, limits and
-URL resolution. `make browser-qemu-test` builds a desktop volume with test
+URL resolution, including radio grouping, required validation and GET encoding.
+`make browser-qemu-test` builds a desktop volume with test
 documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6
 DNS peer, submits a GET form to an independent HTTP peer and verifies the
-request query, checks framebuffer colors, resizes the window
-and closes the browser. Physical AMD hardware remains unverified.
+request query including the selected radio value, checks framebuffer colors,
+resizes the window and closes the browser. Physical AMD hardware remains
+unverified.
 
 `make https-browser-qemu-test` repeats the graphical flow with a live TLS
-peer and a temporary, explicitly provisioned test CA.
+peer and a temporary, explicitly provisioned test CA. Both QEMU browser tests
+default to `EPYC-v4` so the guest exposes RDRAND for system-generated DNS IDs,
+ports and TLS nonces. Set `AETHER_QEMU_CPU` to override the model; a model with
+no random instruction makes DNS and HTTPS fail with a visible entropy error.
 
 Form submission follows the supported subset of the
 [HTML form control infrastructure](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html).

@@ -40,7 +40,7 @@ The creating task owns the thread handle and can use the existing
 returns the thread's 64-bit exit value and releases its resources. A thread
 inherits the creator's filesystem and network rights. IPC grants and graphical
 surfaces remain per task. Each task can own four unreaped children, and the
-system has six AEX task slots shared by programs and threads.
+system has ten AEX task slots shared by programs and threads.
 
 The address space remains alive while any task references it. If a creator
 exits, its live children continue with their parent relationship detached.

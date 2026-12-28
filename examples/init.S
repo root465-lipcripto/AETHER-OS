@@ -422,12 +422,19 @@ _start:
     je .Lsvc_transmit
     cmpl $5, %r12d
     je .Lsvc_transmit
-    movq %r14, %rcx
-    subq %r13, %rcx
+    /* Parse one service name with the same quote/escape rules as AFS paths. */
+    movl %r13d, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lsvc_failed
+    movabsq $0x0000000100050000 + (run_args - data_start), %r10
+    cmpl $0, (%r10)
+    jne .Lsvc_failed
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %r10
+    movl (%r10), %ecx
     cmpq $56, %rcx
     ja .Lsvc_failed
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rsi
-    addq %r13, %rsi
+    movabsq $0x0000000100050000 + (run_name - data_start), %rsi
     movabsq $0x0000000100050000 + (svc_message - data_start), %rdi
     addq $8, %rdi
     rep movsb
@@ -801,6 +808,37 @@ _start:
     jz .Lstart_failed
     testl %r12d, %r12d
     jz .Lstart_without_rights
+    cmpl $2, %r12d
+    jne .Lstart_net_without_key_cap
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rdi
+    cmpl $16, (%rdi)
+    jne .Lstart_net_check_neighbor
+    movabsq $0x0000000100050000 + (run_name - data_start), %rsi
+    movabsq $0x0000000100050000 + (ipv6_control_name - data_start), %rdi
+    movq $16, %rcx
+    repe cmpsb
+    je .Lstart_net_with_key_cap
+.Lstart_net_check_neighbor:
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rdi
+    cmpl $8, (%rdi)
+    jne .Lstart_net_without_key_cap
+    movabsq $0x0000000100050000 + (run_name - data_start), %rsi
+    movabsq $0x0000000100050000 + (neighbor_name - data_start), %rdi
+    movq $8, %rcx
+    repe cmpsb
+    jne .Lstart_net_without_key_cap
+.Lstart_net_with_key_cap:
+    movq $62, %rax
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
+    movl (%rsi), %esi
+    movq $8, %rdx
+    movabsq $0x0000000100050000 + (network_iid_cap - data_start), %r10
+    movq $1, %r8
+    movabsq $0x0000000100050000 + (run_args - data_start), %r9
+    int $0x80
+    jmp .Lstart_created
+.Lstart_net_without_key_cap:
     movabsq $0x0000000100050000 + (run_name - data_start), %rdi
     movabsq $0x0000000100050000 + (run_name_length - data_start), %rsi
     movl (%rsi), %esi
@@ -891,7 +929,7 @@ _start:
     movq $10, %rsi
     movq $13, %rdx
     movabsq $0x0000000100050000 + (supervisor_cap - data_start), %r10
-    movq $1, %r8
+    movq $2, %r8
     int $0x80
     jmp .Lstart_created
 .Lstart_editor:
@@ -1432,29 +1470,49 @@ _start:
     movq $1, %rax
     ret
 .Lstarts_with_wait:
-    cmpq $6, %r14
-    jne .Lno_match
+    cmpq $5, %r14
+    jbe .Lno_match
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     movabsq $0x0000000100050000 + (cmd_wait_prefix - data_start), %rsi
     movq $5, %rcx
     repe cmpsb
     jne .Lno_match
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
-    movzbl 5(%rdi), %eax
+    movl $5, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lno_match
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rdi
+    cmpl $1, (%rdi)
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movzbl (%rdi), %eax
     subl $48, %eax
     cmpl $9, %eax
     ja .Lno_match
     ret
 .Lstarts_with_stop:
-    cmpq $6, %r14
-    jne .Lno_match
+    cmpq $5, %r14
+    jbe .Lno_match
     movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
     movabsq $0x0000000100050000 + (cmd_stop_prefix - data_start), %rsi
     movq $5, %rcx
     repe cmpsb
     jne .Lno_match
-    movabsq $0x0000000100050000 + (line_buffer - data_start), %rdi
-    movzbl 5(%rdi), %eax
+    movl $5, %r15d
+    call .Lparse_path_args
+    testq %rax, %rax
+    jz .Lno_match
+    movabsq $0x0000000100050000 + (run_args - data_start), %rdi
+    cmpl $0, (%rdi)
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (run_name_length - data_start), %rdi
+    cmpl $1, (%rdi)
+    jne .Lno_match
+    movabsq $0x0000000100050000 + (run_name - data_start), %rdi
+    movzbl (%rdi), %eax
     subl $48, %eax
     cmpl $9, %eax
     ja .Lno_match
@@ -1534,7 +1592,7 @@ _start:
     movq $10, %rsi
     movq $13, %rdx /* global READ, EXECUTE, NET */
     movabsq $0x0000000100050000 + (supervisor_cap - data_start), %r10
-    movq $1, %r8
+    movq $2, %r8
     int $0x80
     jmp .Lservices_created
 .Lservices_default_ten:
@@ -1592,8 +1650,66 @@ _start:
     call .Lwrite
     jmp .Lservices_next
 .Lservices_item_error:
+    pushq %rax
     movabsq $0x0000000100050000 + (service_error - data_start), %rdi
     movq $(service_error_end - service_error), %rsi
+    call .Lwrite
+    popq %rax
+    cmpq $-1, %rax
+    je .Lservices_error_permission
+    cmpq $-11, %rax
+    je .Lservices_error_capacity
+    cmpq $-14, %rax
+    je .Lservices_error_pointer
+    cmpq $-22, %rax
+    je .Lservices_error_arguments
+    cmpq $-2, %rax
+    je .Lservices_error_missing
+    cmpq $-8, %rax
+    je .Lservices_error_image
+    cmpq $-12, %rax
+    je .Lservices_error_memory
+    cmpq $-13, %rax
+    je .Lservices_error_access
+    jmp .Lservices_next
+.Lservices_error_permission:
+    movabsq $0x0000000100050000 + (service_error_permission - data_start), %rdi
+    movq $(service_error_permission_end - service_error_permission), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_capacity:
+    movabsq $0x0000000100050000 + (service_error_capacity - data_start), %rdi
+    movq $(service_error_capacity_end - service_error_capacity), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_pointer:
+    movabsq $0x0000000100050000 + (service_error_pointer - data_start), %rdi
+    movq $(service_error_pointer_end - service_error_pointer), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_arguments:
+    movabsq $0x0000000100050000 + (service_error_arguments - data_start), %rdi
+    movq $(service_error_arguments_end - service_error_arguments), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_missing:
+    movabsq $0x0000000100050000 + (service_error_missing - data_start), %rdi
+    movq $(service_error_missing_end - service_error_missing), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_image:
+    movabsq $0x0000000100050000 + (service_error_image - data_start), %rdi
+    movq $(service_error_image_end - service_error_image), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_memory:
+    movabsq $0x0000000100050000 + (service_error_memory - data_start), %rdi
+    movq $(service_error_memory_end - service_error_memory), %rsi
+    call .Lwrite
+    jmp .Lservices_next
+.Lservices_error_access:
+    movabsq $0x0000000100050000 + (service_error_access - data_start), %rdi
+    movq $(service_error_access_end - service_error_access), %rsi
     call .Lwrite
 .Lservices_next:
     cmpq %r13, %r12
@@ -1769,6 +1885,31 @@ service_started_end:
 service_error:
 .ascii "service entry skipped\n"
 service_error_end:
+.balign 8
+service_error_permission:
+.ascii "service error: permission denied\n"
+service_error_permission_end:
+service_error_capacity:
+.ascii "service error: task capacity\n"
+service_error_capacity_end:
+service_error_pointer:
+.ascii "service error: invalid user pointer\n"
+service_error_pointer_end:
+service_error_arguments:
+.ascii "service error: invalid arguments\n"
+service_error_arguments_end:
+service_error_missing:
+.ascii "service error: AEX unavailable\n"
+service_error_missing_end:
+service_error_image:
+.ascii "service error: invalid AEX image\n"
+service_error_image_end:
+service_error_memory:
+.ascii "service error: task memory\n"
+service_error_memory_end:
+service_error_access:
+.ascii "service error: executable access\n"
+service_error_access_end:
 service_config_error:
 .ascii "service config exceeds 256 bytes\n"
 service_config_error_end:
@@ -1830,6 +1971,14 @@ browser_cap:
 .ascii "network"
 .space 49
 .long 7, 4
+ipv6_control_name:
+.ascii "ipv6-control.aex"
+neighbor_name:
+.ascii "neighbor"
+network_iid_cap:
+.ascii "ipv6-iid.key"
+.space 44
+.long 12, 1
 compositor_cap:
 .ascii "desktop.cfg"
 .space 45
@@ -1849,6 +1998,9 @@ supervisor_cap:
 .ascii "supervisor.log"
 .space 42
 .long 14, 3
+.ascii "ipv6-iid.key"
+.space 44
+.long 12, 3
 cmd_svc_status:
 .ascii "svc status"
 cmd_svc_shutdown:

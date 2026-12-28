@@ -81,6 +81,54 @@ int main(void) {
     CHECK(!aether_neighbor_on_link(target));
     aether_neighbor_confirm(&cache, target, mac, 100);
     CHECK(!aether_neighbor_lookup(&cache, target, 101, found));
+
+    struct aether_neighbor_cache timed = {0};
+    target[0] = 0xfe; target[1] = 0x80; target[15] = 9;
+    CHECK(aether_neighbor_randomized_reachable_ms(2000, 0) == 1000);
+    CHECK(aether_neighbor_randomized_reachable_ms(2000, UINT16_MAX) == 3000);
+    CHECK(aether_neighbor_randomized_reachable_ms(2000, UINT16_MAX / 2) == 1999);
+    CHECK(aether_neighbor_randomized_reachable_ms(1, 0) == 1);
+    CHECK(aether_neighbor_randomized_reachable_ms(UINT32_MAX, UINT16_MAX) == UINT32_MAX);
+    CHECK(aether_neighbor_reachable_sample_due(&timed, 2000, 0));
+    aether_neighbor_update_timers_ms(&timed, 2000, 2500, UINT16_MAX / 2, true, 1000);
+    CHECK(timed.reachable_ticks == 200 && aether_neighbor_retransmit_ticks(&timed) == 250);
+    CHECK(!aether_neighbor_reachable_sample_due(&timed, 2000, 1001));
+    aether_neighbor_update_timers_ms(&timed, 2000, 0, 0, true, 1001);
+    CHECK(timed.reachable_ticks == 200 && aether_neighbor_retransmit_ticks(&timed) == 250);
+    CHECK(!aether_neighbor_reachable_sample_due(&timed, 2000,
+                                                1000 + AETHER_NEIGHBOR_RANDOMIZE_TICKS - 1));
+    CHECK(aether_neighbor_reachable_sample_due(&timed, 2000,
+                                               1000 + AETHER_NEIGHBOR_RANDOMIZE_TICKS));
+    aether_neighbor_update_timers_ms(&timed, 2000, 2500, 0, true,
+                                     1000 + AETHER_NEIGHBOR_RANDOMIZE_TICKS);
+    CHECK(timed.reachable_ticks == 100);
+    CHECK(aether_neighbor_reachable_sample_due(&timed, 3000, 1001));
+    aether_neighbor_confirm(&timed, target, mac, 1000);
+    CHECK(aether_neighbor_lookup(&timed, target, 1199, found));
+    CHECK(aether_neighbor_lookup(&timed, target, 1200, found));
+    CHECK(timed.entries[0].state == AETHER_NEIGHBOR_DELAY);
+    uint64_t timed_probe = 1200 + AETHER_NEIGHBOR_DELAY_TICKS;
+    CHECK(aether_neighbor_poll(&timed, timed_probe, mac, local, frame, sizeof(frame)) == 86);
+    CHECK(!aether_neighbor_poll(&timed, timed_probe + 249, mac, local, frame, sizeof(frame)));
+    CHECK(aether_neighbor_poll(&timed, timed_probe + 250, mac, local, frame, sizeof(frame)) == 86);
+    struct aether_neighbor_cache learned = {0};
+    target[15] = 7;
+    aether_neighbor_learn_stale(&learned, target, mac, 2000);
+    CHECK(learned.entries[0].valid && learned.entries[0].state == AETHER_NEIGHBOR_STALE);
+    CHECK(aether_neighbor_lookup(&learned, target, 2001, found));
+    CHECK(learned.entries[0].state == AETHER_NEIGHBOR_DELAY && !memcmp(found, mac, 6));
+    const uint8_t changed_mac[6] = {2, 0, 0, 0, 0, 2};
+    CHECK(aether_neighbor_reachability(&learned, target, mac, 2002));
+    aether_neighbor_learn_stale(&learned, target, changed_mac, 2003);
+    CHECK(learned.entries[0].state == AETHER_NEIGHBOR_STALE &&
+          !memcmp(learned.entries[0].mac, changed_mac, 6));
+    aether_neighbor_learn_stale(&learned, target, (const uint8_t[6]){1, 0, 0, 0, 0, 1}, 2004);
+    CHECK(learned.entries[0].state == AETHER_NEIGHBOR_STALE &&
+          !memcmp(learned.entries[0].mac, changed_mac, 6));
+    struct aether_neighbor_cache fallback = {0};
+    aether_neighbor_update_timers_ms(&fallback, 30000, 0, 0, false, 10);
+    CHECK(fallback.reachable_ticks == AETHER_NEIGHBOR_REACHABLE_TICKS);
+    CHECK(aether_neighbor_retransmit_ticks(&fallback) == AETHER_NEIGHBOR_RETRY_TICKS);
     puts("IPv6 neighbor cache tests passed");
     return 0;
 }

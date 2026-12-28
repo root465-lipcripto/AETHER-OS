@@ -9,6 +9,7 @@ import struct
 import tempfile
 
 from update_package import MAX_PAYLOAD, HEADER, SIGNATURE_SIZE, public_key, verify
+from afs import read_file as afs_read_file
 
 RECORD = struct.Struct("<8sQQQBBB5x")
 MAGIC = b"AETHBST1"
@@ -90,11 +91,72 @@ def read_state(directory):
 def checked_package(key, path, floor):
     with path.open("rb") as f:
         data = f.read(MAX_PAYLOAD + HEADER.size + SIGNATURE_SIZE + 1)
+    return checked_package_data(key, data, floor)
+
+
+def read_package(path):
+    with path.open("rb") as f:
+        data = f.read(MAX_PAYLOAD + HEADER.size + SIGNATURE_SIZE + 1)
+    if len(data) > MAX_PAYLOAD + HEADER.size + SIGNATURE_SIZE:
+        raise ValueError("package too large")
+    return data
+
+
+def checked_package_data(key, data, floor):
     sequence, kind, target, _ = verify(key, data, floor)
     if kind != 1 or target != "kernel":
         raise ValueError("a signed kernel package is required")
     validate_kernel(data[HEADER.size + SIGNATURE_SIZE:])
     return sequence, data
+
+
+def candidate_from_afs(image_path):
+    """Read a complete raw or chunked candidate from a validated AFS image."""
+    maximum = 65536 * 6
+    descriptor = afs_read_file(image_path, "candidate.pkg", maximum)
+    if descriptor.startswith(b"AETHBAD1"):
+        raise ValueError("AFS candidate is marked incomplete")
+    if descriptor.startswith(b"AETHUPD1"):
+        if len(descriptor) > 65536:
+            raise ValueError("raw AFS candidate exceeds the single-file limit")
+        return descriptor
+    if descriptor.startswith(b"AETHSTG1"):
+        if len(descriptor) != 48:
+            raise ValueError("invalid AFS candidate descriptor size")
+        length = struct.unpack_from("<Q", descriptor, 8)[0]
+        digest = descriptor[16:48]
+        if not 65536 < length <= maximum:
+            raise ValueError("invalid AFS candidate length")
+        chunks = []
+        remaining = length
+        index = 0
+        while remaining:
+            expected = min(65536, remaining)
+            part = afs_read_file(image_path, f"candidate.{index}", 65536)
+            if len(part) != expected:
+                raise ValueError("AFS candidate chunk length mismatch")
+            chunks.append(part)
+            remaining -= len(part)
+            index += 1
+        data = b"".join(chunks)
+        if hashlib.sha256(data).digest() != digest:
+            raise ValueError("AFS candidate digest mismatch")
+        return data
+    if len(descriptor) > 65536:
+        raise ValueError("raw AFS candidate exceeds the single-file limit")
+    return descriptor
+
+
+def stage_data(directory, key, data):
+    current, state = read_state(directory)
+    if state.trial_slot != NONE:
+        raise ValueError("a trial is already pending")
+    sequence, data = checked_package_data(key, data, state.confirmed_sequence)
+    slot = 1 - state.confirmed_slot
+    next_state = state.next(trial_slot=slot, trial_sequence=sequence, attempts=ATTEMPTS)
+    write_slot(directory / SLOTS[slot], data)
+    publish(directory, current, next_state)
+    return next_state
 
 
 def validate_kernel(payload):
@@ -179,6 +241,9 @@ def main():
         p = sub.add_parser(command)
         p.add_argument("--public-key", type=Path, required=True)
         p.add_argument("package", type=Path)
+    p = sub.add_parser("stage-afs", help="stage a signed candidate from a validated AFS image")
+    p.add_argument("--public-key", type=Path, required=True)
+    p.add_argument("afs_image", type=Path)
     p = sub.add_parser("confirm")
     p.add_argument("--public-key", type=Path, required=True)
     p.add_argument("--sequence", type=int, required=True)
@@ -201,15 +266,11 @@ def main():
         else:
             current, state = read_state(directory)
             if args.command == "stage":
-                if state.trial_slot != NONE:
-                    raise ValueError("a trial is already pending")
-                sequence, data = checked_package(public_key(args.public_key), args.package,
-                                                 state.confirmed_sequence)
-                slot = 1 - state.confirmed_slot
-                next_state = state.next(trial_slot=slot, trial_sequence=sequence, attempts=ATTEMPTS)
-                write_slot(directory / SLOTS[slot], data)
-                publish(directory, current, next_state)
-                state = next_state
+                state = stage_data(directory, public_key(args.public_key),
+                                   read_package(args.package))
+            elif args.command == "stage-afs":
+                state = stage_data(directory, public_key(args.public_key),
+                                   candidate_from_afs(args.afs_image))
             elif args.command == "confirm":
                 if (state.trial_slot == NONE or state.attempts == ATTEMPTS or
                         args.sequence != state.trial_sequence):

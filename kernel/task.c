@@ -23,7 +23,7 @@
 #include "rtc.h"
 #include <stddef.h>
 
-#define TASK_COUNT 8u
+#define TASK_COUNT 12u
 #define TASK_CHILD_COUNT_MAX 4u
 #define TASK_IPC_SEND_CAPS_MAX 4u
 #define TASK_KERNEL_STACK_SIZE 8192u
@@ -1366,6 +1366,7 @@ static bool syscall_uses_afs(uint64_t number) {
         number == AETHER_SYSCALL_AFS_LIST || number == AETHER_SYSCALL_TASK_CREATE ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_PATH_CAP ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
         number == AETHER_SYSCALL_TASK_CREATE_CAPTURE ||
@@ -1378,6 +1379,7 @@ static bool syscall_loads_aex(uint64_t number) {
     return number == AETHER_SYSCALL_TASK_CREATE ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+        number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_PATH_CAP ||
         number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
         number == AETHER_SYSCALL_TASK_CREATE_CAPTURE ||
@@ -2348,8 +2350,10 @@ struct aether_exception_frame *aether_task_dispatch(
     case AETHER_SYSCALL_TASK_CREATE_STREAM:
     case AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS:
     case AETHER_SYSCALL_TASK_CREATE_WITH_CAPS:
+    case AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS:
     case AETHER_SYSCALL_TASK_CREATE_WITH_ARGS: {
         bool scoped = syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS ||
+                      syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS ||
                       syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS;
         if (!scoped &&
             (current->afs_rights & AETHER_TASK_RIGHT_AFS_EXECUTE) == 0) {
@@ -2411,6 +2415,7 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         struct aether_task_args args;
         bool has_args = syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_ARGS ||
+                        syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS ||
                         ((syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE ||
                           syscall_number == AETHER_SYSCALL_TASK_CREATE_STREAM) && frame->r10 != 0);
         if (has_args) {

@@ -10,6 +10,8 @@
 #define AETHER_TCP_PSH 0x08u
 #define AETHER_TCP_ACK 0x10u
 #define AETHER_TCP_URG 0x20u
+#define AETHER_TCP_ECE 0x40u
+#define AETHER_TCP_CWR 0x80u
 #define AETHER_TCP_MAX_PAYLOAD 1440u
 #define AETHER_TCP_IPV6_MSS 1220u
 #define AETHER_TCP_MAX_SACK 4u
@@ -20,7 +22,7 @@ struct aether_tcp_segment {
     uint8_t source[16], destination[16];
     uint16_t source_port, destination_port, window, mss;
     uint32_t sequence, acknowledgement;
-    uint8_t flags;
+    uint8_t flags, traffic_class;
     bool sack_permitted, window_scale_present, timestamp_present;
     uint8_t sack_count, window_scale;
     uint32_t ts_value, ts_echo;

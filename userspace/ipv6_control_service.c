@@ -3,9 +3,12 @@
 #include "ipv6_neighbor.h"
 #include "ipv6_router.h"
 #include "ipv6_slaac.h"
+#include "slaac_iid.h"
 #include "ipv6_route.h"
+#include "ipv6_reassembly.h"
 #include "ipv6_udp.h"
 #include "udp_endpoint.h"
+#include "dhcp6.h"
 #include "tcp_service.h"
 #include "include/tcp_protocol.h"
 #include "include/neighbor_protocol.h"
@@ -25,8 +28,58 @@ static void put32(uint8_t out[4], uint32_t value) {
     out[0] = (uint8_t)(value >> 24); out[1] = (uint8_t)(value >> 16);
     out[2] = (uint8_t)(value >> 8); out[3] = (uint8_t)value;
 }
+static uint32_t random_xid(uint32_t fallback) {
+    uint32_t value = 0;
+    if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&value, sizeof(value)) != sizeof(value))
+        value = fallback + 0x6d2b79f5u;
+    return value & 0x00ffffffu;
+}
 
-static void router_query(const struct aether_router_state *state, const struct aether_slaac *slaac, const uint8_t *query,
+#define IID_SECRET_SIZE 32u
+struct stable_iid_context { const uint8_t *secret; const uint8_t *interface_id; };
+static bool stable_iid(void *opaque, const uint8_t prefix[8], uint32_t counter,
+                       uint8_t iid[AETHER_SLAAC_IID_BYTES]) {
+    const struct stable_iid_context *context = opaque;
+    return context && aether_slaac_stable_iid(context->secret, IID_SECRET_SIZE,
+        prefix, context->interface_id, 6, 0, 0, counter, iid);
+}
+static bool load_iid_secret(uint8_t secret[IID_SECRET_SIZE]) {
+    static const char path[] = "ipv6-iid.key";
+    int64_t n = aether_syscall6(AETHER_SYS_AFS_PATH_READ, (uintptr_t)path,
+        sizeof(path) - 1u, 0, (uintptr_t)secret, IID_SECRET_SIZE, 0);
+    uint8_t nonzero = 0;
+    if (n != IID_SECRET_SIZE) return false;
+    for (unsigned i = 0; i < IID_SECRET_SIZE; ++i) nonzero |= secret[i];
+    return nonzero != 0;
+}
+
+static void update_neighbor_timers(struct aether_neighbor_cache *cache,
+                                   uint32_t base_ms, uint32_t retransmit_ms,
+                                   uint64_t now) {
+    uint16_t sample = 0;
+    bool random_available = false;
+    if (aether_neighbor_reachable_sample_due(cache, base_ms, now))
+        random_available = aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&sample,
+                                        sizeof(sample)) == sizeof(sample);
+    aether_neighbor_update_timers_ms(cache, base_ms, retransmit_ms,
+                                     sample, random_available, now);
+}
+
+static bool dhcp_configured(const struct aether_dhcp6_client *client) {
+    return client->phase == AETHER_DHCP6_BOUND || client->phase == AETHER_DHCP6_INFORMED ||
+           client->phase == AETHER_DHCP6_RENEWING || client->phase == AETHER_DHCP6_REBINDING;
+}
+static bool dhcp_has_lease(const struct aether_dhcp6_client *client) {
+    return client->phase == AETHER_DHCP6_BOUND || client->phase == AETHER_DHCP6_RENEWING ||
+           client->phase == AETHER_DHCP6_REBINDING;
+}
+static uint32_t search_generation(const struct aether_router_state *routers,
+                                  const struct aether_dhcp6_client *dhcp) {
+    return routers->search_generation ^ dhcp->config_generation;
+}
+
+static void router_query(const struct aether_router_state *state, const struct aether_slaac *slaac,
+                         const struct aether_dhcp6_client *dhcp, const uint8_t *query,
                          struct aether_router_result *reply, uint64_t now) {
     *reply = (struct aether_router_result){.operation = AETHER_ROUTER_RESULT,
                                             .status = AETHER_ROUTER_INVALID};
@@ -49,20 +102,31 @@ static void router_query(const struct aether_router_state *state, const struct a
             put32(reply->valid_seconds, aether_slaac_remaining(a->valid_seconds, a->valid_since, now));
             put32(reply->preferred_seconds, aether_slaac_remaining(a->preferred_seconds, a->preferred_since, now));
         }
-    } else if (query[1] == AETHER_ROUTER_KIND_SEARCH && index < AETHER_DNSSL_COUNT) {
-        reply->status = index < state->search_count ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
-        if (reply->status == AETHER_ROUTER_OK) {
+    } else if (query[1] == AETHER_ROUTER_KIND_SEARCH && index < AETHER_ROUTER_SEARCH_COUNT) {
+        unsigned total = state->search_count + (dhcp_configured(dhcp) ? dhcp->config.search_count : 0);
+        reply->status = index < total ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
+        if (reply->status == AETHER_ROUTER_OK && index < state->search_count) {
             const struct aether_dnssl_entry *d = &state->search[index];
             reply->prefix_length = d->length;
-            put32(reply->address, state->search_generation);
+            put32(reply->address, search_generation(state, dhcp));
             put32(reply->valid_seconds, aether_router_remaining(d->lifetime, d->since, now));
+        } else if (reply->status == AETHER_ROUTER_OK) {
+            unsigned slot = index - state->search_count;
+            reply->prefix_length = dhcp->config.search_length[slot];
+            put32(reply->address, search_generation(state, dhcp));
+            put32(reply->valid_seconds, UINT32_MAX);
         }
-    } else if (query[1] == AETHER_ROUTER_KIND_DNS && index < AETHER_RDNSS_COUNT) {
-        reply->status = index < state->dns_count ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
-        if (reply->status == AETHER_ROUTER_OK) {
+    } else if (query[1] == AETHER_ROUTER_KIND_DNS && index < AETHER_ROUTER_DNS_COUNT) {
+        unsigned total = state->dns_count + (dhcp_configured(dhcp) ? dhcp->config.dns_count : 0);
+        reply->status = index < total ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
+        if (reply->status == AETHER_ROUTER_OK && index < state->dns_count) {
             const struct aether_rdnss_entry *d = &state->dns[index];
             for (unsigned i = 0; i < 16; ++i) reply->address[i] = d->address[i];
             put32(reply->valid_seconds, aether_router_remaining(d->lifetime, d->since, now));
+        } else if (reply->status == AETHER_ROUTER_OK) {
+            unsigned slot = index - state->dns_count;
+            for (unsigned i = 0; i < 16; ++i) reply->address[i] = dhcp->config.dns[slot][i];
+            put32(reply->valid_seconds, UINT32_MAX);
         }
     } else if (query[1] == AETHER_ROUTER_KIND_PREFIX && index < AETHER_PREFIX_COUNT) {
         const struct aether_prefix_entry *p = &state->prefixes[index];
@@ -84,37 +148,62 @@ static void router_query(const struct aether_router_state *state, const struct a
 
 int aether_main(void) {
     uint8_t mac[6], address[16];
+    uint8_t iid_secret[IID_SECRET_SIZE];
     uint8_t incoming[AETHER_NET_MAX_FRAME], outgoing[AETHER_NET_MAX_FRAME];
+    static uint8_t atomic_reassembled[AETHER_NET_MAX_FRAME];
+    static struct aether_ipv6_reassembly reassembly;
     if (aether_call1(AETHER_SYS_NET_GET_MAC, (uintptr_t)mac) != 0) {
         aether_write("AETHER IPV6 CONTROL NO NETWORK\n", 31);
         return 1;
     }
-    aether_ipv6_link_local(mac, address);
-    size_t probe_length = aether_ipv6_dad_probe(mac, address, outgoing, sizeof(outgoing));
-    if (!probe_length || aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing,
-                                     probe_length) != (int64_t)probe_length) {
-        aether_write("AETHER IPV6 DAD SEND FAILED\n", 28);
+    if (!load_iid_secret(iid_secret)) {
+        aether_write("AETHER IPV6 IID SECRET UNAVAILABLE\n", 34);
         return 1;
     }
-    uint64_t started = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
-    while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - started < AETHER_CLOCK_HZ) {
-        uint64_t length = 0;
-        int64_t result = aether_call3(AETHER_SYS_NET_FRAME_RECEIVE, (uintptr_t)incoming,
-                                      sizeof(incoming), (uintptr_t)&length);
-        if (result == -AETHER_EAGAIN) {
-            (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
-            continue;
-        }
-        if (result < 0 || (uint64_t)result != length) return 1;
-        if (aether_ipv6_dad_conflict(incoming, (size_t)length, mac, address)) {
-            aether_write("AETHER IPV6 DAD DUPLICATE\n", 25);
+    struct stable_iid_context iid_context = {.secret = iid_secret, .interface_id = mac};
+    static const uint8_t link_local_prefix[8] = {0xfe, 0x80};
+    bool link_local_ready = false;
+    for (uint32_t counter = 0; counter < AETHER_SLAAC_IID_ATTEMPTS; ++counter) {
+        uint8_t iid[8];
+        if (!stable_iid(&iid_context, link_local_prefix, counter, iid)) return 1;
+        address[0] = 0xfe; address[1] = 0x80;
+        for (unsigned i = 2; i < 8; ++i) address[i] = 0;
+        for (unsigned i = 0; i < 8; ++i) address[8 + i] = iid[i];
+        size_t probe_length = aether_ipv6_dad_probe(mac, address, outgoing, sizeof(outgoing));
+        if (!probe_length || aether_call2(AETHER_SYS_NET_FRAME_SEND, (uintptr_t)outgoing,
+                                         probe_length) != (int64_t)probe_length) {
+            aether_write("AETHER IPV6 DAD SEND FAILED\n", 28);
             return 1;
         }
+        uint64_t started = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+        bool duplicate = false;
+        while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - started < AETHER_CLOCK_HZ) {
+            uint64_t length = 0;
+            int64_t result = aether_call3(AETHER_SYS_NET_FRAME_RECEIVE, (uintptr_t)incoming,
+                                          sizeof(incoming), (uintptr_t)&length);
+            if (result == -AETHER_EAGAIN) {
+                (void)aether_call1(AETHER_SYS_NET_WAIT, 1);
+                continue;
+            }
+            if (result < 0 || (uint64_t)result != length) return 1;
+            if (aether_ipv6_dad_conflict(incoming, (size_t)length, mac, address)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) { link_local_ready = true; break; }
     }
+    if (!link_local_ready) {
+        aether_write("AETHER IPV6 DAD DUPLICATE\n", 25);
+        return 1;
+    }
+    aether_write("AETHER IPV6 IID READY\n", 22);
     aether_write("AETHER IPV6 CONTROL READY\n", 26);
     static struct aether_router_state routers = {.mtu = 1500, .reachable_ms = 30000,
                                           .retrans_ms = 1000, .hop_limit = 64};
     struct aether_slaac slaac = {0};
+    struct aether_dhcp6_client dhcp = {0};
+    uint8_t dhcp_message[512];
     unsigned router_probes = 0;
     uint64_t router_last = 0;
     struct aether_neighbor_cache cache = {0};
@@ -136,8 +225,31 @@ int aether_main(void) {
     bool resolving = false, responding = false, udp_pending = false, udp_local = false;
     for (;;) {
         uint64_t now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+        if (aether_neighbor_reachable_sample_due(&cache, cache.reachable_base_ms, now))
+            update_neighbor_timers(&cache, cache.reachable_base_ms, 0, now);
         aether_router_expire(&routers, now);
         aether_slaac_tick(&slaac, now);
+        uint8_t previous_lease[16];
+        bool had_lease = dhcp_has_lease(&dhcp);
+        if (had_lease) for (unsigned i = 0; i < 16; ++i) previous_lease[i] = dhcp.offer.address[i];
+        uint16_t dhcp_random = 0;
+        (void)aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&dhcp_random, sizeof(dhcp_random));
+        size_t dhcp_length = aether_dhcp6_client_tick(&dhcp, mac, now, dhcp_random,
+                                                       dhcp_message, sizeof(dhcp_message));
+        if (had_lease && !dhcp_has_lease(&dhcp) &&
+            !aether_slaac_dhcp_address(&slaac, previous_lease, 0, 0, now)) return 1;
+        if (dhcp_length) {
+            static const uint8_t dhcp_multicast[16] = {0xff, 2, [13] = 1, [15] = 2};
+            static const uint8_t dhcp_multicast_mac[6] = {0x33, 0x33, 0, 1, 0, 2};
+            udp.source_port = 546; udp.destination_port = 547;
+            udp.length = dhcp_length;
+            for (unsigned i = 0; i < 16; ++i) {
+                udp.source[i] = address[i]; udp.destination[i] = dhcp_multicast[i];
+            }
+            for (size_t i = 0; i < dhcp_length; ++i) udp.payload[i] = dhcp_message[i];
+            if (send_udp(&udp, mac, dhcp_multicast_mac, 1, outgoing, sizeof(outgoing)) != AETHER_UDP_OK)
+                return 1;
+        }
         size_t tcp_frame = aether_tcp_service_tick(&routers, &slaac, &cache, mac, address,
                                                     now, outgoing, sizeof(outgoing));
         /* Data and handshake segments are retried by the TCP timer on TX failure. */
@@ -166,6 +278,10 @@ int aether_main(void) {
             int64_t received = aether_call3(AETHER_SYS_IPC_RECEIVE_FROM,
                 (uintptr_t)message, sizeof(message), (uintptr_t)&requester);
             if (received >= 0) {
+                /* IPC receive may block while DAD and router lifetimes advance. */
+                now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+                aether_router_expire(&routers, now);
+                aether_slaac_tick(&slaac, now);
                 response.neighbor = (struct aether_neighbor_result){.operation = AETHER_NEIGHBOR_RESULT};
                 response_size = sizeof(response.neighbor);
                 responding = true;
@@ -212,7 +328,9 @@ int aether_main(void) {
                                                            now, udp.source, hop);
                         if (route == AETHER_ROUTE_LOCAL) {
                             response.udp.status = AETHER_UDP_OK; udp_local = true;
-                        } else if (route != AETHER_ROUTE_OK) response.udp.status = AETHER_UDP_NO_ROUTE;
+                        } else if (route != AETHER_ROUTE_OK) {
+                            response.udp.status = AETHER_UDP_NO_ROUTE;
+                        }
                         else if (aether_neighbor_lookup(&cache, hop, now, peer))
                             response.udp.status = (uint8_t)send_udp(&udp, mac, peer, routers.hop_limit,
                                                                     outgoing, sizeof(outgoing));
@@ -235,17 +353,32 @@ int aether_main(void) {
                     response.bytes[0] = AETHER_SEARCH_READ_RESULT;
                     response.bytes[1] = AETHER_ROUTER_INVALID;
                     response_size = 2;
-                    if (index >= routers.search_count) response.bytes[1] = AETHER_ROUTER_EMPTY;
-                    else if (offset <= routers.search[index].length &&
-                             (((uint32_t)message[4] << 24 | (uint32_t)message[5] << 16 |
-                               (uint32_t)message[6] << 8 | message[7]) == routers.search_generation)) {
-                        const struct aether_dnssl_entry *d = &routers.search[index];
-                        unsigned count = d->length - offset;
+                    unsigned total_search = routers.search_count +
+                        (dhcp_configured(&dhcp) ? dhcp.config.search_count : 0);
+                    uint32_t generation = search_generation(&routers, &dhcp);
+                    if (index >= total_search) response.bytes[1] = AETHER_ROUTER_EMPTY;
+                    else {
+                        const char *name;
+                        unsigned name_length;
+                        if (index < routers.search_count) {
+                            name = routers.search[index].name;
+                            name_length = routers.search[index].length;
+                        } else {
+                            unsigned slot = index - routers.search_count;
+                            name = dhcp.config.search[slot]; name_length = dhcp.config.search_length[slot];
+                        }
+                        if (offset > name_length ||
+                            generation != ((uint32_t)message[4] << 24 | (uint32_t)message[5] << 16 |
+                                           (uint32_t)message[6] << 8 | message[7])) {
+                            response.bytes[1] = AETHER_ROUTER_INVALID;
+                        } else {
+                        unsigned count = name_length - offset;
                         if (count > 60) count = 60;
                         response.bytes[1] = AETHER_ROUTER_OK;
                         response.bytes[2] = message[2]; response.bytes[3] = message[3];
-                        for (unsigned i = 0; i < count; ++i) response.bytes[4 + i] = (uint8_t)d->name[offset + i];
+                        for (unsigned i = 0; i < count; ++i) response.bytes[4 + i] = (uint8_t)name[offset + i];
                         response_size = 4 + count;
+                        }
                     }
                 } else if (received == sizeof(struct aether_route_query) && message[0] == AETHER_ROUTE_QUERY) {
                     response.route = (struct aether_route_result){.operation = AETHER_ROUTE_RESULT};
@@ -253,7 +386,7 @@ int aether_main(void) {
                         now, response.route.source, response.route.next_hop);
                     response_size = sizeof(response.route);
                 } else if (received == sizeof(struct aether_router_query) && message[0] == AETHER_ROUTER_QUERY) {
-                    router_query(&routers, &slaac, message, &response.router, now);
+                    router_query(&routers, &slaac, &dhcp, message, &response.router, now);
                     response_size = sizeof(response.router);
                 } else if ((!resolve && !confirm) || !aether_ipv6_on_link(&routers, request.address, now)) {
                     response.neighbor.status = AETHER_NEIGHBOR_INVALID;
@@ -283,7 +416,7 @@ int aether_main(void) {
                 }
             }
         }
-        if (resolving && (!probes || now - last_probe >= AETHER_NEIGHBOR_RETRY_TICKS)) {
+        if (resolving && (!probes || now - last_probe >= aether_neighbor_retransmit_ticks(&cache))) {
             if (probes >= AETHER_NEIGHBOR_MAX_PROBES) {
                 resolving = false; responding = true;
                 if (udp_pending) {
@@ -333,12 +466,41 @@ int aether_main(void) {
             aether_write("AETHER IPV6 CONTROL RECEIVE FAILED\n", 35);
             return 1;
         }
-        if (aether_router_advertisement(&routers, incoming, (size_t)length, mac, address, now)) {
-            aether_slaac_advertisement(&slaac, incoming, (size_t)length, address, now);
+        const uint8_t *frame = incoming;
+        size_t frame_length = (size_t)length;
+        size_t reassembled_length = 0;
+        const uint8_t *reassembled = NULL;
+        enum aether_ipv6_reassembly_result reassembly_result =
+            aether_ipv6_reassembly_feed(&reassembly, incoming, frame_length, now,
+                                        atomic_reassembled, sizeof(atomic_reassembled),
+                                        &reassembled, &reassembled_length);
+        if (reassembly_result == AETHER_IPV6_REASSEMBLY_PENDING ||
+            reassembly_result == AETHER_IPV6_REASSEMBLY_DROPPED ||
+            reassembly_result == AETHER_IPV6_REASSEMBLY_NO_SPACE) continue;
+        if (reassembly_result == AETHER_IPV6_REASSEMBLY_COMPLETE) {
+            frame = reassembled;
+            frame_length = reassembled_length;
+        }
+        if (aether_router_advertisement(&routers, frame, frame_length, mac, address, now)) {
+            if (routers.last_ra_has_link_address)
+                aether_neighbor_learn_stale(&cache, routers.last_ra_source,
+                                            routers.last_ra_link_address, now);
+            update_neighbor_timers(&cache, routers.reachable_ms, routers.retrans_ms, now);
+            aether_slaac_advertisement_iid(&slaac, frame, frame_length,
+                                           stable_iid, &iid_context, now);
+            if ((routers.managed_config && dhcp.phase != AETHER_DHCP6_SOLICITING &&
+                 dhcp.phase != AETHER_DHCP6_REQUESTING && !dhcp_has_lease(&dhcp)) ||
+                (!routers.managed_config && routers.other_config && dhcp.phase == AETHER_DHCP6_IDLE)) {
+                uint32_t iaid = (uint32_t)mac[2] << 24 | (uint32_t)mac[3] << 16 |
+                                (uint32_t)mac[4] << 8 | mac[5];
+                aether_dhcp6_client_start(&dhcp, mac, iaid,
+                    random_xid((uint32_t)now), routers.managed_config, routers.other_config, now);
+            }
             continue;
         }
-        aether_slaac_receive(&slaac, incoming, (size_t)length, mac);
-        if (resolving && aether_neighbor_advertisement(incoming, (size_t)length, mac, address,
+        aether_slaac_receive(&slaac, frame, frame_length, mac);
+        (void)aether_slaac_retry_duplicates(&slaac, stable_iid, &iid_context);
+        if (resolving && aether_neighbor_advertisement(frame, frame_length, mac, address,
                                                         request.address, response.neighbor.mac)) {
             aether_neighbor_confirm(&cache, request.address, response.neighbor.mac, now);
             if (udp_pending) {
@@ -349,15 +511,42 @@ int aether_main(void) {
             resolving = false; responding = true;
             continue;
         }
-        if (aether_tcp_service_neighbor(&cache, incoming, (size_t)length, mac, address, now)) continue;
-        if (aether_neighbor_refresh(&cache, incoming, (size_t)length, mac, address, now)) continue;
+        if (aether_tcp_service_neighbor(&cache, frame, frame_length, mac, address, now)) continue;
+        if (aether_neighbor_refresh(&cache, frame, frame_length, mac, address, now)) continue;
         struct aether_tcp_segment tcp_packet;
-        if (aether_tcp_parse(incoming, (size_t)length, mac, &tcp_packet)) {
+        if (aether_tcp_parse(frame, frame_length, mac, &tcp_packet)) {
             aether_tcp_service_input(&tcp_packet, &routers, &slaac, address, now);
             continue;
         }
         struct aether_udp_packet packet;
-        if (aether_udp_parse(incoming, (size_t)length, mac, &packet)) {
+        if (aether_udp_parse(frame, frame_length, mac, &packet)) {
+            bool local_link_address = true;
+            for (unsigned i = 0; i < 16; ++i) if (packet.destination[i] != address[i]) local_link_address = false;
+            if (packet.source_port == 547 && packet.destination_port == 546 && local_link_address &&
+                aether_ipv6_unicast(packet.source) &&
+                (dhcp.phase == AETHER_DHCP6_SOLICITING || dhcp.phase == AETHER_DHCP6_REQUESTING ||
+                 dhcp.phase == AETHER_DHCP6_INFORMATION || dhcp.phase == AETHER_DHCP6_RENEWING ||
+                 dhcp.phase == AETHER_DHCP6_REBINDING)) {
+                uint32_t next_xid = random_xid(dhcp.transaction_id);
+                bool had_old_lease = dhcp_has_lease(&dhcp);
+                uint8_t old_lease[16];
+                if (had_old_lease)
+                    for (unsigned i = 0; i < 16; ++i) old_lease[i] = dhcp.offer.address[i];
+                if (aether_dhcp6_client_receive(&dhcp, mac, packet.payload, packet.length, next_xid, now) &&
+                    dhcp.phase == AETHER_DHCP6_BOUND && dhcp.config.offer.has_address) {
+                    bool same_address = true;
+                    for (unsigned i = 0; i < 16; ++i)
+                        if (had_old_lease && old_lease[i] != dhcp.config.offer.address[i]) same_address = false;
+                    if (had_old_lease && !same_address &&
+                        !aether_slaac_dhcp_address(&slaac, old_lease, 0, 0, now)) return 1;
+                    if (!aether_slaac_dhcp_address(&slaac, dhcp.config.offer.address,
+                            dhcp.config.offer.preferred_seconds, dhcp.config.offer.valid_seconds, now)) {
+                        aether_write("AETHER DHCP ADDRESS INSTALL FAILED\n", 36);
+                        return 1;
+                    }
+                }
+                continue;
+            }
             uint8_t source[16], hop[16];
             static const uint8_t loopback[16] = {[15] = 1};
             bool wire_loopback = true;
@@ -369,12 +558,12 @@ int aether_main(void) {
             continue;
         }
         size_t reply_length = 0;
-        bool reply = aether_ipv6_control_reply(incoming, (size_t)length, mac, address,
+        bool reply = aether_ipv6_control_reply(frame, frame_length, mac, address,
                                                 outgoing, sizeof(outgoing), &reply_length);
         for (unsigned i = 0; !reply && i < AETHER_SLAAC_COUNT; ++i) {
             const struct aether_slaac_address *a = &slaac.addresses[i];
             if (a->state == AETHER_SLAAC_PREFERRED || a->state == AETHER_SLAAC_DEPRECATED)
-                reply = aether_ipv6_control_reply(incoming, (size_t)length, mac, a->address,
+                reply = aether_ipv6_control_reply(frame, frame_length, mac, a->address,
                                                  outgoing, sizeof(outgoing), &reply_length);
         }
         if (!reply) continue;

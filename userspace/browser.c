@@ -2,6 +2,7 @@
 #include "include/window_client.h"
 #include "html_document.h"
 #include "html_forms.h"
+#include "include/input_keys.h"
 #include "browser_font.h"
 #include "browser_url.h"
 #include "dns.h"
@@ -170,8 +171,12 @@ static bool normalize(const char *input, char out[ADDRESS]) {
 static bool start_network(void) {
     if (network) return true;
     static const char image[]="network";
+    static const struct aether_task_file_cap iid_cap={
+        .name="ipv6-iid.key", .name_length=sizeof("ipv6-iid.key")-1u,
+        .rights=AETHER_TASK_RIGHT_AFS_READ
+    };
     int64_t child=aether_syscall6(AETHER_SYS_TASK_CREATE_WITH_CAPS,(uintptr_t)image,
-        sizeof(image)-1u,AETHER_TASK_RIGHT_NET,0,0,0);
+        sizeof(image)-1u,AETHER_TASK_RIGHT_NET,(uintptr_t)&iid_cap,1,0);
     if (child<=0) return false;
     network=(uint64_t)child; return true;
 }
@@ -180,55 +185,76 @@ static void retry_delay(void) {
     while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-start<10u)
         (void)aether_call0(AETHER_SYS_YIELD);
 }
-static bool fetch_network(const struct aether_browser_url *url, uint8_t *body, size_t *length) {
+static bool fetch_network(struct aether_browser_url *url, uint8_t *body, size_t *length) {
+    struct aether_browser_url current=*url;
     uint64_t start=(uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
-    uint8_t address[16];
-    if (url->literal) {
-        for (unsigned i=0; i<16; ++i) address[i]=url->address[i];
-    } else {
-        struct aether_dns_answers answers;
-        enum aether_dns_status result;
+    for (unsigned redirects=0; redirects<=AETHER_BROWSER_REDIRECT_MAX; ++redirects) {
+        uint8_t address[16];
+        if (current.literal) {
+            for (unsigned i=0; i<16; ++i) address[i]=current.address[i];
+        } else {
+            struct aether_dns_answers answers;
+            enum aether_dns_status dns_result;
+            do {
+                dns_result=aether_dns_resolve_aaaa_system(network,current.host,500,&answers,0);
+                if (dns_result==AETHER_DNS_OK && answers.count) break;
+                if (dns_result==AETHER_DNS_NO_ENTROPY) {
+                    load_error="DNS needs a random source."; return false;
+                }
+                /* Router advertisements and address validation may still be pending. */
+                if (dns_result!=AETHER_DNS_NO_SERVER && dns_result!=AETHER_DNS_TIMEOUT &&
+                    dns_result!=AETHER_DNS_TRANSPORT && dns_result!=AETHER_DNS_BUSY) {
+                    load_error="IPv6 DNS query was rejected."; return false;
+                }
+                retry_delay();
+            } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-start<3000);
+            if (dns_result!=AETHER_DNS_OK || !answers.count) return false;
+            for (unsigned i=0; i<16; ++i) address[i]=answers.addresses[0][i];
+        }
+        uint8_t random[2];
+        if (aether_call2(AETHER_SYS_RANDOM,(uintptr_t)random,2)!=2) return false;
+        uint16_t port=(uint16_t)(49152u+(((unsigned)random[0]<<8|random[1])&0x3fffu));
+        struct aether_http_response response;
+        enum aether_http_result result;
+        uint64_t attempt=(uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
         do {
-            result=aether_dns_resolve_aaaa_system(network,url->host,500, &answers,0);
-            if (result==AETHER_DNS_OK && answers.count) break;
-            /* Router advertisements and address validation may still be pending. */
-            if (result!=AETHER_DNS_NO_SERVER && result!=AETHER_DNS_TIMEOUT &&
-                result!=AETHER_DNS_TRANSPORT && result!=AETHER_DNS_BUSY) return false;
-            retry_delay();
-        } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-start<1500);
-        if (result!=AETHER_DNS_OK || !answers.count) return false;
-        for (unsigned i=0; i<16; ++i) address[i]=answers.addresses[0][i];
+            if (current.secure)
+                result=aether_https_get_ipv6(network,address,port,current.port,current.host,current.authority,
+                                             current.target,3000,body,AETHER_HTML_SOURCE_MAX,&response);
+            else
+                result=aether_http_get_ipv6(network,address,port,current.port,current.authority,current.target,
+                                            1000,body,AETHER_HTML_SOURCE_MAX,&response);
+            if (result==AETHER_HTTP_OK) break;
+            if (result==AETHER_HTTP_NO_TRUST) {
+                load_error="HTTPS requires a valid trust bundle and system clock."; return false;
+            }
+            if (result==AETHER_HTTP_TLS) {
+                load_error="HTTPS authentication or protocol check failed."; return false;
+            }
+            if (result==AETHER_HTTP_NO_ENTROPY) {
+                load_error="Network security requires a random source."; return false;
+            }
+            if (result!=AETHER_HTTP_TRANSPORT && result!=AETHER_HTTP_BUSY) return false;
+            (void)aether_call0(AETHER_SYS_YIELD);
+        } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-attempt<1500);
+        if (result!=AETHER_HTTP_OK) return false;
+        if (response.status==301 || response.status==302 || response.status==303 ||
+            response.status==307 || response.status==308) {
+            struct aether_browser_url next;
+            if (!aether_browser_http_redirect(response.status,&current,response.location,
+                                               redirects,&next)) return false;
+            current=next;
+            continue;
+        }
+        if (response.status<200 || response.status>=300) return false;
+        *url=current;
+        *length=response.length;
+        return true;
     }
-    uint8_t random[2];
-    if (aether_call2(AETHER_SYS_RANDOM,(uintptr_t)random,2)!=2) return false;
-    uint16_t port=(uint16_t)(49152u+(((unsigned)random[0]<<8|random[1])&0x3fffu));
-    struct aether_http_response response;
-    enum aether_http_result result;
-    do {
-        if (url->secure)
-            result=aether_https_get_ipv6(network,address,port,url->port,url->host,url->authority,
-                                         url->target,3000,body,AETHER_HTML_SOURCE_MAX,&response);
-        else
-            result=aether_http_get_ipv6(network,address,port,url->port,url->authority,url->target,
-                                        1000,body,AETHER_HTML_SOURCE_MAX,&response);
-        if (result==AETHER_HTTP_OK) break;
-        if (result==AETHER_HTTP_NO_TRUST) {
-            load_error="HTTPS requires a valid trust bundle and system clock."; return false;
-        }
-        if (result==AETHER_HTTP_TLS) {
-            load_error="HTTPS authentication or protocol check failed."; return false;
-        }
-        if (result==AETHER_HTTP_NO_ENTROPY) {
-            load_error="Network security requires a random source."; return false;
-        }
-        if (result!=AETHER_HTTP_TRANSPORT && result!=AETHER_HTTP_BUSY) return false;
-        (void)aether_call0(AETHER_SYS_YIELD);
-    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS)-start<1500);
-    if (result!=AETHER_HTTP_OK || response.status<200 || response.status>=300) return false;
-    *length=response.length; return true;
+    return false;
 }
 struct fetch_job {
-    const struct aether_browser_url *url;
+    struct aether_browser_url *url;
     uint8_t *body;
     size_t *length;
     unsigned ready;
@@ -240,21 +266,22 @@ static uint64_t fetch_worker(void *argument) {
         (void)aether_call0(AETHER_SYS_YIELD);
     return fetch_network(job->url,job->body,job->length) ? 0u : 1u;
 }
-static bool fetch_http(const struct aether_browser_url *url, uint8_t *body, size_t *length) {
-    if (!start_network()) return false;
+static bool fetch_http(struct aether_browser_url *url, uint8_t *body, size_t *length) {
+    if (!start_network()) { load_error="Network service could not start."; return false; }
     struct fetch_job job={url,body,length,0};
     int64_t worker=aether_thread_create(fetch_worker,&job,8);
-    if (worker<=0) return false;
+    if (worker<=0) { load_error="Network worker could not start."; return false; }
     if (aether_call2(AETHER_SYS_IPC_GRANT,worker,network)!=0 ||
         aether_call2(AETHER_SYS_IPC_GRANT,network,worker)!=0) {
         (void)aether_call1(AETHER_SYS_TASK_TERMINATE,worker);
         (void)aether_thread_join((uint64_t)worker);
+        load_error="Network IPC setup failed.";
         return false;
     }
     __atomic_store_n(&job.ready,1u,__ATOMIC_RELEASE);
     return aether_thread_join((uint64_t)worker)==0;
 }
-static bool load_page(const char *address, uint32_t *anchor) {
+static bool load_page(char address[ADDRESS], uint32_t *anchor) {
     size_t n=0; const char *fragment=0;
     struct aether_browser_url url;
     if (same(address,"home:")) {
@@ -262,6 +289,7 @@ static bool load_page(const char *address, uint32_t *anchor) {
         for (size_t i=0; i<n; ++i) scratch->source[i]=(uint8_t)home[i];
     } else if (prefix(address,"http://") || prefix(address,"https://")) {
         if (!aether_browser_http_url(address,&url) || !fetch_http(&url,scratch->source,&n)) return false;
+        copy(address,ADDRESS,url.canonical);
         fragment=url.fragment;
     } else {
         if (!prefix(address,"file:")) return false;
@@ -371,6 +399,8 @@ static bool activate_control(uint16_t node) {
     if (!c || (c->flags&AETHER_HTML_ATTR_DISABLED) || c->kind==AETHER_CONTROL_HIDDEN) return false;
     page->forms.focused=node;
     if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
+    else if (c->kind==AETHER_CONTROL_RADIO)
+        (void)aether_html_forms_radio(&page->document,&page->forms,node,0);
     else if (c->kind==AETHER_CONTROL_SUBMIT) submit_form(node);
     else c->cursor=c->length;
     return true;
@@ -397,12 +427,24 @@ static bool form_key(uint32_t key) {
     struct aether_html_control *c=aether_html_control(&page->forms,page->forms.focused);
     if (!c) return false;
     if (key==27u) { page->forms.focused=0; return true; }
+    if (c->kind==AETHER_CONTROL_RADIO &&
+        (key==AETHER_KEY_UP || key==AETHER_KEY_LEFT ||
+         key==AETHER_KEY_DOWN || key==AETHER_KEY_RIGHT)) {
+        (void)aether_html_forms_radio(&page->document,&page->forms,c->node,
+            key==AETHER_KEY_UP || key==AETHER_KEY_LEFT ? -1 : 1);
+        return true;
+    }
     if (key=='\r' || key=='\n') {
         if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
+        else if (c->kind==AETHER_CONTROL_RADIO)
+            (void)aether_html_forms_radio(&page->document,&page->forms,c->node,0);
         else submit_form(c->node);
         return true;
     }
     if (key==' ' && c->kind==AETHER_CONTROL_CHECKBOX) { c->checked=!c->checked; return true; }
+    if (key==' ' && c->kind==AETHER_CONTROL_RADIO) {
+        (void)aether_html_forms_radio(&page->document,&page->forms,c->node,0); return true;
+    }
     if (key==' ' && c->kind==AETHER_CONTROL_SUBMIT) { submit_form(c->node); return true; }
     if (c->kind==AETHER_CONTROL_TEXT) { (void)aether_html_forms_edit(&page->forms,key); return true; }
     return true;
@@ -413,6 +455,8 @@ int64_t aether_main(void) {
     canvas=aether_memory_map((W*H*sizeof(uint32_t)+AETHER_PAGE_SIZE-1u)/AETHER_PAGE_SIZE);
     if (!page || !scratch || !canvas || !aether_window_client_connect(&client) ||
         !aether_window_client_open(&client,80,40,width,height,&window,&reply)) return 1;
+    /* Begin router discovery while local pages render, before the first request. */
+    (void)start_network();
     if ((!navigate("file:index.html",true) && !navigate("home:",true)) || !draw()) return 2;
     (void)aether_window_client_title(&client, window, "BROWSER", &reply);
     aether_write("AETHER BROWSER READY\n",sizeof("AETHER BROWSER READY\n")-1u);

@@ -93,6 +93,10 @@ one and four virtual CPUs. The AEX reads the test trust bundle from AFS,
 obtains UTC from the kernel and verifies the chain and handshake signature
 using the native code. Network traffic is replayed from the host exchange.
 
+Both `x509-test` and `tls-client-test` are included in the host-side `make
+test` target so certificate-path and handshake regressions are checked with
+the rest of the native suite.
+
 `make https-browser-qemu-test` boots the graphical browser with a temporary
 test CA in AFS. An OpenSSL-backed peer exchanges live TLS records over the
 isolated IPv6 fixture. The test checks the rendered page after authentication.
@@ -117,8 +121,10 @@ untrusted writers. No public root bundle is installed by default.
 `aether_tls_trust_open` loads this file from AFS, obtains the current UTC
 value from the kernel and initializes the store. Initialize the handle to
 zero before opening it. Call `aether_tls_trust_close` after the connection
-to release its mapping. The store callbacks can be passed to the TLS client.
-The browser does not call this loader yet.
+to release its mapping. The HTTPS transport opens this trust file for each
+request, passes the store callbacks to the TLS client, and closes the mapping
+when the request finishes. The browser shows a distinct error if the bundle
+or clock is unavailable. No public root bundle is installed by default.
 
 ATB1 starts with the four ASCII bytes `ATB1`, a big-endian 16-bit root count,
 two zero bytes and a sequence of 24-bit big-endian lengths followed by DER

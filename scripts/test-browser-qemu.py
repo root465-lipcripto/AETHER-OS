@@ -16,6 +16,9 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
+# Browser DNS/TLS use the kernel random syscall. The generic qemu64 model does
+# not expose RDRAND; use the AMD model by default while retaining an override.
+os.environ.setdefault("AETHER_QEMU_CPU", "EPYC-v4")
 sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"scripts")]
 import afs
 
@@ -38,16 +41,23 @@ def main():
         (work/"index.html").write_text(
             "<p><a href='about.html#section'>Open local</a></p>"
             "<form action='about.html' method='get'><input name='q' required>"
-            "<input type='checkbox' name='all'><button>Search</button></form>")
+            "<input type='checkbox' name='all'>"
+            "<input type='radio' name='mode' value='safe' checked>"
+            "<input type='radio' name='mode' value='fast'><button>Search</button></form>")
         scheme="https" if args.https else "http"
         (work/"about.html").write_text(
             "<h1 id='section' style='color:#14a03c'>Local</h1>"
             f"<p><a href='{scheme}://example.test:8080/page'>Open remote</a></p>"
-            f"<form action='{scheme}://example.test:8080/page' method='get'>"
+            f"<form action='{scheme}://example.test:8080/redirect' method='get'>"
             "<input name='q' required><input type='checkbox' name='all'>"
+            "<input type='radio' name='mode' value='safe' checked>"
+            "<input type='radio' name='mode' value='fast'>"
             "<button>Search</button></form>")
+        iid_key=work/"test-iid.key"
+        iid_key.write_bytes(net.IID_SECRET)
         subprocess.run([sys.executable,ROOT/"scripts/build-desktop-image.py",
-                        "--output",work/"afs.raw","--web-root",work],
+                        "--output",work/"afs.raw","--web-root",work,
+                        "--iid-key",iid_key],
                        check=True,stdout=subprocess.DEVNULL)
         if args.https:
             sys.path.insert(0,str(ROOT/"tests"))
@@ -148,8 +158,8 @@ def main():
                             def send_key(name):
                                 action("send-key",{"keys":[{"type":"qcode","data":name}],"hold-time":80})
                                 time.sleep(.3)
-                            # Edit a required field, toggle a checkbox and submit a GET form.
-                            for name in ("tab","a","spc","b","tab","spc","tab","ret"):
+                            # Edit text, toggle a checkbox, use a radio arrow key, submit GET.
+                            for name in ("tab","a","spc","b","tab","spc","tab","right","tab","ret"):
                                 send_key(name)
                             deadline=time.monotonic()+20
                             while not color_present((20,160,60)):
@@ -177,12 +187,13 @@ def main():
                             while not color_present((20,160,60)):
                                 if time.monotonic()>deadline: raise AssertionError("forward navigation failed")
                                 time.sleep(.1)
-                            move(0,18)
-                            for name in ("tab","a","spc","b","tab","spc","tab","ret"):
-                                send_key(name)
                             net.check_dad_probe(connection)
                             wait(b"AETHER IPV6 CONTROL READY",20)
                             net.test_router_discovery(connection,global_echo=False,dns=True)
+                            time.sleep(1.2)  # Complete DAD before the browser starts its DNS lookup.
+                            move(0,18)
+                            for name in ("tab","a","spc","b","tab","spc","tab","right","tab","ret"):
+                                send_key(name)
                             try:
                                 serve_dns(connection)
                             except TimeoutError:
@@ -191,8 +202,15 @@ def main():
                                     except TimeoutError: break
                                 print("Browser serial:",repr(output[-5000:]),flush=True)
                                 raise
-                            if args.https: serve_https(connection,cert,key)
-                            else: serve_http(connection)
+                            try:
+                                if args.https: serve_https(connection,cert,key)
+                                else: serve_http(connection)
+                            except Exception:
+                                while True:
+                                    try: output.extend(serial.recv(4096))
+                                    except TimeoutError: break
+                                print("Browser serial:",repr(output[-5000:]),flush=True)
+                                raise
                             deadline=time.monotonic()+30
                             while not color_present((192,32,48)):
                                 if time.monotonic()>deadline:
@@ -234,17 +252,18 @@ def main():
                             action("send-key",{"keys":[{"type":"qcode","data":"q"}],"hold-time":80})
                             wait(b"AETHER BROWSER CLOSED")
                             protocol="HTTPS" if args.https else "HTTP"
-                            print(f"UEFI: browser links, history, GET forms, IPv6 DNS/{protocol}, rendering, resize, maximize, restore and shutdown verified")
+                            redirect=" and 302 relative redirect" if not args.https else " and 302 relative HTTPS redirect"
+                            print(f"UEFI: browser links, history, GET forms, IPv6 DNS/{protocol}{redirect}, rendering, resize, maximize, restore and shutdown verified")
                 finally:
                     proc.terminate()
                     try: proc.wait(timeout=3)
                     except subprocess.TimeoutExpired: proc.kill(); proc.wait()
 
 def serve_dns(connection):
-    local=ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    local=net.stable_address("2001:db8:1::")
     server=ipaddress.IPv6Address("2001:db8:1::2").packed
     answer=ipaddress.IPv6Address("2001:db8:1::1").packed
-    link=ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    link=net.stable_address("fe80::")
     mac=bytes.fromhex("020000000001")
     while True:
         f=net.frame_read(connection,10)
@@ -254,6 +273,13 @@ def serve_dns(connection):
     while True:
         f=net.frame_read(connection,10)
         if len(f)>=62 and f[20]==17 and f[38:54]==server: break
+    answer_dns_frame(connection,f)
+
+def answer_dns_frame(connection,f):
+    local=net.stable_address("2001:db8:1::")
+    server=ipaddress.IPv6Address("2001:db8:1::2").packed
+    answer=ipaddress.IPv6Address("2001:db8:1::1").packed
+    mac=bytes.fromhex("020000000001")
     port,dst,size=struct.unpack_from("!HHH",f,54)
     require(dst==53 and f[22:38]==local and size==len(f)-54 and
             not net.checksum(local+server+struct.pack("!I3xB",size,17)+f[54:]),"DNS datagram")
@@ -269,16 +295,25 @@ def serve_dns(connection):
     net.frame_write(connection,net.MAC+mac+b"\x86\xdd"+header+udp)
 
 def tcp_peer(connection):
-    local=ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    local=net.stable_address("2001:db8:1::")
     peer=ipaddress.IPv6Address("2001:db8:1::1").packed
     mac=bytes.fromhex("020000000001")
-    for _ in range(32):
+    syn=None
+    for _ in range(64):
         frame=net.frame_read(connection,10)
-        if len(frame)>=86 and frame[20]==58 and frame[54]==135 and frame[62:78]==peer: break
-    else: raise AssertionError("missing neighbor solicitation")
-    advertisement=bytes((136,0,0,0,0x60,0,0,0))+peer+bytes((2,1))+mac
-    link=ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
-    net.frame_write(connection,net.icmpv6_frame(peer,link,mac,net.MAC,advertisement,255))
+        if len(frame)>=86 and frame[20]==58 and frame[54]==135 and frame[62:78]==peer:
+            advertisement=bytes((136,0,0,0,0x60,0,0,0))+peer+bytes((2,1))+mac
+            link=net.stable_address("fe80::")
+            net.frame_write(connection,net.icmpv6_frame(peer,link,mac,net.MAC,advertisement,255))
+        if len(frame)>=74 and frame[20]==6 and frame[22:38]==local and frame[38:54]==peer:
+            tcp=frame[54:]
+            size=(tcp[12]>>4)*4
+            if len(tcp)>=20 and size>=20 and tcp[13]&2:
+                syn=(struct.unpack_from("!H",tcp)[0],struct.unpack_from("!I",tcp,4)[0])
+                break
+        if len(frame)>=62 and frame[20]==17 and frame[38:54]==ipaddress.IPv6Address("2001:db8:1::2").packed:
+            answer_dns_frame(connection,frame)
+    if syn is None: raise AssertionError("missing TCP SYN after neighbor discovery")
     def receive():
         while True:
             f=net.frame_read(connection,10)
@@ -296,9 +331,7 @@ def tcp_peer(connection):
         header=bytearray(40); header[0],header[6],header[7]=0x60,6,64
         struct.pack_into("!H",header,4,len(tcp)); header[8:24],header[24:40]=peer,local
         net.frame_write(connection,net.MAC+mac+b"\x86\xdd"+header+tcp)
-    while True:
-        port,seq,flags,data=receive()
-        if flags&2: break
+    port,seq=syn
     client=(seq+1)&0xffffffff; remote=90000
     send(port,remote,client,0x12)
     return receive,send,port,client,remote
@@ -313,7 +346,25 @@ def serve_http(connection):
         require(offset<=len(request),"out of order request")
         request.extend(data[min(len(data),len(request)-offset):])
         send(port,remote+1,client+len(request),0x10)
-    require(request.startswith(b"GET /page?q=a+b&all=on HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP form request")
+    require(request.startswith(b"GET /redirect?q=a+b&all=on&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP redirect request")
+    response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
+    send(port,remote+1,client+len(request),0x18,response)
+    while True:
+        p,seq,flags,data=receive()
+        if p==port and flags&1:
+            send(port,remote+1+len(response),seq+1,0x11); break
+
+    receive,send,port,client,remote=tcp_peer(connection)
+    request=bytearray()
+    while not request.endswith(b"\r\n\r\n"):
+        p,seq,flags,data=receive()
+        if p!=port or not data: continue
+        offset=(seq-client)&0xffffffff
+        require(offset<=len(request),"out of order final request")
+        request.extend(data[min(len(data),len(request)-offset):])
+        send(port,remote+1,client+len(request),0x10)
+    require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),
+            f"HTTP final request after redirect: {request!r}")
     body=b"<p style='color:#c02030'>Remote document</p>"
     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
     send(port,remote+1,client+len(request),0x18,response)
@@ -322,7 +373,7 @@ def serve_http(connection):
         if p==port and flags&1:
             send(port,remote+1+len(response),seq+1,0x11); break
 
-def serve_https(connection,cert,key):
+def serve_https(connection,cert,key,redirected=False):
     """OpenSSL MemoryBIO peer over the same isolated Ethernet fixture."""
     receive,send,port,client,remote=tcp_peer(connection)
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -343,6 +394,7 @@ def serve_https(connection,cert,key):
         if flags&1:
             send(port,sent,client+len(received)+1,0x11)
             require(responded,"TLS connection closed before response")
+            if not redirected: return serve_https(connection,cert,key,True)
             return
         if data:
             offset=(seq-client)&0xffffffff
@@ -361,9 +413,15 @@ def serve_https(connection,cert,key):
                             if not part: break
                             request.extend(part)
                             if b"\r\n\r\n" in request:
-                                require(request.startswith(b"GET /page?q=a+b&all=on HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTPS form request")
-                                body=b"<p style='color:#c02030'>Remote document</p>"
-                                response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
+                                if redirected:
+                                    require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),
+                                            f"HTTPS final request after redirect: {request!r}")
+                                    body=b"<p style='color:#c02030'>Remote document</p>"
+                                    response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
+                                else:
+                                    require(request.startswith(b"GET /redirect?q=a+b&all=on&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
+                                            "HTTPS redirect request")
+                                    response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
                                 tls.write(response)
                                 responded=True
                                 break

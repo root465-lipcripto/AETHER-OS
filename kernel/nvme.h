@@ -16,6 +16,8 @@ bool aether_nvme_flush_supported(void);
 bool aether_nvme_read_sectors(uint64_t sector, void *data, size_t count);
 bool aether_nvme_write_sectors(uint64_t sector, const void *data, size_t count);
 bool aether_nvme_flush(void);
+bool aether_nvme_irq_active(void);
+bool aether_nvme_handle_irq(void);
 int aether_nvme_async_start(uint64_t owner, uint64_t sector, size_t count);
 int aether_nvme_async_write(uint64_t owner, uint64_t sector, const void *data, size_t count);
 int aether_nvme_async_flush(uint64_t owner);

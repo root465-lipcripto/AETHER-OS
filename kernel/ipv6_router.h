@@ -44,6 +44,8 @@ struct aether_router_state {
     uint32_t search_generation;
     uint32_t mtu, reachable_ms, retrans_ms;
     uint8_t hop_limit;
+    uint8_t last_ra_source[16], last_ra_link_address[6];
+    bool last_ra_has_link_address, managed_config, other_config;
 };
 size_t aether_router_solicit(const uint8_t mac[6], const uint8_t local[16],
                               uint8_t *frame, size_t capacity);

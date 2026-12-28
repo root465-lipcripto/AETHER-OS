@@ -28,7 +28,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Report firmware mode and CPU vendor over serial.
 - [x] Define stable machine-readable boot failure codes. See [Boot failure records](BOOT_FAILURES.md) for tested cases and remaining coverage.
 - [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
-- Keep a BIOS image only if it remains useful for compatibility and testing.
+- [x] Keep the BIOS image for compatibility and BIOS-only regression testing.
 
 **Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean boots and broader malformed-header cases remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
 
@@ -106,8 +106,10 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Transfer AFS blocks in single VirtIO requests and collect read-ahead through MSI-X, with polling on legacy devices.
 - [x] Deliver modern VirtIO-net RX notifications through MSI-X and wake blocked tasks, with timed polling when MSI-X is unavailable. Verify BIOS and UEFI with one and four CPUs.
 - [x] Add an NVMe PCIe storage path with controller identification, bounded queues, AFS reads, writes and flushes. Verify 512-byte and 4 KiB namespaces in BIOS and UEFI QEMU. See [NVMe storage](NVME.md).
+- [x] Deliver NVMe I/O completion through MSI-X and wake a blocked storage task; verify timer polling when MSI-X setup is unavailable in BIOS and UEFI QEMU. See [NVMe storage](NVME.md).
+- [x] Add a reproducible host-KVM test that boots BIOS and UEFI images with the physical AMD host CPU profile, exercises QEMU's AMD TopologyExtensions leaf, and verifies four-CPU startup. See [Hardware testing](HARDWARE_TESTING.md); this does not replace bare-metal testing.
 - Extend queue and feature support and add interrupt-driven operation.
-- Add an AMD physical-device inventory before selecting specific NVMe, SATA, USB, Ethernet, audio, and framebuffer targets.
+- [x] Inventory an actual AMD development host and document its available NVMe, USB, networking, audio, and graphics devices before selecting driver targets. See [Hardware testing](HARDWARE_TESTING.md); native device support remains open.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
 **Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one queue with foreground waits and optional interrupt-driven read-ahead. Ethernet, IPv4, and initial IPv6 parsing and a VirtIO-net device are covered in Milestone 8. Physical devices remain open.
@@ -132,13 +134,24 @@ This roadmap describes a staged path toward a usable independent operating syste
 
 **Acceptance so far:** `make afs-test` formats and inspects disposable images; tests reject truncated and checksum-corrupted metadata and exercise files in non-overlapping extents. `make afs-mount-test` verifies BIOS QEMU reads, AEX execution, ring-3 file creation and read-back, per-task global and filename-scoped rights, kernel create/replace writes across boots, host-side data and metadata validation, malformed-image rejection, and recovery from a prepared redo record. `make user-session-test` verifies the default kernel launches `init.aex` from an attached AFS volume and safely falls back when the file is absent. Writes require device `FLUSH`; physical storage and real power interruption remain untested. `make afs-revocation-qemu-test` verifies live removal of global, filename, path, and network rights throughout a three-level process tree under BIOS and UEFI, plus `-EPERM` and `-EACCES` failures without partial revocation.
 
+On 2026-12-27, `make system-disk-qemu-test bios-system-disk-qemu-test`
+passed with the generated GPT image. The desktop booted from its own AFS
+partition on UEFI and BIOS via VirtIO-blk and NVMe. Tests verified writes
+across remounts, isolation from unrelated disks, duplicate ESP identity
+rejection, and rejection of damaged GPT/kernel data. The desktop interaction
+suite also passed from the GPT system disk on both firmware paths. The
+standalone image verifier accepted the output and wrote partition and
+whole-image SHA-256 values to a manifest under `build/`.
+
 The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, synchronous `run <aex> [args...]`, concurrent `start <aex> [args...]`, `start-read <aex> [args...]`, `start-net <aex> [args...]`, per-child `status`, nonblocking `reap`, selected `wait N`, `stop N`, wait-all, and `exit`. Each AEX launch command accepts single or double quotes and backslash escapes, with up to eight 63-byte arguments; `start-read` and `start-net` preserve their read-only AFS and network rights respectively. The same lexer handles quoted paths for `ls`, `cat`, `mkdir`, `rename`, `rm`, and `edit`, bounded to 96 bytes per shell path token, with AFS components capped at 56 bytes. It accepts COM1 or an optional translated PS/2 keyboard. The QEMU user-session test sends `version` and `exit` through QMP keyboard events, verifies 13 translated make codes arrived through IRQ1 and that UART received no test bytes. IRQ1 uses the same blocked-reader wake path as COM1 IRQ4. PS/2 supports set-1 US ASCII with Shift, Caps Lock, Enter, Backspace, and Tab; extended keys and alternate layouts remain unsupported. On UEFI, AEX console output is also drawn into the validated GOP framebuffer using a fixed-width text grid with line wrapping, tabs, backspace, and scroll; BIOS keeps COM1 as the interactive text path.
 
 ## Milestone 7 — User interaction
 
-- [ ] Extend the initial shell's general command parser beyond AEX run arguments.
+- [x] Extend the initial shell's general command parser beyond AEX run arguments; reuse the bounded lexer for AFS paths, supervisor names, and child indexes. `make user-session-test` and `make services-qemu-test` verify quoted operands and malformed input.
 - [x] Parse quoted and backslash-escaped arguments for synchronous and concurrent AEX launches; reject malformed quotes, trailing escapes, more than eight arguments, and arguments over 63 bytes.
 - [x] Reuse the bounded lexer for quoted AFS paths in `ls`, `cat`, `mkdir`, `rename`, `rm`, and `edit`; preserve both rename operand lengths.
+- [x] Reuse the bounded lexer for supervisor `svc start`, `svc stop`, and `svc restart` names; reject extra operands and malformed quoting.
+- [x] Parse selected-child `wait N` and `stop N` operands through the bounded lexer; accept quoted or escaped single-digit indexes and reject extra or empty operands.
 - [x] Add an initial UEFI GOP boot console with bounded RGBX/BGRX mode validation and VGA fallback for BIOS.
 - [x] Add optional PS/2 keyboard input to the ring-3 console, with IRQ1 buffering and blocked-reader wakeup.
 - [x] Render the ring-3 console through UEFI GOP with line editing, wrapping, vertical scrolling, a caret, and basic ANSI SGR color attributes.
@@ -173,14 +186,17 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, polling completion, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
+- [x] Reassemble bounded IPv6 fragment sets out of order, reject overlap and invalid ECN combinations, expire incomplete sets, and verify UDP delivery under BIOS and UEFI QEMU.
+- [x] Replace MAC-derived SLAAC interface identifiers with RFC 7217 stable opaque identifiers using a protected persistent per-install secret, prefix-specific generation and bounded DAD-counter retries. Host tests cover derivation and retries; BIOS/UEFI QEMU tests cover Neighbor discovery, conflict retry, resolution, DHCPv6, and normal desktop first-boot secret provisioning/readback.
 - [x] Add a Ring 3 ICMPv6 service for link-local echo replies and responses to Neighbor Solicitations. Verify checksums and replies through QEMU on BIOS and UEFI.
 - [x] Resolve link-local neighbors through IPC, with a bounded cache, expiration, solicitation retries and timeout. Verify the exchange on BIOS and UEFI.
-- [x] Track neighbor reachability through REACHABLE, STALE, DELAY and PROBE, including unicast probes, expiry after failed probes, and trusted upper-layer confirmation.
+- [x] Track neighbor reachability through REACHABLE, STALE, DELAY and PROBE, including unicast probes, expiry after failed probes, and trusted upper-layer confirmation. Apply Router Advertisement Reachable Time randomization and Retrans Timer values, and seed or refresh the router's STALE link-layer binding from SLLAO. Verify neighbor resolution, DNS, TCP, HTTP, and browser HTTP/HTTPS on BIOS and UEFI QEMU.
 - [x] Configure autonomous /64 addresses with DAD, lifetime transitions and the unauthenticated two-hour rule. Verify global ICMPv6 and duplicate rejection in QEMU.
 - [x] Transfer IPv6 UDP payloads up to 1232 bytes through bounded IPC chunks and verify bidirectional delivery in BIOS and UEFI QEMU.
 - [x] Provide bounded IPv6 UDP endpoints over IPC with checksum validation, route selection and neighbor resolution. Verify bidirectional datagrams in QEMU.
 - [x] Select IPv6 next hops and source addresses through IPC, and resolve global neighbors covered by an on-link prefix. Verify direct and routed destinations in QEMU.
 - [x] Solicit routers and retain validated default-router and prefix advertisements with lifetimes and an IPC query interface. Check discovery on BIOS and UEFI.
+- [x] Retain the validated Router Advertisement Managed and Other Configuration flags for DHCPv6 policy; verify flag updates and clearing with host tests and the BIOS/UEFI neighbor-discovery QEMU suite.
 - [x] Probe the derived link-local address with Duplicate Address Detection before enabling the service. Verify conflict rejection and successful startup on BIOS and UEFI.
 - [x] Add a bounded DNS AAAA resolver over IPv6 UDP, validate compressed names and CNAME chains, and test replies and timeout in QEMU.
 - [x] Discover recursive DNS servers through IPv6 RDNSS advertisements and try alternate servers on timeout.
@@ -196,9 +212,14 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Negotiate TCP SACK and track selectively acknowledged ranges during loss recovery.
 - [x] Negotiate TCP window scaling and apply the peer's shift to established windows.
 - [x] Negotiate TCP timestamps, echo recent values, reject stale segments with PAWS and use timestamp RTT samples.
+- [x] Negotiate classic TCP ECN, preserve IPv6 ECN codepoints, echo CE with ECE, reduce congestion on ECE and acknowledge it with CWR; verify CE/ECE/CWR against an independent QEMU peer on BIOS and UEFI.
+- [x] Handle simultaneous TCP open without advancing or retransmitting the local SYN sequence incorrectly; verify it against an independent peer under BIOS and UEFI while retaining active HTTP/HTTPS and passive-listener coverage.
 - [x] Provide an IPv6 HTTP/1.1 GET client with bounded response parsing and BIOS/UEFI integration tests. See [HTTP.md](HTTP.md).
 - Extend TCP with more options and conformance testing.
-- Implement DHCP and HTTP after lower layers have validation suites.
+- [x] Add bounded DHCPv6 Solicit, Request and Information-request builders plus strict Advertise/Reply parsing for DUID-LL, IA_NA/IAADDR, DNS and search options; cover valid and malformed messages with host tests.
+- [x] Connect DHCPv6 Solicit/Advertise/Request/Reply and Information-request/Reply to validated RA M/O policy, retry active exchanges, run DAD before exposing IA_NA addresses, merge DHCP DNS/search options into router IPC, and verify stateful and O-only exchanges under BIOS/UEFI QEMU.
+- [x] Schedule DHCPv6 Renew at T1 and Rebind at T2, accept a replacement server after Rebind, and withdraw an expired IA_NA plus its DHCP options. Verify timer transitions and expiry in host tests, and exercise Renew/Rebind over BIOS/UEFI QEMU.
+- [x] Verify DHCPv6 IA_NA, DAD, DNS/search and T1 renewal against independent `dnsmasq` and Kea servers under BIOS and UEFI QEMU.
 - Use established cryptographic specifications and conformance vectors for TLS; do not invent cryptographic algorithms.
 - [x] Implement and test SHA-256, HKDF, X25519, ChaCha20-Poly1305 and the
   TLS 1.3 SHA-256 key schedule and encrypted record format. See
@@ -213,7 +234,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Define signed update metadata and verify packages in Ring 3 with a supplied rollback floor. Stage verified candidates in AFS and read them back. See [Signed update packages](UPDATES.md).
 - Implement trusted boot verification, persistent rollback state, trial boot confirmation and recovery before enabling automatic updates.
 
-**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, and `make virtio-net-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, and IPv6 control replies through a transitional VirtIO-net device. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, full IPv6 address and router configuration, reassembly, DHCP, full DNS/TCP and TLS conformance, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
+**Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, `make virtio-net-test`, and `make dhcp6-qemu-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, IPv6 control replies, and a controlled DHCPv6 IA_NA, DNS/search, malformed Advertise/Reply rejection, T1 Renew and T2 Rebind exchange through a transitional VirtIO-net device. `make ipv6-reassembly-test` checks bounded out-of-order reassembly, overlap rejection, expiry, atomic fragments, pre-fragment extension headers and ECN combinations; `make udp-qemu-test` sends a fragmented UDP datagram out of order and verifies delivery in BIOS and UEFI. `make dhcp6-info-qemu-test` verifies an O-only Router Advertisement, Information-request without IA_NA, and DNS/search IPC configuration under BIOS and UEFI. Host DHCPv6 tests cover lease expiry and restart. The stable SLAAC IID helper and bounded retry pass host tests. The normal desktop image provisions a random persistent secret at first supervisor start, verifies AFS readback, and delegates only exact-file read access to the network service; the desktop QEMU test verifies the provision marker. `make neighbor-qemu-test` verifies prefix-specific stable SLAAC, DAD conflict retry and global/link-local Neighbor resolution, cache use and timeout in BIOS and UEFI. The raw network right is shared across a single receive queue. RX/TX uses polling. Interrupts, physical NICs, interoperability beyond tested fixtures and DHCPv6 servers, full DNS/TCP and TLS conformance, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
 **Full acceptance:** protocol suites and malformed-packet tests pass; TLS interoperability is verified against independent endpoints; update failures can recover to a known bootable state.
 
@@ -221,6 +242,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 
 - [x] Add a native graphical HTML document browser with bounded CSS layout, local navigation, history and IPv6 HTTP fetching. See [AETHER Web](BROWSER.md).
 - [x] Add bounded interactive HTML text, checkbox and submit controls with GET form encoding and HTTP/HTTPS integration tests.
+- [x] Add mutually exclusive radio groups, required-group checks, arrow-key selection and successful-control GET encoding; verify end-to-end browser HTTP/HTTPS in UEFI QEMU.
+- [x] Verify bounded browser redirects over HTTP and HTTPS in UEFI QEMU; host tests cover fragment inheritance, supported statuses and the five-hop limit.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.
 
@@ -280,6 +303,27 @@ tests cover read-only media, corrupt packages, damaged records and fallback.
 Signed BIOS loading, automatic kernel health acknowledgement, protected
 rollback state and firmware authentication of the loader remain open.
 See [Signed UEFI boot slots](BOOT_SLOTS.md).
+
+The UEFI loader now allows a valid signed trial to recover from a damaged
+confirmed package after persisting the reduced attempt count. On 2026-12-27,
+`make secure-uefi-test` passed with OVMF and the QEMU EPYC-v4 profile. It
+verified the recovery trial's durable attempt decrement, rejection of damaged
+confirmed and trial packages, read-only-media fallback, trial exhaustion,
+confirmation, and torn-record handling. This remains optional provisioned
+UEFI behavior; it does not enable firmware Secure Boot, signed BIOS loading,
+or physical power-loss guarantees.
+
+## 2026-12-27 — TCP transport interoperability
+
+TCP now negotiates classic ECN in active and passive handshakes, marks only
+data packets ECT(0), carries IPv6 congestion marks into the stream, echoes CE
+with ECE, reduces the congestion window, and sends CWR on the next data
+segment. Host tests check frame codepoints, negotiation, duplicate ECE
+handling and CWR. The same bounded state machine handles simultaneous open
+with both endpoints initiating SYN; the independent peer verifies the SYN,
+SYN-ACK and final ACK sequence under BIOS and UEFI. HTTP and HTTPS browser
+QEMU tests cover the ordinary active handshake, and passive-open traffic is
+also exercised. RFC 3168 extensions and full TCP conformance remain open.
 
 ## 2026-12-22 — Native terminal
 

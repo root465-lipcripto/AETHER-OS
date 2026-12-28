@@ -110,6 +110,22 @@ static bool load_slot(struct efi_system_table *st, efi_handle image, unsigned sl
     return true;
 }
 
+/* 1 means ready, 0 means no usable trial, and -1 means persistence failed. */
+static int load_trial(struct efi_system_table *st, efi_handle image, int current,
+                      struct aether_boot_state *state, void **buffer,
+                      efi_uintn *size, efi_uintn *memory, efi_uintn *offset) {
+    if (state->trial_slot == AETHER_BOOT_NO_TRIAL || !state->attempts ||
+        !load_slot(st, image, state->trial_slot, state->trial_sequence,
+                   buffer, size, memory, offset)) return 0;
+    if (!aether_boot_state_attempt(state) ||
+        !write_state(st, image, 1u - (unsigned)current, state)) {
+        secure_free(st, *buffer);
+        *buffer = 0;
+        return -1;
+    }
+    return 1;
+}
+
 static bool secure_kernel(struct efi_system_table *st, efi_handle image,
                           void **buffer, efi_uintn *size, efi_uintn *memory, efi_uintn *offset) {
     uint8_t first[AETHER_BOOT_STATE_SIZE], second[AETHER_BOOT_STATE_SIZE];
@@ -120,20 +136,25 @@ static bool secure_kernel(struct efi_system_table *st, efi_handle image,
     if (current < 0) { debug_puts("AETHER boot state invalid\r\n"); return false; }
     if (!load_slot(st, image, state.confirmed_slot, state.confirmed_sequence,
                    buffer, size, memory, offset)) {
-        debug_puts("AETHER confirmed slot rejected\r\n"); return false;
+        if (load_trial(st, image, current, &state, buffer, size, memory, offset) > 0) {
+            debug_puts("AETHER recovery trial boot; confirmed slot rejected\r\n");
+            return true;
+        }
+        debug_puts("AETHER confirmed slot rejected; recovery trial unavailable\r\n");
+        return false;
     }
     if (state.trial_slot != AETHER_BOOT_NO_TRIAL) {
         void *trial = 0;
         efi_uintn trial_size = 0, trial_memory = 0, trial_offset = 0;
-        if (state.attempts && load_slot(st, image, state.trial_slot, state.trial_sequence,
-                                        &trial, &trial_size, &trial_memory, &trial_offset)) {
-            if (aether_boot_state_attempt(&state) && write_state(st, image, 1u - (unsigned)current, &state)) {
-                secure_free(st, *buffer);
-                *buffer = trial; *size = trial_size; *memory = trial_memory; *offset = trial_offset;
-                debug_puts("AETHER signed trial boot\r\n");
-                return true;
-            }
-            secure_free(st, trial);
+        int trial_result = load_trial(st, image, current, &state, &trial,
+                                      &trial_size, &trial_memory, &trial_offset);
+        if (trial_result > 0) {
+            secure_free(st, *buffer);
+            *buffer = trial; *size = trial_size; *memory = trial_memory; *offset = trial_offset;
+            debug_puts("AETHER signed trial boot\r\n");
+            return true;
+        }
+        if (trial_result < 0) {
             debug_puts("AETHER trial state write failed; using confirmed slot\r\n");
             return true;
         }

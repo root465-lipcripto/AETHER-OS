@@ -80,6 +80,9 @@ int test_ipv6_cases(void) {
     CHECK(aether_ipv6_parse(&frame, &packet));
     CHECK(packet.fragmented && packet.more_fragments && packet.fragment_id == 42 &&
           !packet.upper_layer_available && packet.payload_length == 8);
+    bytes[43] = 2;
+    CHECK(!aether_ipv6_parse(&frame, &packet));
+    bytes[43] = 1;
     bytes[5] = 15;
     CHECK(!aether_ipv6_parse(&frame, &packet));
     bytes[5] = 16;

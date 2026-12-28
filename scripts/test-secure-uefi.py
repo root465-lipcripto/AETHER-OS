@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Exercise signed A/B kernel selection and durable attempts in OVMF."""
 import os
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import struct
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -14,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import boot_slots as slots
+import afs
 import update_package as package
 
 
@@ -40,6 +43,17 @@ def main():
         initial.write_bytes(package.pack(key, 41, "kernel", "kernel", payload))
         trial = work / "trial.pkg"
         trial.write_bytes(package.pack(key, 42, "kernel", "kernel", trial_payload))
+        candidate_image = work / "candidate.afs"
+        afs.format_image(candidate_image, 2 * 1024 * 1024)
+        trial_data = trial.read_bytes()
+        descriptor = b"AETHSTG1" + struct.pack("<Q", len(trial_data)) + hashlib.sha256(trial_data).digest()
+        descriptor_path = work / "candidate-descriptor"
+        descriptor_path.write_bytes(descriptor)
+        afs.put_file(candidate_image, "candidate.pkg", descriptor_path)
+        for index, offset in enumerate(range(0, len(trial_data), 65536)):
+            chunk_path = work / f"candidate-chunk-{index}"
+            chunk_path.write_bytes(trial_data[offset:offset + 65536])
+            afs.put_file(candidate_image, f"candidate.{index}", chunk_path)
         directory = work / "slots"
         command = [sys.executable, ROOT / "tools/boot_slots.py", "--directory", directory]
         subprocess.run(command + ["init", "--public-key", public, initial], check=True, stdout=subprocess.DEVNULL)
@@ -102,7 +116,8 @@ def main():
 
         boot("AETHER signed confirmed boot")
         assert refresh().confirmed_sequence == 41
-        subprocess.run(command + ["stage", "--public-key", public, trial], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(command + ["stage-afs", "--public-key", public, candidate_image],
+                       check=True, stdout=subprocess.DEVNULL)
         for name in (slots.SLOTS[1], *slots.RECORDS):
             copy_to(name)
         boot("AETHER trial state write failed; using confirmed slot", readonly=True)
@@ -148,16 +163,40 @@ def main():
         boot("AETHER trial abandoned; using confirmed slot")
         assert refresh().trial_slot == slots.NONE
 
-        # A damaged confirmed package must not be executed.
+        # A damaged confirmed package is never executed. With no valid trial,
+        # the loader stops and leaves the operator to recover the ESP.
         confirmed = directory / slots.SLOTS[1]
         original = confirmed.read_bytes()
         damaged = bytearray(original)
         damaged[-1] ^= 1
         confirmed.write_bytes(damaged)
         copy_to(slots.SLOTS[1])
-        boot("AETHER confirmed slot rejected", success=False)
+        boot("AETHER confirmed slot rejected; recovery trial unavailable", success=False)
         confirmed.write_bytes(original)
         copy_to(slots.SLOTS[1])
+
+        # If the confirmed package is damaged but a newer signed trial is
+        # valid, persist its attempt decrement before using it for recovery.
+        current, state = slots.read_state(directory)
+        recovery = work / "recovery.pkg"
+        recovery.write_bytes(package.pack(key, 43, "kernel", "kernel", payload))
+        subprocess.run(command + ["stage", "--public-key", public, recovery], check=True,
+                       stdout=subprocess.DEVNULL)
+        for name in (slots.SLOTS[0], *slots.RECORDS):
+            copy_to(name)
+        damaged = bytearray(original)
+        damaged[-1] ^= 1
+        confirmed.write_bytes(damaged)
+        copy_to(slots.SLOTS[1])
+        boot("AETHER recovery trial boot; confirmed slot rejected")
+        assert refresh().attempts == slots.ATTEMPTS - 1
+        confirmed.write_bytes(original)
+        copy_to(slots.SLOTS[1])
+        subprocess.run(command + ["confirm", "--public-key", public,
+                                  "--sequence", "43", "--healthy"], check=True,
+                       stdout=subprocess.DEVNULL)
+        for name in slots.RECORDS:
+            copy_to(name)
 
         # One torn record is recoverable. Two invalid records fail closed.
         current, state = slots.read_state(directory)

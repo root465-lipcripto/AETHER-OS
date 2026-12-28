@@ -13,13 +13,15 @@ Equal generations must contain identical records. A record contains the
 confirmed slot and sequence, the optional trial slot and sequence, and the
 remaining attempts.
 
-The confirmed package must verify before a trial can run. The loader verifies
-the trial signature, target, sequence, payload digest and kernel image header.
-It decrements the attempt count in the other record, calls the UEFI file
-flush operation, and reopens the record for comparison before entering the
-trial kernel. A failed write selects the confirmed kernel. A rejected or
-exhausted trial is abandoned. When both records or the confirmed package
-are invalid, the loader stops and requires external recovery.
+The loader verifies the confirmed package and the trial signature, target,
+sequence, payload digest and kernel image header. It decrements the attempt
+count in the other record, calls the UEFI file flush operation, and reopens
+the record for comparison before entering the trial kernel. A failed write
+selects the confirmed kernel. A rejected or exhausted trial is abandoned
+when the confirmed package is usable. If the confirmed package is invalid,
+a valid trial may boot only after its attempt decrement is persisted. If no
+trial can be used or that write fails, the loader stops and requires external
+recovery. It never enters the damaged confirmed package.
 
 The two records are each 72 bytes. The first 40 bytes hold the
 `AETHBST1` marker, three little-endian 64-bit values for generation,
@@ -68,6 +70,23 @@ python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
 python3 tools/boot_slots.py --directory /mnt/esp/AETHER inspect
 ```
 
+To promote the candidate previously staged in a stopped system's AFS image,
+use `stage-afs` and point it at that AFS image while `--directory` still points
+to the offline ESP's `AETHER` directory:
+
+```sh
+python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
+  stage-afs --public-key "$PUBLIC" build/system-afs.raw
+```
+
+This host-side command validates the complete AFS image, reads `candidate.pkg`
+and any `candidate.0` through `candidate.5` chunks, checks the descriptor hash,
+then verifies the signed kernel package against the confirmed sequence before
+writing the inactive ESP slot. The AFS image is only read. An incomplete,
+corrupt, unsigned, non-kernel, malformed or rolled-back candidate is rejected
+before either boot record or slot is changed. Keep the guest stopped and use
+disposable images until the full process has been validated for the target.
+
 The tool verifies the package and kernel header, writes the inactive slot,
 checks its readback, then publishes the alternate record. Boot the image
 and independently check the running system's health. After a successful
@@ -95,15 +114,18 @@ for adversarial rollback protection.
 
 BIOS still boots its embedded development kernel. Signed BIOS loading,
 automatic health acknowledgement, key rotation and revocation, and recovery
-media for two invalid records remain open. The UEFI path currently requires
-a valid confirmed slot even when a trial slot is available.
+media for two invalid records remain open. The trial fallback is still
+dependent on unauthenticated, replayable disk state and is not a trusted
+rollback defense.
 
 ## Verification
 
 `make boot-state-test` checks native and host record interoperability,
 transition bounds, conflicting generations, torn records and kernel
 preflight validation. `make secure-uefi-test` builds an isolated loader with
-an ephemeral key and boots it under OVMF/QEMU. It exercises confirmed and
+an ephemeral key, stages a trial through the AFS candidate bridge, and boots it
+under OVMF/QEMU. It exercises confirmed and
 trial boots, read-only media, external confirmation, attempt exhaustion,
-corrupt and malformed signed packages, and damaged records. Test private keys
-are held in memory and are not installed in the image.
+corrupt and malformed signed packages, recovery from a damaged confirmed
+slot using a valid trial, and damaged records. Test private keys are held in
+memory and are not installed in the image.

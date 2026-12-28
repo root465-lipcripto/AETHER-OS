@@ -65,8 +65,17 @@ static bool field(struct aether_http_parser *p, bool trailer) {
     for (size_t i = start; i < end; ++i) if (!field_char((unsigned char)p->line[i])) return false;
     bool cl = equal_ci(p->line, colon, "content-length");
     bool te = equal_ci(p->line, colon, "transfer-encoding");
-    if (trailer && (cl || te)) return false;
+    bool location = equal_ci(p->line, colon, "location");
+    if (trailer && (cl || te || location)) return false;
     if (cl) return content_length(p, p->line + start, end - start);
+    if (location) {
+        size_t size = end - start;
+        if (p->location_present || size >= sizeof(p->location)) return false;
+        for (size_t i = 0; i < size; ++i) p->location[i] = p->line[start + i];
+        p->location[size] = 0;
+        p->location_present = true;
+        return true;
+    }
     if (te) {
         /* Only the chunked transfer coding is supported. */
         if (p->chunked || !equal_ci(p->line + start, end - start, "chunked")) return false;

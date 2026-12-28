@@ -7,6 +7,7 @@
 #define AETHER_HTTP_LINE_MAX 1024u
 #define AETHER_HTTP_HEADERS_MAX 8192u
 #define AETHER_HTTP_REQUEST_MAX 1024u
+#define AETHER_HTTP_LOCATION_MAX 256u
 
 enum aether_http_parse_result {
     AETHER_HTTP_MORE, AETHER_HTTP_DONE, AETHER_HTTP_INVALID, AETHER_HTTP_LIMIT
@@ -16,7 +17,8 @@ struct aether_http_parser {
     uint8_t *body;
     size_t capacity, length, remaining, line_length, header_bytes;
     unsigned status, state, informational;
-    bool has_length, chunked, saw_cr;
+    bool has_length, chunked, saw_cr, location_present;
+    char location[AETHER_HTTP_LOCATION_MAX];
     char line[AETHER_HTTP_LINE_MAX];
 };
 void aether_http_parser_init(struct aether_http_parser *p, uint8_t *body, size_t capacity);
@@ -34,7 +36,11 @@ enum aether_http_result {
     AETHER_HTTP_TIMEOUT, AETHER_HTTP_BAD_RESPONSE, AETHER_HTTP_TOO_LARGE,
     AETHER_HTTP_BUSY, AETHER_HTTP_NO_ENTROPY, AETHER_HTTP_TLS, AETHER_HTTP_NO_TRUST
 };
-struct aether_http_response { unsigned status; size_t length; };
+struct aether_http_response {
+    unsigned status;
+    size_t length;
+    char location[AETHER_HTTP_LOCATION_MAX];
+};
 /* One HTTP/1.1 GET over IPv6 TCP. No redirects, TLS, or decompression.
    timeout is in AETHER_CLOCK_HZ ticks and covers the entire exchange. */
 enum aether_http_result aether_http_get_ipv6(uint64_t service, const uint8_t address[16],

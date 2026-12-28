@@ -5,9 +5,12 @@ OUTPUT="${1:-$ROOT/build/ipv6-control.aex}"
 mkdir -p -- "$(dirname -- "$OUTPUT")"
 TEMP_DIR="$(mktemp -d -- "$(dirname -- "$OUTPUT")/.network-build-XXXXXX")"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
-"$ROOT/scripts/build-aex-c.sh" "$ROOT/userspace/ipv6_control_service.c" "$TEMP_DIR/ipv6-control.aex" ipv6-control \
+AETHER_AEX_STACK_PAGES=8 "$ROOT/scripts/build-aex-c.sh" \
+    "$ROOT/userspace/ipv6_control_service.c" "$TEMP_DIR/ipv6-control.aex" ipv6-control \
     "$ROOT/kernel/net_packet.c" "$ROOT/kernel/ipv6_packet.c" "$ROOT/kernel/ipv6_control.c" \
     "$ROOT/kernel/ipv6_neighbor.c" "$ROOT/kernel/ipv6_router.c" "$ROOT/kernel/ipv6_slaac.c" \
+    "$ROOT/userspace/dhcp6.c" "$ROOT/userspace/ipv6_reassembly.c" \
+    "$ROOT/userspace/slaac_iid.c" "$ROOT/userspace/sha256.c" \
     "$ROOT/kernel/ipv6_route.c" "$ROOT/kernel/ipv6_udp.c" "$ROOT/kernel/ipv6_tcp.c" \
     "$ROOT/userspace/udp_endpoint.c" "$ROOT/userspace/tcp_stream.c" "$ROOT/userspace/tcp_service.c" \
     "$ROOT/userspace/siphash.c"

@@ -7,6 +7,24 @@ static bool equal(const char *s, const char *word) {
     return !s[i] && !word[i];
 }
 static unsigned length(const char *s) { unsigned n=0; while (s[n]) ++n; return n; }
+static bool same_name(const char *a, const char *b) {
+    unsigned i=0;
+    while (a[i] && b[i] && a[i]==b[i]) ++i;
+    return !a[i] && !b[i] && i;
+}
+static bool same_group(const struct aether_html_document *d,
+    const struct aether_html_control *a, const struct aether_html_control *b) {
+    return a->kind==AETHER_CONTROL_RADIO && b->kind==AETHER_CONTROL_RADIO &&
+        a->form==b->form &&
+        same_name(aether_html_string(d,d->nodes[a->node].name),
+                  aether_html_string(d,d->nodes[b->node].name));
+}
+static void select_radio(const struct aether_html_document *d, struct aether_html_forms *f,
+    struct aether_html_control *selected) {
+    for (unsigned i=0; i<f->count; ++i)
+        if (same_group(d,selected,&f->controls[i])) f->controls[i].checked=false;
+    selected->checked=true;
+}
 const struct aether_html_control *aether_html_control_const(const struct aether_html_forms *f, uint16_t node) {
     if (!f || !node) return 0;
     for (unsigned i=0; i<f->count; ++i) if (f->controls[i].node==node) return &f->controls[i];
@@ -28,6 +46,7 @@ bool aether_html_forms_init(const struct aether_html_document *d, struct aether_
             kind=AETHER_CONTROL_SUBMIT;
         } else if (!*type || equal(type,"text") || equal(type,"search")) kind=AETHER_CONTROL_TEXT;
         else if (equal(type,"checkbox")) kind=AETHER_CONTROL_CHECKBOX;
+        else if (equal(type,"radio")) kind=AETHER_CONTROL_RADIO;
         else if (equal(type,"submit")) kind=AETHER_CONTROL_SUBMIT;
         else if (equal(type,"hidden")) kind=AETHER_CONTROL_HIDDEN;
         else continue;
@@ -38,11 +57,14 @@ bool aether_html_forms_init(const struct aether_html_document *d, struct aether_
         *c=(struct aether_html_control){.node=i,.form=parent,.kind=(uint8_t)kind,
             .flags=n->form_flags,.checked=(n->form_flags&AETHER_HTML_ATTR_CHECKED)!=0};
         const char *value=aether_html_string(d,n->value);
-        if (kind==AETHER_CONTROL_CHECKBOX && !(n->form_flags&AETHER_HTML_ATTR_VALUE_PRESENT)) value="on";
+        if ((kind==AETHER_CONTROL_CHECKBOX || kind==AETHER_CONTROL_RADIO) &&
+            !(n->form_flags&AETHER_HTML_ATTR_VALUE_PRESENT)) value="on";
         unsigned size=length(value);
         if (size>=AETHER_HTML_VALUE_MAX) return false;
         for (unsigned j=0; j<=size; ++j) c->value[j]=value[j];
         c->length=c->cursor=size;
+        if (kind==AETHER_CONTROL_RADIO && c->checked && *aether_html_string(d,n->name))
+            select_radio(d,f,c);
     }
     return true;
 }
@@ -98,6 +120,27 @@ bool aether_html_forms_edit(struct aether_html_forms *f, uint32_t key) {
     } else return false;
     return true;
 }
+bool aether_html_forms_radio(const struct aether_html_document *d,
+    struct aether_html_forms *f, uint16_t node, int direction) {
+    struct aether_html_control *c=f ? aether_html_control(f,node) : 0;
+    if (!d || !c || c->kind!=AETHER_CONTROL_RADIO ||
+        (c->flags&AETHER_HTML_ATTR_DISABLED) || direction < -1 || direction > 1) return false;
+    if (!direction) { select_radio(d,f,c); return true; }
+    unsigned current=0;
+    while (current<f->count && &f->controls[current]!=c) ++current;
+    if (current==f->count) return false;
+    for (unsigned step=1; step<f->count; ++step) {
+        unsigned index=direction>0 ? (current+step)%f->count :
+            (current+f->count-(step%f->count))%f->count;
+        struct aether_html_control *next=&f->controls[index];
+        if (same_group(d,c,next) && !(next->flags&AETHER_HTML_ATTR_DISABLED)) {
+            select_radio(d,f,next);
+            f->focused=next->node;
+            return true;
+        }
+    }
+    return false;
+}
 static bool put(char *out, size_t cap, size_t *at, char c) {
     if (*at+1u>=cap) return false;
     out[(*at)++]=c; out[*at]=0; return true;
@@ -129,8 +172,15 @@ bool aether_html_forms_query(const struct aether_html_document *d, const struct 
         if ((c->flags&AETHER_HTML_ATTR_REQUIRED) &&
             ((c->kind==AETHER_CONTROL_TEXT && !c->length) ||
              (c->kind==AETHER_CONTROL_CHECKBOX && !c->checked))) return false;
+        if (c->kind==AETHER_CONTROL_RADIO && (c->flags&AETHER_HTML_ATTR_REQUIRED)) {
+            bool selected=false;
+            for (unsigned j=0; j<f->count; ++j)
+                if (same_group(d,c,&f->controls[j]) && f->controls[j].checked) selected=true;
+            if (!selected) return false;
+        }
         const char *name=aether_html_string(d,d->nodes[c->node].name);
         if (!*name || (c->kind==AETHER_CONTROL_CHECKBOX && !c->checked) ||
+            (c->kind==AETHER_CONTROL_RADIO && !c->checked) ||
             (c->kind==AETHER_CONTROL_SUBMIT && c->node!=submitter)) continue;
         if ((at && !put(out,cap,&at,'&')) || !encode(out,cap,&at,name) ||
             !put(out,cap,&at,'=') || !encode(out,cap,&at,c->value)) return false;

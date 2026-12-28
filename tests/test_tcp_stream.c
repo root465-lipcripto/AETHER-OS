@@ -15,7 +15,7 @@ static void established(struct aether_tcp_stream *s, uint32_t remote) {
     aether_tcp_open(s, 100);
     assert(aether_tcp_poll(s, 0, &out));
     aether_tcp_input(s, &p, 1);
-    assert(s->state == AETHER_TCP_ESTABLISHED && aether_tcp_poll(s, 1, &out));
+    assert(s->state == AETHER_TCP_ESTABLISHED && !s->ecn && aether_tcp_poll(s, 1, &out));
 }
 static void test_reorder(void) {
     static struct aether_tcp_stream s;
@@ -202,6 +202,57 @@ static void test_window_scaling(void) {
     aether_tcp_input(&s, &p, 2);
     assert(!s.window_scaling && s.peer_window == 3);
 }
+static void test_ecn(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    aether_tcp_listen(&s, 500);
+    p = input(700, 0, AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR, 0);
+    aether_tcp_input(&s, &p, 0);
+    assert(s.ecn && aether_tcp_poll(&s, 0, &out) &&
+           out.flags == (AETHER_TCP_SYN | AETHER_TCP_ACK | AETHER_TCP_ECE));
+    p = input(701, 501, AETHER_TCP_ACK, 0);
+    aether_tcp_input(&s, &p, 1);
+    assert(s.state == AETHER_TCP_ESTABLISHED);
+    p = input(701, 501, AETHER_TCP_ACK, "ce"); p.traffic_class = 3;
+    aether_tcp_input(&s, &p, 2);
+    assert(aether_tcp_poll(&s, 2, &out) && (out.flags & AETHER_TCP_ECE) &&
+           out.traffic_class == 0);
+    assert(aether_tcp_write(&s, (const uint8_t *)"abcd", 4) == 4);
+    assert(aether_tcp_poll(&s, 3, &out) && out.length == 4 && out.traffic_class == 2);
+    s.cwnd = 64;
+    p = input(703, 505, AETHER_TCP_ACK | AETHER_TCP_ECE, 0);
+    aether_tcp_input(&s, &p, 4);
+    assert(s.cwnd == 8 && s.cwr_pending && s.ecn_reduced);
+    aether_tcp_input(&s, &p, 5);
+    assert(s.cwnd == 8 && s.cwr_pending && s.ecn_reduced);
+    assert(aether_tcp_write(&s, (const uint8_t *)"xy", 2) == 2);
+    assert(aether_tcp_poll(&s, 6, &out) && out.length == 2 &&
+           (out.flags & AETHER_TCP_CWR) && out.traffic_class == 2 && !s.cwr_pending);
+    p = input(703, 507, AETHER_TCP_ACK | AETHER_TCP_CWR, 0);
+    aether_tcp_input(&s, &p, 7);
+    assert(!s.ecn_echo);
+
+    aether_tcp_listen(&s, 800);
+    p = input(900, 0, AETHER_TCP_SYN, 0);
+    aether_tcp_input(&s, &p, 0);
+    assert(!s.ecn && aether_tcp_poll(&s, 0, &out) &&
+           out.flags == (AETHER_TCP_SYN | AETHER_TCP_ACK));
+}
+static void test_simultaneous_open(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p, out;
+    aether_tcp_open(&s, 500);
+    assert(aether_tcp_poll(&s, 0, &out) && out.sequence == 500 &&
+           out.flags == (AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR));
+    p = input(700, 0, AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR, 0);
+    aether_tcp_input(&s, &p, 1);
+    assert(s.state == AETHER_TCP_SYN_RECEIVED && s.ecn && s.snd_una == 500 && s.snd_nxt == 501);
+    assert(aether_tcp_poll(&s, 1, &out) && out.sequence == 500 && out.acknowledgement == 701 &&
+           out.flags == (AETHER_TCP_SYN | AETHER_TCP_ACK | AETHER_TCP_ECE));
+    p = input(701, 501, AETHER_TCP_ACK, 0);
+    aether_tcp_input(&s, &p, 2);
+    assert(s.state == AETHER_TCP_ESTABLISHED && s.snd_una == 501 && s.snd_nxt == 501 && !s.flight);
+}
 static void test_timestamps(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -258,7 +309,8 @@ int main(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment out, p;
     aether_tcp_open(&s, UINT32_MAX - 1);
-    assert(aether_tcp_poll(&s, 0, &out) && out.flags == AETHER_TCP_SYN && out.sequence == UINT32_MAX - 1);
+    assert(aether_tcp_poll(&s, 0, &out) &&
+           out.flags == (AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR) && out.sequence == UINT32_MAX - 1);
     assert(!aether_tcp_poll(&s, 99, &out));
     assert(aether_tcp_poll(&s, 100, &out) && out.sequence == UINT32_MAX - 1 && s.rto == 200);
     p = input(100, 123, AETHER_TCP_SYN | AETHER_TCP_ACK, 0);
@@ -338,6 +390,8 @@ int main(void) {
     test_persist();
     test_sack();
     test_window_scaling();
+    test_ecn();
+    test_simultaneous_open();
     test_timestamps();
 
     aether_tcp_open(&s, 9);
@@ -348,6 +402,6 @@ int main(void) {
         (void)aether_tcp_poll(&s, now, &out);
     }
     assert(s.state == AETHER_TCP_FAILED);
-    puts("TCP handshake, wraparound, retransmission, partial ACK and close tests passed");
+    puts("TCP handshake, ECN, wraparound, retransmission, partial ACK and close tests passed");
     return 0;
 }

@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import os
 import argparse
+import hashlib
+import hmac
 import ipaddress
+import json
 import selectors
 import shutil
 import socket
@@ -18,6 +21,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAC = bytes.fromhex("525400123456")
+IID_SECRET = bytes(range(1, 33))
+
+
+def stable_address(prefix: str, counter: int = 0) -> bytes:
+    raw = ipaddress.IPv6Address(prefix).packed
+    material = (b"AETHER RFC7217 IID v1\0" + raw[:8] + struct.pack("!H", len(MAC)) + MAC +
+                struct.pack("!H", 0) + struct.pack("!I", counter))
+    iid = hmac.new(IID_SECRET, material, hashlib.sha256).digest()[-8:]
+    return raw[:8] + iid
 QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
 
 
@@ -95,6 +107,55 @@ def icmpv6_frame(source: bytes, destination: bytes, source_mac: bytes,
     return destination_mac + source_mac + b"\x86\xdd" + header + message
 
 
+def udp6_frame(source: bytes, destination: bytes, source_mac: bytes,
+               destination_mac: bytes, source_port: int, destination_port: int,
+               payload: bytes, hop_limit: int = 1) -> bytes:
+    datagram = bytearray(struct.pack("!HHHH", source_port, destination_port, 8 + len(payload), 0) + payload)
+    value = checksum(source + destination + struct.pack("!I3xB", len(datagram), 17) + datagram) or 0xffff
+    struct.pack_into("!H", datagram, 6, value)
+    header = bytearray(40)
+    header[0], header[6], header[7] = 0x60, 17, hop_limit
+    struct.pack_into("!H", header, 4, len(datagram))
+    header[8:24], header[24:40] = source, destination
+    return destination_mac + source_mac + b"\x86\xdd" + header + datagram
+
+
+def ipv6_fragment_frame(source: bytes, destination: bytes, source_mac: bytes,
+                        destination_mac: bytes, next_header: int, data: bytes,
+                        identification: int, offset: int, more: bool,
+                        hop_limit: int = 64) -> bytes:
+    if offset % 8 or offset < 0 or offset > 65528 or len(data) > 65535:
+        raise ValueError("invalid IPv6 fragment bounds")
+    header = bytearray(40)
+    header[0], header[6], header[7] = 0x60, 44, hop_limit
+    struct.pack_into("!H", header, 4, 8 + len(data))
+    header[8:24], header[24:40] = source, destination
+    fragment = bytearray(8)
+    fragment[0] = next_header
+    struct.pack_into("!H", fragment, 2, offset | int(more))
+    struct.pack_into("!I", fragment, 4, identification)
+    return destination_mac + source_mac + b"\x86\xdd" + header + fragment + data
+
+
+def dhcp_options(message: bytes) -> dict[int, list[bytes]]:
+    options: dict[int, list[bytes]] = {}
+    offset = 4
+    while offset < len(message):
+        if len(message) - offset < 4:
+            raise RuntimeError("truncated DHCPv6 option header")
+        code, size = struct.unpack_from("!HH", message, offset)
+        offset += 4
+        if size > len(message) - offset:
+            raise RuntimeError("truncated DHCPv6 option body")
+        options.setdefault(code, []).append(message[offset:offset + size])
+        offset += size
+    return options
+
+
+def dhcp_option(code: int, value: bytes) -> bytes:
+    return struct.pack("!HH", code, len(value)) + value
+
+
 def check_control_reply(frame: bytes, source: bytes, destination: bytes,
                         destination_mac: bytes, message_type: int, body: bytes,
                         hop_limit: int) -> None:
@@ -111,12 +172,12 @@ def check_control_reply(frame: bytes, source: bytes, destination: bytes,
         raise RuntimeError(f"invalid ICMPv6 response: {message.hex()}")
 
 
-def test_ipv6_control(connection: socket.socket) -> None:
-    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+def test_ipv6_control(connection: socket.socket, local: bytes | None = None) -> None:
+    local = local if local is not None else stable_address("fe80::")
     peer = ipaddress.IPv6Address("fe80::1").packed
-    solicited = ipaddress.IPv6Address("ff02::1:ff12:3456").packed
+    solicited = ipaddress.IPv6Address("ff02::1:ff00:0").packed[:13] + local[-3:]
     peer_mac = bytes.fromhex("020000000001")
-    multicast_mac = bytes.fromhex("3333ff123456")
+    multicast_mac = bytes.fromhex("3333ff") + local[-3:]
     ns = bytes((135, 0, 0, 0, 0, 0, 0, 0)) + local + bytes((1, 1)) + peer_mac
     bad_checksum = bytearray(icmpv6_frame(peer, solicited, peer_mac, multicast_mac, ns, 255))
     bad_checksum[56] ^= 1
@@ -142,11 +203,28 @@ def test_ipv6_control(connection: socket.socket) -> None:
                         bytes.fromhex("333300000001"), 136, dad_body, 255)
 
 
-def check_dad_probe(connection: socket.socket, address: str = "fe80::5054:ff:fe12:3456") -> None:
-    frame = frame_read(connection, 5)
-    local = ipaddress.IPv6Address(address).packed
-    destination = ipaddress.IPv6Address("ff02::1:ff12:3456").packed
-    if len(frame) < 78 or frame[:6] != bytes.fromhex("3333ff123456") or \
+def check_dad_probe(connection: socket.socket, address: str | bytes | None = None,
+                    skip_router_solicitations: bool = False) -> bytes:
+    local = stable_address("fe80::") if address is None else (
+        address if isinstance(address, bytes) else ipaddress.IPv6Address(address).packed)
+    try:
+        for _ in range(8 if skip_router_solicitations else 1):
+            frame = frame_read(connection, 5)
+            if not skip_router_solicitations or frame[54:56] != bytes((133, 0)):
+                break
+        else:
+            raise TimeoutError("only router solicitations arrived")
+    except TimeoutError as error:
+        raise RuntimeError(f"timed out waiting for DAD probe for {ipaddress.IPv6Address(local)}") from error
+    suffix = local[-3:]
+    destination_bytes = bytearray(16)
+    destination_bytes[0:2] = b"\xff\x02"
+    destination_bytes[11] = 1
+    destination_bytes[12] = 0xff
+    destination_bytes[13:16] = suffix
+    destination = bytes(destination_bytes)
+    multicast_mac = bytes((0x33, 0x33, 0xff)) + suffix
+    if len(frame) < 78 or frame[:6] != multicast_mac or \
             frame[6:12] != MAC or frame[22:38] != bytes(16) or \
             frame[38:54] != destination or frame[20:22] != bytes((58, 255)) or \
             frame[54:56] != bytes((135, 0)) or frame[62:78] != local:
@@ -154,10 +232,12 @@ def check_dad_probe(connection: socket.socket, address: str = "fe80::5054:ff:fe1
     pseudo = bytes(16) + destination + struct.pack("!I3xB", 24, 58)
     if checksum(pseudo + frame[54:78]) != 0:
         raise RuntimeError("invalid DAD solicitation checksum")
+    return local
 
 
-def test_router_discovery(connection: socket.socket, global_echo: bool = True, dns: bool = False) -> None:
-    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+def test_router_discovery(connection: socket.socket, global_echo: bool = True, dns: bool = False,
+                          local: bytes | None = None) -> None:
+    local = local if local is not None else stable_address("fe80::")
     routers = ipaddress.IPv6Address("ff02::2").packed
     frame = frame_read(connection, 5)
     if len(frame) < 70 or frame[:6] != bytes.fromhex("333300000002") or frame[6:12] != MAC or \
@@ -171,7 +251,9 @@ def test_router_discovery(connection: socket.socket, global_echo: bool = True, d
     prefix = ipaddress.IPv6Address("2001:db8:1::").packed
     ra = bytearray(16)
     ra[0], ra[4], ra[5] = 134, 64, 8
-    struct.pack_into("!HII", ra, 6, 60, 30000, 1000)
+    # Deliberately differ from the fixed defaults so neighbor QEMU coverage
+    # exercises RA timer propagation into the cache and resolution service.
+    struct.pack_into("!HII", ra, 6, 60, 200, 250)
     pio = bytes((3, 4, 64, 0xc0)) + struct.pack("!III", 3600, 1800, 0) + prefix
     rdnss = (bytes((25, 5, 0, 0)) + struct.pack("!I", 120) +
              ipaddress.IPv6Address("2001:db8:1::2").packed +
@@ -186,26 +268,189 @@ def test_router_discovery(connection: socket.socket, global_echo: bool = True, d
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), bad, 255))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 254))
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), ra, 255))
-    check_dad_probe(connection, "2001:db8:1:0:5054:ff:fe12:3456")
-    second = ipaddress.IPv6Address("2001:db8:2:0:5054:ff:fe12:3456").packed
+    check_dad_probe(connection, str(ipaddress.IPv6Address(stable_address("2001:db8:1::"))),
+                    skip_router_solicitations=True)
+    second = stable_address("2001:db8:2::")
     second_ra = bytearray(ra)
     second_ra[-16:] = ipaddress.IPv6Address("2001:db8:2::").packed
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), second_ra, 255))
-    check_dad_probe(connection, "2001:db8:2:0:5054:ff:fe12:3456")
+    check_dad_probe(connection, str(ipaddress.IPv6Address(stable_address("2001:db8:2::"))),
+                    skip_router_solicitations=True)
     conflict = bytes((136, 0, 0, 0, 0x20, 0, 0, 0)) + second + bytes((2, 1)) + peer_mac
     frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac, bytes.fromhex("333300000001"), conflict, 255))
+    check_dad_probe(connection, stable_address("2001:db8:2::", 1),
+                    skip_router_solicitations=True)
     if not global_echo:
         return
     time.sleep(1.2)
-    first = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    first = stable_address("2001:db8:1::")
     body = b"\x12\x34\0\x01SLAAC"
     frame_write(connection, icmpv6_frame(peer, first, peer_mac, MAC, bytes((128, 0, 0, 0)) + body, 64))
     check_control_reply(frame_read(connection, 5), first, peer, peer_mac, 129, body, 64)
 
 
-def check_neighbor_probe(connection: socket.socket, number: int) -> None:
+def test_dhcp6_exchange(connection: socket.socket) -> None:
+    local = stable_address("fe80::")
+    peer = ipaddress.IPv6Address("fe80::1").packed
+    all_nodes = ipaddress.IPv6Address("ff02::1").packed
+    dhcp_group = ipaddress.IPv6Address("ff02::1:2").packed
+    peer_mac = bytes.fromhex("020000000001")
     frame = frame_read(connection, 5)
-    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    if len(frame) < 70 or frame[20:22] != bytes((58, 255)) or frame[22:38] != local or \
+            frame[38:54] != ipaddress.IPv6Address("ff02::2").packed or frame[54:56] != bytes((133, 0)):
+        raise RuntimeError("missing Router Solicitation before DHCPv6")
+    ra = bytearray(16)
+    ra[0], ra[5] = 134, 0xc0
+    struct.pack_into("!HII", ra, 6, 1800, 30000, 1000)
+    ra += bytes((1, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, all_nodes, peer_mac,
+        bytes.fromhex("333300000001"), bytes(ra), 255))
+
+    solicitation = frame_read(connection, 5)
+    if solicitation[12:14] != b"\x86\xdd" or solicitation[20:22] != bytes((17, 1)) or \
+            solicitation[22:38] != local or solicitation[38:54] != dhcp_group or \
+            struct.unpack_from("!HH", solicitation, 54) != (546, 547) or \
+            checksum(local + dhcp_group + struct.pack("!I3xB", len(solicitation) - 54, 17) + solicitation[54:]):
+        raise RuntimeError("invalid DHCPv6 Solicit frame")
+    solicit = solicitation[62:]
+    if not solicit or solicit[0] != 1:
+        raise RuntimeError("invalid DHCPv6 Solicit message")
+    xid = solicit[1:4]
+    options = dhcp_options(solicit)
+    client_id = bytes((0, 3, 0, 1)) + MAC
+    if options.get(1) != [client_id] or len(options.get(3, [])) != 1 or \
+            len(options.get(8, [])) != 1 or len(options.get(6, [])) != 1 or \
+            set(struct.unpack("!HH", options[6][0])) != {23, 24}:
+        raise RuntimeError("DHCPv6 Solicit omitted its identity, IA_NA, elapsed time or DNS ORO")
+    iaid = options[3][0][:4]
+    server_id = bytes((0, 3, 0, 1)) + peer_mac
+    address = ipaddress.IPv6Address("2001:db8:55::42").packed
+    ia_address = dhcp_option(5, address + struct.pack("!II", 6, 8))
+    ia_na = iaid + struct.pack("!II", 2, 4) + ia_address
+    dns = ipaddress.IPv6Address("2001:4860::53").packed
+    domain_list = b"\x03lan\x04test\x00"
+    advertise = b"\x02" + xid + dhcp_option(1, client_id) + dhcp_option(2, server_id) + \
+        dhcp_option(3, ia_na) + dhcp_option(23, dns) + dhcp_option(24, domain_list)
+    # Exercise the live parser before delivering the valid offer. A wrong
+    # transaction ID and a matching but truncated final option must be ignored.
+    wrong_xid = (int.from_bytes(xid, "big") + 1) & 0xffffff
+    stale_advertise = advertise[:1] + wrong_xid.to_bytes(3, "big") + advertise[4:]
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, stale_advertise, 1))
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, advertise[:-1], 1))
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, advertise, 1))
+
+    request_frame = frame_read(connection, 5)
+    if request_frame[20:22] != bytes((17, 1)) or request_frame[22:38] != local or \
+            request_frame[38:54] != dhcp_group or struct.unpack_from("!HH", request_frame, 54) != (546, 547):
+        raise RuntimeError("invalid DHCPv6 Request frame")
+    request = request_frame[62:]
+    if not request or request[0] != 3 or request[1:4] == xid:
+        raise RuntimeError("DHCPv6 Request did not start a new transaction")
+    request_options = dhcp_options(request)
+    if request_options.get(1) != [client_id] or request_options.get(2) != [server_id] or \
+            request_options.get(3, [b""])[0][:4] != iaid:
+        raise RuntimeError("DHCPv6 Request did not select the advertised server and IAID")
+    reply = b"\x07" + request[1:4] + dhcp_option(1, client_id) + dhcp_option(2, server_id) + \
+        dhcp_option(3, ia_na) + dhcp_option(23, dns) + dhcp_option(24, domain_list)
+    other_server_id = bytes((0, 3, 0, 1, 2, 0, 0, 0, 0, 0x7f))
+    foreign_reply = reply.replace(dhcp_option(2, server_id), dhcp_option(2, other_server_id), 1)
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, foreign_reply, 1))
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, reply, 1))
+    check_dad_probe(connection, str(ipaddress.IPv6Address(address)))
+
+
+def receive_dhcp6(connection: socket.socket, expected_type: int) -> tuple[bytes, dict[int, list[bytes]]]:
+    frame = frame_read(connection, 8)
+    group = ipaddress.IPv6Address("ff02::1:2").packed
+    local = stable_address("fe80::")
+    if len(frame) < 66 or frame[12:14] != b"\x86\xdd" or frame[20:22] != bytes((17, 1)) or \
+            frame[22:38] != local or frame[38:54] != group or \
+            struct.unpack_from("!HH", frame, 54) != (546, 547) or \
+            checksum(local + group + struct.pack("!I3xB", len(frame) - 54, 17) + frame[54:]):
+        raise RuntimeError("invalid DHCPv6 client exchange frame")
+    message = frame[62:]
+    if len(message) < 4 or message[0] != expected_type:
+        raise RuntimeError(f"expected DHCPv6 type {expected_type}, received {message[0] if message else 'empty'}")
+    return message, dhcp_options(message)
+
+
+def send_dhcp6_reply(connection: socket.socket, request: bytes, options: dict[int, list[bytes]],
+                     server_id: bytes, address: bytes, peer: bytes, peer_mac: bytes) -> None:
+    local = stable_address("fe80::")
+    client_id = options.get(1, [b""])[0]
+    iaid = options.get(3, [b""])[0][:4]
+    if len(client_id) != 10 or len(iaid) != 4:
+        raise RuntimeError("DHCPv6 renewal lost its client identity or IAID")
+    ia_address = dhcp_option(5, address + struct.pack("!II", 6, 8))
+    ia_na = iaid + struct.pack("!II", 2, 4) + ia_address
+    dns = ipaddress.IPv6Address("2001:4860::53").packed
+    domain_list = b"\x03lan\x04test\x00"
+    reply = b"\x07" + request[1:4] + dhcp_option(1, client_id) + dhcp_option(2, server_id) + \
+        dhcp_option(3, ia_na) + dhcp_option(23, dns) + dhcp_option(24, domain_list)
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, reply, 1))
+
+
+
+def test_dhcp6_information(connection: socket.socket) -> None:
+    local = stable_address("fe80::")
+    peer = ipaddress.IPv6Address("fe80::1").packed
+    peer_mac = bytes.fromhex("020000000001")
+    solicitation = frame_read(connection, 5)
+    if solicitation[20:22] != bytes((58, 255)) or solicitation[22:38] != local or \
+            solicitation[38:54] != ipaddress.IPv6Address("ff02::2").packed or solicitation[54:56] != bytes((133, 0)):
+        raise RuntimeError("missing Router Solicitation before DHCPv6 Information-request")
+    ra = bytearray(16)
+    ra[0], ra[5] = 134, 0x40
+    struct.pack_into("!HII", ra, 6, 1800, 30000, 1000)
+    ra += bytes((1, 1)) + peer_mac
+    frame_write(connection, icmpv6_frame(peer, ipaddress.IPv6Address("ff02::1").packed, peer_mac,
+        bytes.fromhex("333300000001"), bytes(ra), 255))
+
+    request, options = receive_dhcp6(connection, 11)
+    client_id = bytes((0, 3, 0, 1)) + MAC
+    if options.get(1) != [client_id] or 3 in options or options.get(6) != [struct.pack("!HHHH", 23, 24, 26, 32)]:
+        raise RuntimeError("Information-request must omit IA_NA and request DNS, search and refresh timing")
+    server_id = bytes((0, 3, 0, 1)) + peer_mac
+    dns = ipaddress.IPv6Address("2001:4860::53").packed
+    domain_list = b"\x03lan\x04test\x00"
+    refresh = struct.pack("!I", 600)
+    reply = b"\x07" + request[1:4] + dhcp_option(1, client_id) + dhcp_option(2, server_id) + \
+        dhcp_option(23, dns) + dhcp_option(24, domain_list) + dhcp_option(32, refresh)
+    frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, reply, 1))
+
+
+def test_dhcp6_lease_lifecycle(connection: socket.socket) -> None:
+    peer = ipaddress.IPv6Address("fe80::1").packed
+    peer_mac = bytes.fromhex("020000000001")
+    address = ipaddress.IPv6Address("2001:db8:55::42").packed
+    first_server = bytes((0, 3, 0, 1)) + peer_mac
+    renewed_server = bytes((0, 3, 0, 1, 2, 0, 0, 0, 0, 9))
+    renew, options = receive_dhcp6(connection, 5)
+    if 2 not in options or options[2] != [first_server] or 3 not in options or \
+            options[3][0][12:16] != bytes((0, 5, 0, 24)) or options[3][0][16:32] != address:
+        raise RuntimeError("DHCPv6 Renew did not retain the server and IA_NA binding")
+    send_dhcp6_reply(connection, renew, options, first_server, address, peer, peer_mac)
+
+    request, options = receive_dhcp6(connection, 5)
+    if 2 not in options or options[2] != [first_server]:
+        raise RuntimeError("DHCPv6 follow-up Renew lost its current server")
+    # Do not answer this Renew: the client must leave the old-server exchange at T2.
+    rebind, options = receive_dhcp6(connection, 6)
+    if 2 in options or 3 not in options or options[3][0][12:16] != bytes((0, 5, 0, 24)) or \
+            options[3][0][16:32] != address:
+        raise RuntimeError("DHCPv6 Rebind included a ServerID or lost the IA_NA binding")
+    send_dhcp6_reply(connection, rebind, options, renewed_server, address, peer, peer_mac)
+
+    renew, options = receive_dhcp6(connection, 5)
+    if options.get(2) != [renewed_server]:
+        raise RuntimeError("DHCPv6 Rebind Reply did not update the selected server")
+    send_dhcp6_reply(connection, renew, options, renewed_server, address, peer, peer_mac)
+
+
+def check_neighbor_probe(connection: socket.socket, number: int) -> float:
+    frame = frame_read(connection, 5)
+    received_at = time.monotonic()
+    local = stable_address("fe80::")
     target = ipaddress.IPv6Address(f"fe80::{number}").packed
     destination = ipaddress.IPv6Address(f"ff02::1:ff00:{number}").packed
     if len(frame) < 86 or frame[:6] != bytes((0x33, 0x33, 0xff, 0, 0, number)) or \
@@ -216,13 +461,15 @@ def check_neighbor_probe(connection: socket.socket, number: int) -> None:
         raise RuntimeError(f"invalid neighbor solicitation: {frame.hex()}")
     if checksum(local + destination + struct.pack("!I3xB", 32, 58) + frame[54:86]):
         raise RuntimeError("invalid neighbor solicitation checksum")
+    return received_at
 
 
 def test_neighbor_resolution(connection: socket.socket) -> None:
-    local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    local = stable_address("fe80::")
     peer = ipaddress.IPv6Address("fe80::1").packed
     peer_mac = bytes.fromhex("020000000001")
-    check_neighbor_probe(connection, 1)
+    # Router Advertisement carried this link-layer address, so the first
+    # resolution must hit the cache without emitting a multicast solicitation.
     advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
     wrong_mac = bytes.fromhex("020000000099")
     invalid = advertisement[:-6] + wrong_mac
@@ -230,7 +477,7 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
     frame_write(connection, icmpv6_frame(peer, local, peer_mac, MAC, advertisement, 255))
 
     global_peer = ipaddress.IPv6Address("2001:db8:1::1").packed
-    frame = frame_read(connection, 5)
+    frame = frame_read(connection, 12)
     multicast = ipaddress.IPv6Address("ff02::1:ff00:1").packed
     if len(frame) < 86 or frame[:6] != bytes.fromhex("3333ff000001") or frame[6:12] != MAC or \
             frame[22:38] != local or frame[38:54] != multicast or frame[54:56] != bytes((135, 0)) or \
@@ -238,8 +485,10 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
         raise RuntimeError(f"invalid global neighbor solicitation: {frame.hex()}")
     global_advertisement = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + global_peer + bytes((2, 1)) + peer_mac
     frame_write(connection, icmpv6_frame(global_peer, local, peer_mac, MAC, global_advertisement, 255))
-    for _ in range(3):
-        check_neighbor_probe(connection, 2)
+    probe_times = [check_neighbor_probe(connection, 2) for _ in range(3)]
+    retry_interval = probe_times[1] - probe_times[0]
+    if not 0.12 <= retry_interval <= 0.8:
+        raise RuntimeError(f"advertised neighbor retry interval was not applied: {retry_interval:.3f}s")
     frame = frame_read(connection, 45)
     if len(frame) < 86 or frame[:6] != peer_mac or frame[6:12] != MAC or \
             frame[22:38] != local or frame[38:54] != peer or frame[20:22] != bytes((58, 255)) or \
@@ -251,8 +500,8 @@ def test_neighbor_resolution(connection: socket.socket) -> None:
 
 def test_udp_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                        selector: selectors.BaseSelector, serial: bytearray, large: bool = False) -> None:
-    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
-    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    local = stable_address("2001:db8:1::")
+    link_local = stable_address("fe80::")
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     peer_mac = bytes.fromhex("020000000001")
     solicitation = frame_read(connection, 5)
@@ -280,14 +529,17 @@ def test_udp_transport(connection: socket.socket, process: subprocess.Popen[byte
     ethernet = MAC + peer_mac + b"\x86\xdd"
     bad = bytearray(udp); bad[6] ^= 1
     frame_write(connection, ethernet + header + bad)
-    frame_write(connection, ethernet + header + udp)
+    frame_write(connection, ipv6_fragment_frame(peer, local, peer_mac, MAC, 17,
+                                                bytes(udp[8:]), 0xa37e2159, 8, False))
+    frame_write(connection, ipv6_fragment_frame(peer, local, peer_mac, MAC, 17,
+                                                bytes(udp[:8]), 0xa37e2159, 0, True))
 
 
 def test_dns_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                        selector: selectors.BaseSelector, serial: bytearray) -> None:
-    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    local = stable_address("2001:db8:1::")
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
-    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    link_local = stable_address("fe80::")
     peer_mac = bytes.fromhex("020000000001")
     query_tail = bytes.fromhex("01000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
     query = b""
@@ -464,8 +716,8 @@ def test_dns_tcp_exchange(connection: socket.socket, local: bytes, peer: bytes,
 
 def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                        selector: selectors.BaseSelector, serial: bytearray) -> None:
-    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
-    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    local = stable_address("2001:db8:1::")
+    link_local = stable_address("fe80::")
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     peer_mac = bytes.fromhex("020000000001")
     solicitation = frame_read(connection, 5)
@@ -476,14 +728,16 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     last_options: dict[int, bytes] = {}
     peer_timestamp = 5000
+    last_traffic_class = 0
 
     def receive() -> tuple[int, int, int, int, int, bytes]:
-        nonlocal last_options
+        nonlocal last_options, last_traffic_class
         frame = frame_read(connection, 5)
         if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
                 frame[22:38] != local or frame[38:54] != peer:
             raise RuntimeError("invalid outbound TCP frame")
         tcp = frame[54:]
+        last_traffic_class = ((frame[14] & 0x0f) << 4) | (frame[15] >> 4)
         header = (tcp[12] >> 4) * 4
         if header < 20 or header > len(tcp) or checksum(local + peer + struct.pack("!I3xB", len(tcp), 6) + tcp):
             raise RuntimeError("invalid outbound TCP checksum or header")
@@ -506,7 +760,8 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0,
              sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None,
-             scale: int | None = None, window: int = 4096, timestamp: int | None = None) -> None:
+             scale: int | None = None, window: int = 4096, timestamp: int | None = None,
+             traffic_class: int = 0) -> None:
         nonlocal peer_timestamp
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
         if scale is not None:
@@ -525,7 +780,9 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
                                     ((20 + len(options)) // 4 << 12) | flags, window, 0, 0) + options + data)
         struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
         header = bytearray(40)
-        header[0], header[6], header[7] = 0x60, 6, 64
+        header[0] = 0x60 | (traffic_class >> 4)
+        header[1] = (traffic_class & 15) << 4
+        header[6], header[7] = 6, 64
         struct.pack_into("!H", header, 4, len(tcp))
         header[8:24], header[24:40] = peer, local
         frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp)
@@ -538,13 +795,19 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("expected TCP segment not received")
 
     syn = until(2)
-    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 2) or syn[5] or 4 not in last_options or \
+    if syn[:2] != (40000, 8080) or syn[3:5] != (0, 0xc2) or syn[5] or 4 not in last_options or \
             last_options.get(3) != b"\x00" or len(last_options.get(8, b"")) != 8:
         raise RuntimeError("invalid TCP SYN")
     peer_seq = 0x12345678
-    send(8080, 40000, peer_seq, syn[2] + 1, 0x12, mss=1024, sack_permitted=True, scale=3)
+    send(8080, 40000, peer_seq, 0, 0xc2, mss=1024, sack_permitted=True, scale=3)
+    simultaneous = until(0x12)
+    if simultaneous[:2] != (40000, 8080) or simultaneous[2] != syn[2] or \
+            simultaneous[3] != peer_seq + 1 or simultaneous[4] & 0xc0 != 0x40:
+        raise RuntimeError("invalid simultaneous-open SYN-ACK")
+    send(8080, 40000, peer_seq + 1, syn[2] + 1, 0x10)
     first = until(data=True)
-    if first[:4] != (40000, 8080, (syn[2] + 1) & 0xffffffff, peer_seq + 1) or first[5] != b"hello":
+    if first[:4] != (40000, 8080, (syn[2] + 1) & 0xffffffff, peer_seq + 1) or first[5] != b"hello" or \
+            last_traffic_class & 3 != 2:
         raise RuntimeError("invalid TCP data")
     # Withhold the ACK and verify retransmission of the same bytes and sequence.
     retry = until(data=True)
@@ -552,16 +815,16 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("TCP retransmission changed the segment")
     # Deliver the tail first. The guest must acknowledge the gap without
     # exposing the tail to the application, then deliver the assembled data.
-    send(8080, 40000, peer_seq + 3, syn[2] + 6, 0x18, b"rld")
+    send(8080, 40000, peer_seq + 3, syn[2] + 6, 0x18, b"rld", traffic_class=3)
     for _ in range(16):
         gap_ack = until(0x10)
-        if gap_ack[:2] == (40000, 8080) and gap_ack[3] == peer_seq + 1:
+        if gap_ack[:2] == (40000, 8080) and gap_ack[3] == peer_seq + 1 and gap_ack[4] & 0x40:
             break
     else:
         raise RuntimeError("missing TCP gap acknowledgement")
     if last_options.get(5) != struct.pack("!II", peer_seq + 3, peer_seq + 6):
         raise RuntimeError("missing TCP selective acknowledgement for gap")
-    if struct.unpack_from("!I", last_options[8], 4)[0] != 5000:
+    if struct.unpack_from("!I", last_options[8], 4)[0] != 5001:
         raise RuntimeError("out-of-order TCP timestamp replaced the echo")
     send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"xx", timestamp=4999)
     stale_ack = until(0x10)
@@ -619,13 +882,15 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing bulk TCP connection")
     base = (syn[2] + 1) & 0xffffffff
     remote = 50000
-    send(8080, 40200, remote, base, 0x12, mss=100, sack_permitted=True, scale=4, window=100)
+    send(8080, 40200, remote, base, 0x52, mss=100, sack_permitted=True, scale=4, window=100)
     received = bytearray(1500)
     contiguous = 0
     dropped = None
     duplicate_acks = 0
     repaired = False
     saw_selective_ack = False
+    ecn_marked = False
+    saw_cwr = False
     for _ in range(512):
         src, dst, seq, ack, flags, data = receive()
         if (src, dst) != (40200, 8080):
@@ -637,6 +902,10 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             break
         if not data:
             continue
+        if flags & 0x80:
+            if last_traffic_class & 3 != 2:
+                raise RuntimeError("TCP CWR data was not ECN-capable")
+            saw_cwr = True
         offset = (seq - base) & 0xffffffff
         if offset + len(data) > len(received) or data != bytes(i % 251 for i in range(offset, offset + len(data))):
             raise RuntimeError("invalid bulk TCP payload")
@@ -666,11 +935,17 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             blocks.append((base + left, base + i))
         if blocks:
             saw_selective_ack = True
-        send(8080, 40200, remote + 1, base + contiguous, 0x10, sacks=blocks, window=100)
+        mark_ecn = repaired and not ecn_marked
+        send(8080, 40200, remote + 1, base + contiguous, 0x50 if mark_ecn else 0x10,
+             sacks=blocks, window=100)
+        if mark_ecn:
+            ecn_marked = True
     else:
         raise RuntimeError("bulk TCP did not finish")
     if not saw_selective_ack:
         raise RuntimeError("bulk TCP did not exercise selective acknowledgements")
+    if not ecn_marked or not saw_cwr:
+        raise RuntimeError("TCP did not echo CE congestion or acknowledge ECE with CWR")
     final = until(0x10)
     if final[:2] != (40200, 8080) or final[3] != remote + 2:
         raise RuntimeError("invalid bulk TCP final ACK")
@@ -691,9 +966,9 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
 def test_http_transport(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray) -> None:
-    local = ipaddress.IPv6Address("2001:db8:1:0:5054:ff:fe12:3456").packed
+    local = stable_address("2001:db8:1::")
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
-    link_local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+    link_local = stable_address("fe80::")
     peer_mac = bytes.fromhex("020000000001")
     solicitation = frame_read(connection, 5)
     if len(solicitation) < 86 or solicitation[54] != 135 or solicitation[62:78] != peer:
@@ -809,14 +1084,16 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http, dhcp, dhcp_info, dhcp_dnsmasq, dnsmasq_log, dnsmasq_server, dnsmasq_rebind, kea_config, kea_env)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False) -> None:
-    env = {**os.environ, "AETHER_TEST_VIRTIO_NET": "1"}
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None) -> None:
+    env = dict(os.environ)
+    if not dhcp_dnsmasq:
+        env["AETHER_TEST_VIRTIO_NET"] = "1"
     image = ROOT / "build" / "AETHER.img"
     afs_image = directory / "network.afs"
     init_aex = directory / "init.aex"
@@ -828,9 +1105,13 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "net-deny.aex"), "net-deny"], cwd=ROOT, check=True)
     subprocess.run([str(ROOT / "scripts/build-network-service.sh"),
                     str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
-    if neighbors or udp or random_test:
-        for source, name in (("neighbor_init.c", "init.aex"),
-                             ("random_client.c" if random_test else "http_client.c" if http else "tcp_client.c" if tcp else "dns_client.c" if dns else "udp_large_client.c" if large else "udp_client.c" if udp else "neighbor_client.c", "neighbor-test.aex")):
+    if neighbors or udp or random_test or dhcp or dhcp_info:
+        init_source = "dhcp_init.c" if dhcp else "dhcp_info_init.c" if dhcp_info else "neighbor_init.c"
+        client_source = ("dhcp_client.c" if dhcp else "dhcp_info_client.c" if dhcp_info else "random_client.c" if random_test else
+                         "http_client.c" if http else "tcp_client.c" if tcp else
+                         "dns_client.c" if dns else "udp_large_client.c" if large else
+                         "udp_client.c" if udp else "neighbor_client.c")
+        for source, name in ((init_source, "init.aex"), (client_source, "neighbor-test.aex")):
             libraries = []
             if source in ("dns_client.c", "random_client.c"):
                 libraries += ["dns.c", "dns_udp.c", "dns_tcp.c"]
@@ -859,7 +1140,11 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                       ("ipv6-control.aex", directory / "ipv6-control.aex")):
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         name, str(app)], cwd=ROOT, check=True)
-    if neighbors or udp or random_test:
+    secret_file = directory / "ipv6-iid.key"
+    secret_file.write_bytes(IID_SECRET)
+    subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
+                    "ipv6-iid.key", str(secret_file)], cwd=ROOT, check=True)
+    if neighbors or udp or random_test or dhcp or dhcp_info:
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         "neighbor", str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
@@ -871,13 +1156,16 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     else:
         subprocess.run([str(ROOT / "scripts" / "build.sh")], cwd=ROOT,
                        env=env, check=True)
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(1)
-    port = listener.getsockname()[1]
+    listener: socket.socket | None = None
+    port = 0
+    if not dhcp_dnsmasq:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
     command = [QEMU, "-machine", "q35" if firmware == "uefi" else "pc",
-        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test or http else "qemu64"), "-m", "256M"]
+        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or dns or random_test or http or dhcp else "qemu64"), "-m", "256M"]
     if firmware == "uefi":
         code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
         vars_source = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
@@ -891,34 +1179,164 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         "-drive", f"format=raw,file={image},if=ide",
         "-drive", f"if=none,id=afs0,format=raw,file={afs_image}",
         "-device", "virtio-blk-pci,drive=afs0,disable-modern=on",
-        "-netdev", f"socket,id=net0,connect=127.0.0.1:{port}",
+        "-netdev", ("tap,id=net0,ifname=tap-aether,script=no,downscript=no" if dhcp_dnsmasq else
+                    f"socket,id=net0,connect=127.0.0.1:{port}"),
         "-device", f"virtio-net-pci,netdev=net0,{os.environ.get('AETHER_VIRTIO_NET_OPTION', 'disable-modern=on')},mac={MAC.hex(':')}",
         "-display", "none", "-serial", "stdio", "-monitor", "none",
         "-no-reboot", "-no-shutdown",
     ]
     process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    kea_process: subprocess.Popen[bytes] | None = None
+    kea_log_stream = None
     assert process.stdout is not None and process.stdin is not None
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
     serial = bytearray()
     connection: socket.socket | None = None
+    dhcp_reply_filter = False
     try:
-        listener.settimeout(8)
-        try:
-            connection, _ = listener.accept()
-        except TimeoutError as error:
-            raise RuntimeError("QEMU did not connect to VirtIO-net socket backend") from error
-        connection.settimeout(8)
-        wait_serial(process, selector, serial, b"AETHER VIRTIO NET RX READY", 8)
-        outgoing = frame_read(connection, 8)
-        if outgoing[:6] != b"\xff" * 6 or outgoing[6:12] != MAC or \
-                outgoing[12:14] != b"\x88\xb5" or b"AETHER-TX" not in outgoing:
-            raise RuntimeError(f"unexpected guest Ethernet transmit frame: {outgoing.hex()}")
-        frame_write(connection, inbound_ipv4_frame())
-        frame_write(connection, inbound_ipv6_frame())
-        wait_serial(process, selector, serial,
-                    b"VirtIO network RX/TX integration test: PASS", 8)
+        if kea_config is not None:
+            if dnsmasq_log is None or kea_env is None:
+                raise RuntimeError("Kea QEMU test is missing its log path or runtime environment")
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 20)
+            kea_log_stream = dnsmasq_log.open("wb")
+            kea_process = subprocess.Popen([os.environ["AETHER_KEA_DHCP6"], "-X", "-c", str(kea_config)],
+                                           cwd=ROOT, env=kea_env, stdout=kea_log_stream,
+                                           stderr=subprocess.STDOUT)
+            kea_start_deadline = time.monotonic() + 10
+            while "DHCP6_STARTED" not in dnsmasq_log.read_text(errors="replace") and time.monotonic() < kea_start_deadline:
+                if kea_process.poll() is not None:
+                    raise RuntimeError(f"Kea exited before startup:\n{dnsmasq_log.read_text(errors='replace')}")
+                time.sleep(0.1)
+            if "DHCP6_STARTED" not in dnsmasq_log.read_text(errors="replace"):
+                raise RuntimeError(f"Kea did not report startup:\n{dnsmasq_log.read_text(errors='replace')}")
+        if listener is not None:
+            listener.settimeout(8)
+            try:
+                connection, _ = listener.accept()
+            except TimeoutError as error:
+                raise RuntimeError("QEMU did not connect to VirtIO-net socket backend") from error
+            connection.settimeout(8)
+        if not dhcp_dnsmasq:
+            wait_serial(process, selector, serial, b"AETHER VIRTIO NET RX READY", 8)
+        if connection is not None:
+            outgoing = frame_read(connection, 8)
+            if outgoing[:6] != b"\xff" * 6 or outgoing[6:12] != MAC or \
+                    outgoing[12:14] != b"\x88\xb5" or b"AETHER-TX" not in outgoing:
+                raise RuntimeError(f"unexpected guest Ethernet transmit frame: {outgoing.hex()}")
+            frame_write(connection, inbound_ipv4_frame())
+            frame_write(connection, inbound_ipv6_frame())
+        if not dhcp_dnsmasq:
+            wait_serial(process, selector, serial,
+                        b"VirtIO network RX/TX integration test: PASS", 8)
+        if dhcp_dnsmasq:
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 10)
+            raw = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+            try:
+                raw.bind(("tap-aether", 0))
+                source = ipaddress.IPv6Address("fe80::1").packed
+                destination = ipaddress.IPv6Address("ff02::1").packed
+                router_advertisement = bytearray(16)
+                router_advertisement[0] = 134
+                router_advertisement[4] = 64
+                router_advertisement[5] = 0x80
+                struct.pack_into("!H", router_advertisement, 6, 1800)
+                frame = icmpv6_frame(source, destination, bytes.fromhex("020000000001"),
+                                     bytes.fromhex("333300000001"), router_advertisement, 255)
+                for _ in range(5):
+                    raw.send(frame)
+                    time.sleep(0.2)
+            finally:
+                raw.close()
+            wait_serial(process, selector, serial, b"AETHER DHCP CLIENT PASS", 20)
+            if dnsmasq_rebind:
+                subprocess.run(["nft", "add", "table", "ip6", "aether_dhcp_test"], check=True)
+                subprocess.run(["nft", "add", "chain", "ip6", "aether_dhcp_test", "output",
+                                "{ type filter hook output priority -300; policy accept; }"], check=True)
+                dhcp_reply_filter = True
+                subprocess.run(["nft", "add", "rule", "ip6", "aether_dhcp_test", "output",
+                                "udp", "sport", "547", "udp", "dport", "546", "drop"], check=True)
+            if dnsmasq_log is None:
+                raise RuntimeError("DHCP server integration has no server log path")
+            log_text = dnsmasq_log.read_text(errors="replace")
+            if kea_config is not None:
+                wait_serial(process, selector, serial, b"AETHER DHCP LEASE REFRESH PASS", 90)
+                log_text = dnsmasq_log.read_text(errors="replace")
+                if "DHCP6_PACKET_RECEIVED" not in log_text or "2001:db8:1::42" not in log_text:
+                    raise RuntimeError(f"Kea did not record DHCPv6 client traffic for the lease:\n{log_text}")
+                print(f"DHCPv6 IA_NA, DAD, DNS/search and T1 renewal interoperability with Kea passed under QEMU {firmware.upper()}")
+                return
+            if "DHCPv6" not in log_text or "2001:db8:1::42" not in log_text:
+                raise RuntimeError(f"dnsmasq did not record the assigned DHCPv6 lease:\n{log_text}")
+            renew_deadline = time.monotonic() + 75
+            while "DHCPRENEW" not in log_text and time.monotonic() < renew_deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(f"QEMU exited before DHCPv6 renewal (status {process.returncode})")
+                for key, _ in selector.select(0.2):
+                    chunk = os.read(key.fd, 4096)
+                    if chunk:
+                        serial.extend(chunk)
+                        for failure in (b"AETHER DHCP ADDRESS DUPLICATE", b"AETHER DHCP ADDRESS QUERY FAILED",
+                                        b"KERNEL PANIC", b"AETHER IPV6 CONTROL FAILED"):
+                            if failure in serial:
+                                raise RuntimeError(f"guest failed before DHCPv6 renewal: {failure.decode()}\n{serial.decode(errors='replace')}")
+                log_text = dnsmasq_log.read_text(errors="replace")
+            if "DHCPRENEW" not in log_text:
+                raise RuntimeError(f"dnsmasq did not record a DHCPv6 Renew within 75 seconds:\n{log_text}")
+            if not dnsmasq_rebind:
+                wait_serial(process, selector, serial, b"AETHER DHCP LEASE REFRESH PASS", 20)
+                print(f"DHCPv6 IA_NA, DAD, DNS/search and T1 renewal interoperability with dnsmasq passed under QEMU {firmware.upper()}")
+            else:
+                if dnsmasq_server is None:
+                    raise RuntimeError("DHCPv6 Rebind integration has no dnsmasq process")
+                rebind_deadline = time.monotonic() + 75
+                while "DHCPREBIND" not in log_text and time.monotonic() < rebind_deadline:
+                    if b"AETHER DHCP LEASE REFRESH PASS" in serial:
+                        raise RuntimeError("guest lease lifetime refreshed while DHCP replies were dropped")
+                    if process.poll() is not None:
+                        raise RuntimeError(f"QEMU exited before DHCPv6 Rebind (status {process.returncode})")
+                    for key, _ in selector.select(0.2):
+                        chunk = os.read(key.fd, 4096)
+                        if chunk:
+                            serial.extend(chunk)
+                            if b"AETHER DHCP LEASE REFRESH PASS" in serial:
+                                raise RuntimeError("guest lease lifetime refreshed while DHCP replies were dropped")
+                    log_text = dnsmasq_log.read_text(errors="replace")
+                if "DHCPREBIND" not in log_text:
+                    raise RuntimeError(f"dnsmasq did not record T2 DHCPv6 Rebind:\n{log_text}")
+                subprocess.run(["nft", "delete", "table", "ip6", "aether_dhcp_test"], check=True)
+                dhcp_reply_filter = False
+                rebind_reply_deadline = time.monotonic() + 20
+                while "DHCPREPLY" not in log_text and time.monotonic() < rebind_reply_deadline:
+                    if process.poll() is not None:
+                        raise RuntimeError(f"QEMU exited after DHCPv6 Rebind (status {process.returncode})")
+                    for key, _ in selector.select(0.2):
+                        chunk = os.read(key.fd, 4096)
+                        if chunk:
+                            serial.extend(chunk)
+                            if b"AETHER DHCP ADDRESS DUPLICATE" in serial or b"KERNEL PANIC" in serial:
+                                raise RuntimeError(f"guest failed during DHCPv6 Rebind:\n{serial.decode(errors='replace')}")
+                    log_text = dnsmasq_log.read_text(errors="replace")
+                if "DHCPREPLY" not in log_text or "2001:db8:1::42" not in log_text:
+                    raise RuntimeError(f"dnsmasq did not reply to DHCPv6 Rebind for the active lease:\n{log_text}")
+                wait_serial(process, selector, serial, b"AETHER DHCP LEASE REFRESH PASS", 20)
+                print(f"DHCPv6 IA_NA, DNS/search and same-server T2 Rebind interoperability passed under QEMU {firmware.upper()}")
+            return
+        if dhcp or dhcp_info:
+            assert connection is not None
+            check_dad_probe(connection)
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
+            if dhcp_info:
+                test_dhcp6_information(connection)
+                wait_serial(process, selector, serial, b"AETHER DHCP INFO PASS", 12)
+                print(f"DHCPv6 O-flag Information-request and DNS/search configuration passed under QEMU {firmware.upper()}")
+            else:
+                test_dhcp6_exchange(connection)
+                wait_serial(process, selector, serial, b"AETHER DHCP CLIENT PASS", 12)
+                test_dhcp6_lease_lifecycle(connection)
+                print(f"DHCPv6 DAD, DNS, T1 renewal and T2 rebinding passed under QEMU {firmware.upper()}")
+            return
         if random_test:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER RANDOM CLIENT PASS", 10)
@@ -935,7 +1353,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if tcp:
                 test_tcp_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER TCP CLIENT PASS", 10)
-                print(f"IPv6 TCP active/passive connections, retransmission and close passed under QEMU {firmware.upper()}")
+                print(f"IPv6 TCP active/passive connections, ECN CE/ECE/CWR, retransmission and close passed under QEMU {firmware.upper()}")
                 return
             if dns:
                 test_dns_transport(connection, process, selector, serial)
@@ -944,13 +1362,15 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                 return
             test_udp_transport(connection, process, selector, serial, large)
             wait_serial(process, selector, serial, b"AETHER UDP LARGE CLIENT PASS" if large else b"AETHER UDP CLIENT PASS", 10)
-            print(f"IPv6 UDP bind, route, send, receive and checksum rejection passed under QEMU {firmware.upper()}")
+            print(f"IPv6 UDP bind, route, out-of-order fragment reassembly, receive and checksum rejection passed under QEMU {firmware.upper()}")
             return
         if neighbors:
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_router_discovery(connection, global_echo=False)
+            print("Router discovery and stable SLAAC DAD passed", flush=True)
             test_neighbor_resolution(connection)
+            print("Neighbor cache and resolution frames passed", flush=True)
             wait_serial(process, selector, serial, b"AETHER NEIGHBOR CLIENT PASS", 15)
             print(f"IPv6 neighbor resolution, cache and timeout passed under QEMU {firmware.upper()}")
             return
@@ -995,21 +1415,17 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         serial.clear()
         process.stdin.write(b"start-net ipv6-control.aex\n")
         process.stdin.flush()
-        check_dad_probe(connection)
-        local = ipaddress.IPv6Address("fe80::5054:ff:fe12:3456").packed
+        original_local = check_dad_probe(connection)
         peer = ipaddress.IPv6Address("fe80::1").packed
         all_nodes = ipaddress.IPv6Address("ff02::1").packed
-        advertisement = bytes((136, 0, 0, 0, 0x20, 0, 0, 0)) + local
+        advertisement = bytes((136, 0, 0, 0, 0x20, 0, 0, 0)) + original_local
         frame_write(connection, icmpv6_frame(peer, all_nodes, bytes.fromhex("020000000001"),
                                              bytes.fromhex("333300000001"), advertisement, 255))
-        wait_serial(process, selector, serial, b"AETHER IPV6 DAD DUPLICATE", 5)
-        serial.clear()
-        process.stdin.write(b"start-net ipv6-control.aex\n")
-        process.stdin.flush()
-        check_dad_probe(connection)
+        local = check_dad_probe(connection, stable_address("fe80::", 1))
+        wait_serial(process, selector, serial, b"AETHER IPV6 IID READY", 8)
         wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 5)
-        test_router_discovery(connection)
-        test_ipv6_control(connection)
+        test_router_discovery(connection, local=local)
+        test_ipv6_control(connection, local)
         print(f"VirtIO-net kernel and Ring-3 TX/RX, IPv6 control replies and rejection passed under QEMU {firmware.upper()}")
     except (OSError, RuntimeError) as error:
         for key, _ in selector.select(0):
@@ -1018,7 +1434,20 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     finally:
         if connection is not None:
             connection.close()
-        listener.close()
+        if listener is not None:
+            listener.close()
+        if dhcp_reply_filter:
+            subprocess.run(["nft", "delete", "table", "ip6", "aether_dhcp_test"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if kea_process is not None and kea_process.poll() is None:
+            kea_process.terminate()
+            try:
+                kea_process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                kea_process.kill()
+                kea_process.wait()
+        if kea_log_stream is not None:
+            kea_log_stream.close()
         if process.poll() is None:
             process.terminate()
             try:
@@ -1029,6 +1458,139 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         selector.close()
 
 
+def run_dhcp_dnsmasq_namespace(firmwares: tuple[str, ...], rebind_test: bool = False) -> None:
+    if os.environ.get("AETHER_DHCP6_IN_NETNS") != "1":
+        qemu = os.environ.get("AETHER_QEMU") or shutil.which("qemu-system-x86_64")
+        if not qemu:
+            local_qemu = Path("/home/ruji/Datos/Applications/qemu-fedora45/bin/qemu-system-x86_64")
+            qemu = str(local_qemu) if local_qemu.is_file() else "qemu-system-x86_64"
+        qemu_root = Path(qemu).resolve().parents[1] if Path(qemu).is_absolute() else None
+        ovmf = qemu_root / "root/usr/share/edk2/ovmf" if qemu_root else None
+        ovmf_code = os.environ.get("AETHER_OVMF_CODE") or (str(ovmf / "OVMF_CODE.fd") if ovmf else "")
+        ovmf_vars = os.environ.get("AETHER_OVMF_VARS") or (str(ovmf / "OVMF_VARS.fd") if ovmf else "")
+        forwarded = ["unshare", "-Urn", "--", "env", "AETHER_DHCP6_IN_NETNS=1", f"AETHER_QEMU={qemu}"]
+        if ovmf_code:
+            forwarded.append(f"AETHER_OVMF_CODE={ovmf_code}")
+        if ovmf_vars:
+            forwarded.append(f"AETHER_OVMF_VARS={ovmf_vars}")
+        forwarded.extend([sys.executable,
+                        str(Path(__file__).resolve()), "--dhcp-server", "dnsmasq-rebind" if rebind_test else "dnsmasq",
+                        "--firmware", "both" if len(firmwares) == 2 else firmwares[0]])
+        subprocess.run(forwarded, cwd=ROOT, check=True)
+        return
+    for command in (("ip", "link", "set", "lo", "up"),
+                    ("ip", "tuntap", "add", "dev", "tap-aether", "mode", "tap"),
+                    ("ip", "link", "set", "tap-aether", "up"),
+                    ("ip", "-6", "addr", "add", "fe80::1/64", "dev", "tap-aether"),
+                    ("ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "tap-aether")):
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory(prefix="aether-dhcp6-dnsmasq-", dir=ROOT / "build") as temporary:
+        directory = Path(temporary)
+        def server_profile(name: str, uid: str) -> tuple[Path, Path]:
+            log = directory / f"{name}.log"
+            config = directory / f"{name}.conf"
+            address = "2001:db8:1::42"
+            config.write_text("\n".join((
+                "port=0", "no-resolv", "no-hosts", "bind-interfaces", "interface=tap-aether",
+                "user=root", "group=", f"dhcp-duid=32473,{uid}",
+                f"dhcp-range={address},{address},64,2m",
+                "dhcp-option=option6:dns-server,[2001:4860::53]",
+                "dhcp-option=option6:domain-search,lan.test",
+                f"dhcp-leasefile={directory / (name + '.leases')}",
+                f"pid-file={directory / (name + '.pid')}", "log-dhcp", f"log-facility={log}", "")))
+            return config, log
+
+        for firmware in firmwares:
+            primary_config, primary_log = server_profile("primary", "01:01")
+            subprocess.run(["dnsmasq", "--test", f"--conf-file={primary_config}"], check=True)
+            server = subprocess.Popen(["dnsmasq", "--keep-in-foreground", f"--conf-file={primary_config}"],
+                                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                time.sleep(0.2)
+                if server.poll() is not None:
+                    error = server.stderr.read().decode(errors="replace") if server.stderr else ""
+                    raise RuntimeError(f"primary dnsmasq exited before QEMU started (status {server.returncode}): {error}\n{primary_log.read_text(errors='replace')}")
+                run_guest(firmware, udp=True, dhcp=True, dhcp_dnsmasq=True, dnsmasq_log=primary_log,
+                          dnsmasq_server=server, dnsmasq_rebind=rebind_test)
+            except (OSError, RuntimeError) as error:
+                raise RuntimeError(f"{error}\ndnsmasq log:\n{primary_log.read_text(errors='replace')}") from error
+            finally:
+                if server.poll() is None:
+                    server.terminate()
+                    server.wait(timeout=3)
+
+
+
+def run_dhcp_kea_namespace(firmwares: tuple[str, ...]) -> None:
+    if os.environ.get("AETHER_DHCP6_IN_NETNS") != "1":
+        kea = os.environ.get("AETHER_KEA_DHCP6") or shutil.which("kea-dhcp6")
+        if not kea or not Path(kea).is_file():
+            raise RuntimeError("set AETHER_KEA_DHCP6 to an isolated Kea DHCPv6 binary")
+        kea_path = Path(kea).resolve()
+        kea_libdir = os.environ.get("AETHER_KEA_LIBDIR") or str(kea_path.parent.parent / "lib64")
+        kea_lfc = os.environ.get("AETHER_KEA_LFC") or shutil.which("kea-lfc") or str(kea_path.parent / "kea-lfc")
+        qemu = os.environ.get("AETHER_QEMU") or shutil.which("qemu-system-x86_64")
+        if not qemu:
+            local_qemu = Path("/home/ruji/Datos/Applications/qemu-fedora45/bin/qemu-system-x86_64")
+            qemu = str(local_qemu) if local_qemu.is_file() else "qemu-system-x86_64"
+        qemu_root = Path(qemu).resolve().parents[1] if Path(qemu).is_absolute() else None
+        ovmf = qemu_root / "root/usr/share/edk2/ovmf" if qemu_root else None
+        ovmf_code = os.environ.get("AETHER_OVMF_CODE") or (str(ovmf / "OVMF_CODE.fd") if ovmf else "")
+        ovmf_vars = os.environ.get("AETHER_OVMF_VARS") or (str(ovmf / "OVMF_VARS.fd") if ovmf else "")
+        forwarded = ["unshare", "-Urn", "--", "env", "AETHER_DHCP6_IN_NETNS=1",
+                     f"AETHER_QEMU={qemu}", f"AETHER_KEA_DHCP6={kea}",
+                     f"AETHER_KEA_LIBDIR={kea_libdir}", f"AETHER_KEA_LFC={kea_lfc}"]
+        if ovmf_code:
+            forwarded.append(f"AETHER_OVMF_CODE={ovmf_code}")
+        if ovmf_vars:
+            forwarded.append(f"AETHER_OVMF_VARS={ovmf_vars}")
+        forwarded.extend([sys.executable, str(Path(__file__).resolve()), "--dhcp-server", "kea",
+                          "--firmware", "both" if len(firmwares) == 2 else firmwares[0]])
+        subprocess.run(forwarded, cwd=ROOT, check=True)
+        return
+    for command in (("ip", "link", "set", "lo", "up"),
+                    ("ip", "tuntap", "add", "dev", "tap-aether", "mode", "tap"),
+                    ("ip", "link", "set", "tap-aether", "up"),
+                    ("ip", "-6", "addr", "add", "fe80::1/64", "dev", "tap-aether", "nodad"),
+                    ("ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "tap-aether")):
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    kea = os.environ["AETHER_KEA_DHCP6"]
+    kea_libdir = os.environ["AETHER_KEA_LIBDIR"]
+    kea_lfc = os.environ["AETHER_KEA_LFC"]
+    for firmware in firmwares:
+        with tempfile.TemporaryDirectory(prefix="aether-dhcp6-kea-", dir=ROOT / "build") as temporary:
+            directory = Path(temporary)
+            config = directory / "kea-dhcp6.conf"
+            log = directory / "kea.log"
+            runtime = directory / "run"
+            runtime.mkdir()
+            lease_file = directory / "leases.csv"
+            config.write_text(json.dumps({"Dhcp6": {
+                "interfaces-config": {"interfaces": ["tap-aether"]},
+                "preferred-lifetime": 120, "valid-lifetime": 120,
+                "renew-timer": 60, "rebind-timer": 105,
+                "lease-database": {"type": "memfile", "name": str(lease_file), "lfc-interval": 0},
+                "subnet6": [{"id": 1, "subnet": "2001:db8:1::/64", "interface": "tap-aether",
+                    "pools": [{"pool": "2001:db8:1::42-2001:db8:1::42"}],
+                    "option-data": [
+                        {"name": "dns-servers", "data": "2001:4860::53"},
+                        {"name": "domain-search", "data": "lan.test"}]}],
+                "loggers": [{"name": "kea-dhcp6", "severity": "DEBUG", "debuglevel": 99,
+                    "output_options": [{"output": "stdout"}]}]},}, indent=2) + "\n")
+            env = dict(os.environ)
+            env["LD_LIBRARY_PATH"] = kea_libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+            env["KEA_PIDFILE_DIR"] = str(runtime)
+            env["KEA_LOCKFILE_DIR"] = str(runtime)
+            env["KEA_DHCP_DATA_DIR"] = str(directory)
+            env["KEA_LFC_EXECUTABLE"] = kea_lfc
+            try:
+                run_guest(firmware, udp=True, dhcp=True, dhcp_dnsmasq=True,
+                          dnsmasq_log=log, kea_config=config, kea_env=env)
+            except (OSError, RuntimeError) as error:
+                log_text = log.read_text(errors="replace") if log.exists() else ""
+                raise RuntimeError(f"{error}\nKea log:\n{log_text}") from error
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--firmware", choices=("bios", "uefi", "both"), default="bios")
@@ -1037,6 +1599,9 @@ def main() -> int:
     parser.add_argument("--udp", action="store_true")
     parser.add_argument("--udp-large", action="store_true")
     parser.add_argument("--dns", action="store_true")
+    parser.add_argument("--dhcp", action="store_true")
+    parser.add_argument("--dhcp-info", action="store_true")
+    parser.add_argument("--dhcp-server", choices=("peer", "dnsmasq", "dnsmasq-rebind", "kea"), default="peer")
     parser.add_argument("--tcp", action="store_true")
     parser.add_argument("--http", action="store_true")
     parser.add_argument("--random", action="store_true")
@@ -1046,8 +1611,15 @@ def main() -> int:
         "modern": "disable-legacy=on",
     }[args.interface]
     firmware_modes = ("bios", "uefi") if args.firmware == "both" else (args.firmware,)
+    if args.dhcp_server in ("dnsmasq", "dnsmasq-rebind"):
+        run_dhcp_dnsmasq_namespace(firmware_modes, args.dhcp_server == "dnsmasq-rebind")
+        return 0
+    if args.dhcp_server == "kea":
+        run_dhcp_kea_namespace(firmware_modes)
+        return 0
     for firmware in firmware_modes:
-        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.http, args.udp_large, args.dns, args.tcp, args.random, args.http)
+        run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.http or args.dhcp or args.dhcp_info,
+                  args.udp_large, args.dns, args.tcp, args.random, args.http, args.dhcp, args.dhcp_info)
     return 0
 
 

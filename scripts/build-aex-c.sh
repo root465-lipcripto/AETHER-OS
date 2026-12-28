@@ -48,7 +48,8 @@ if size < 0:
 print(size)
 PY
 )"
+stack_pages="${AETHER_AEX_STACK_PAGES:-2}"
 python3 "$ROOT/tools/aex.py" pack "$output_file" --code "$stem.code" \
-    --data "$stem.data" --bss-size "$bss_size" --stack-pages 2
+    --data "$stem.data" --bss-size "$bss_size" --stack-pages "$stack_pages"
 python3 "$ROOT/tools/aex.py" check "$output_file"
 printf 'Built AEX %s (%s)\n' "$image_name" "$output_file"

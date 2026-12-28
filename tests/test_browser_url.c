@@ -32,5 +32,17 @@ int main(void) {
     assert(aether_browser_http_resolve("http://example.test/a/b","/x/./y/../z",out));
     assert(!strcmp(out,"http://example.test/x/z"));
     assert(!aether_browser_http_resolve("http://example.test/","javascript:alert(1)",out));
+    struct aether_browser_url current,next;
+    assert(aether_browser_http_url("http://example.test/a/start?q=old#section",&current));
+    assert(aether_browser_http_redirect(302,&current,"../next?x=1",0,&next));
+    assert(!strcmp(next.canonical,"http://example.test/next?x=1#section"));
+    assert(!strcmp(next.fragment,"section"));
+    assert(aether_browser_http_redirect(307,&current,"../next#new",1,&next));
+    assert(!strcmp(next.canonical,"http://example.test/next#new"));
+    assert(!strcmp(next.fragment,"new"));
+    assert(aether_browser_http_redirect(308,&current,"/last",AETHER_BROWSER_REDIRECT_MAX-1u,&next));
+    assert(!aether_browser_http_redirect(302,&current,"/too-many",AETHER_BROWSER_REDIRECT_MAX,&next));
+    assert(!aether_browser_http_redirect(304,&current,"/not-redirect",0,&next));
+    assert(!aether_browser_http_redirect(302,&current,"",0,&next));
     puts("Browser URL tests passed");
 }

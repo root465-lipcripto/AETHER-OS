@@ -67,7 +67,9 @@ static int check_address(uint64_t service, uint8_t index, uint8_t state) {
             aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&result,
                          sizeof(result), (uintptr_t)&sender) != sizeof(result) || sender != service ||
             result.operation != AETHER_ROUTER_RESULT) return 1;
-        if (result.status == AETHER_ROUTER_OK && result.flags == state)
+        bool state_matches = result.flags == state ||
+            (state == AETHER_ADDRESS_TENTATIVE && result.flags == AETHER_ADDRESS_PREFERRED);
+        if (result.status == AETHER_ROUTER_OK && state_matches)
             return result.address[5] != index + 1;
         (void)aether_call0(AETHER_SYS_YIELD);
     } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 500);
@@ -94,9 +96,21 @@ int aether_main(void) {
                      sizeof(service), (uintptr_t)&sender) != sizeof(service)) return 1;
     if (check_router(service, AETHER_ROUTER_KIND_DEFAULT) ||
         check_router(service, AETHER_ROUTER_KIND_PREFIX)) return 1;
-    if (check_address(service, 0, AETHER_ADDRESS_PREFERRED) ||
-        check_address(service, 1, AETHER_ADDRESS_DUPLICATE)) return 1;
-    if (check_route(service, false) || check_route(service, true)) return 1;
+    aether_write("AETHER NEIGHBOR ROUTERS PASS\n", sizeof("AETHER NEIGHBOR ROUTERS PASS\n") - 1u);
+    if (check_address(service, 0, AETHER_ADDRESS_PREFERRED)) {
+        aether_write("AETHER NEIGHBOR ADDRESS 0 FAIL\n", sizeof("AETHER NEIGHBOR ADDRESS 0 FAIL\n") - 1u);
+        return 1;
+    }
+    if (check_address(service, 1, AETHER_ADDRESS_TENTATIVE)) {
+        aether_write("AETHER NEIGHBOR ADDRESS 1 FAIL\n", sizeof("AETHER NEIGHBOR ADDRESS 1 FAIL\n") - 1u);
+        return 1;
+    }
+    aether_write("AETHER NEIGHBOR ADDRESSES PASS\n", sizeof("AETHER NEIGHBOR ADDRESSES PASS\n") - 1u);
+    if (check_route(service, false) || check_route(service, true)) {
+        aether_write("AETHER NEIGHBOR ROUTE FAIL\n", sizeof("AETHER NEIGHBOR ROUTE FAIL\n") - 1u);
+        return 1;
+    }
+    aether_write("AETHER NEIGHBOR ROUTES PASS\n", sizeof("AETHER NEIGHBOR ROUTES PASS\n") - 1u);
     struct aether_neighbor_request request = {.operation = AETHER_NEIGHBOR_RESOLVE,
                                              .address = {0xfe, 0x80, [15] = 1}};
     struct aether_neighbor_result response;
@@ -107,6 +121,7 @@ int aether_main(void) {
     }
     if (confirm(service, &request, AETHER_NEIGHBOR_OK) ||
         confirm(service, &request, AETHER_NEIGHBOR_INVALID)) return 1;
+    aether_write("AETHER NEIGHBOR LINK CACHE PASS\n", sizeof("AETHER NEIGHBOR LINK CACHE PASS\n") - 1u);
     request = (struct aether_neighbor_request){.operation = AETHER_NEIGHBOR_RESOLVE,
         .address = {0x20, 1, 0x0d, 0xb8, 0, 1, [15] = 1}};
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
@@ -119,6 +134,7 @@ int aether_main(void) {
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_TIMEOUT) return 1;
     request.address[15] = 1;
     wait_ticks(31 * AETHER_CLOCK_HZ);
+    if (check_address(service, 1, AETHER_ADDRESS_PREFERRED)) return 1;
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;
     wait_ticks(7 * AETHER_CLOCK_HZ);
     if (resolve(service, &request, &response) || response.status != AETHER_NEIGHBOR_OK) return 1;

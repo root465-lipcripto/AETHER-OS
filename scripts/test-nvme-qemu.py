@@ -16,7 +16,8 @@ guest_command = runpy.run_path(str(ROOT / "scripts/test-virtio-recovery.py"))["g
 read_file = runpy.run_path(str(ROOT / "scripts/test-storage-writes.py"))["read_file"]
 
 
-def boot(work, disk, firmware, lba, marker, build=None, nsid=1, expect_failure=False):
+def boot(work, disk, firmware, lba, marker, build=None, nsid=1, expect_failure=False,
+         expect_storage_wake=False, expect_msix=True, expect_polling=False):
     command = guest_command(firmware, f"nvme-{lba}", build or ROOT / "build", work)
     command += ["-smp", "4", "-drive", f"if=none,id=ns,format=raw,file={disk}",
                 "-device", "nvme,id=ctrl,serial=AETHERTEST",
@@ -45,6 +46,13 @@ def boot(work, disk, firmware, lba, marker, build=None, nsid=1, expect_failure=F
                 if marker in output:
                     assert b"AETHER NVMe model:" in output
                     assert f"LBA bytes={lba}".encode() in output
+                    if expect_msix and (b"AETHER NVMe completion: MSI-X" not in output or
+                                        b"AETHER NVMe MSI-X completion observed" not in output):
+                        raise AssertionError(f"{firmware}: NVMe MSI-X completion was not observed")
+                    if expect_polling and b"AETHER NVMe completion: polling" not in output:
+                        raise AssertionError(f"{firmware}: NVMe polling fallback was not active")
+                    if expect_storage_wake and b"AETHER NVMe storage task woken by MSI-X" not in output:
+                        raise AssertionError(f"{firmware}: NVMe MSI-X did not wake a storage task")
                     return
         raise AssertionError(f"{firmware} {lba}: {output[-5000:]!r}")
     finally:
@@ -70,14 +78,15 @@ if __name__ == "__main__":
                 afs.format_image(disk, 2 * 1024 * 1024)
                 afs.put_file(disk, "init.aex", init)
                 for value, marker in ((2, b"AETHER NVME WRITE PASS"), (3, b"AETHER NVME REMOUNT PASS")):
-                    boot(work, disk, firmware, lba, marker)
+                    boot(work, disk, firmware, lba, marker, expect_storage_wake=True)
                     afs.inspect_image(disk)
                     assert read_file(disk, "saved.bin") == bytes((i * 17 + value) & 255 for i in range(65536))
                 print(f"{firmware} {lba}-byte LBA: write, read, flush and remount passed", flush=True)
         disk = work / "namespace-seven.raw"
         afs.format_image(disk, 2 * 1024 * 1024)
         afs.put_file(disk, "init.aex", init)
-        boot(work, disk, "bios", 512, b"AETHER NVME WRITE PASS", nsid=7)
+        boot(work, disk, "bios", 512, b"AETHER NVME WRITE PASS", nsid=7,
+             expect_storage_wake=True)
         afs.inspect_image(disk)
         assert read_file(disk, "saved.bin") == bytes((i * 17 + 2) & 255 for i in range(65536))
         print("bios: active namespace ID 7 passed", flush=True)
@@ -133,6 +142,18 @@ if __name__ == "__main__":
             afs.format_image(disk, 2 * 1024 * 1024)
             for name, path in (("init.aex", concurrent), ("reader", reader), ("payload.bin", payload)):
                 afs.put_file(disk, name, path)
-            boot(work, disk, firmware, 4096, b"AETHER NVME CONCURRENT PASS", build)
+            boot(work, disk, firmware, 4096, b"AETHER NVME CONCURRENT PASS", build,
+                 expect_msix=False)
             afs.inspect_image(disk)
             print(f"{firmware}: delayed NVMe read and concurrent executable load passed", flush=True)
+        build = work / "build-polling"
+        subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, AETHER_BUILD_DIR=str(build), AETHER_TEST_NVME_NO_MSIX="1"))
+        for firmware in ("bios", "uefi"):
+            disk = work / f"polling-{firmware}.raw"
+            afs.format_image(disk, 2 * 1024 * 1024)
+            afs.put_file(disk, "init.aex", init)
+            boot(work, disk, firmware, 512, b"AETHER NVME WRITE PASS", build,
+                 expect_msix=False, expect_polling=True)
+            afs.inspect_image(disk)
+            print(f"{firmware}: forced NVMe polling fallback passed", flush=True)

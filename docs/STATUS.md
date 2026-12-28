@@ -1,6 +1,6 @@
 # AETHER OS — session status
 
-Date: 2026-12-17
+Date: 2026-12-27
 
 ## Goal
 
@@ -19,9 +19,11 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 
 - [AETHER Web](BROWSER.md) opens AFS HTML documents and retrieves HTTP and HTTPS pages
   through IPv6 DNS and TCP. Its bounded HTML and CSS renderer supports links,
-  history, scrolling and fragment navigation. The compositor supports larger
-  resizable windows and batched bitmap drawing. The browser is an early
-  document viewer without JavaScript or image rendering.
+  history, scrolling and fragment navigation. GET navigation follows bounded
+  HTTP redirects; UEFI QEMU tests cover relative 302 redirects over HTTP and
+  authenticated HTTPS. The compositor supports resizable windows and batched
+  bitmap drawing. The browser remains an early document viewer without
+  JavaScript or image rendering.
 
 - C AEX programs support initialized and zero-filled local-exec thread-local
   storage. The runtime creates a separate block per thread and the kernel
@@ -54,7 +56,7 @@ Build an independent x86-64 operating system, initially aimed at AMD computers. 
 - The kernel heap uses 16-byte-aligned first-fit blocks backed by supervisor-only NX regions with guard pages. It splits blocks, coalesces adjacent frees, grows on demand, zeroes `calloc` results, rejects overflow/invalid/double frees, and releases empty secondary regions while keeping one warm region. It remains single-CPU and unsynchronized.
 - The VirtIO block driver supports legacy and modern PCI interfaces, allocates its split queue from contiguous pages, and supports transfers of up to eight 512-byte sectors and read-ahead. See [VirtIO PCI transport](VIRTIO_PCI.md). It negotiates read-only and flush features; the QEMU test verifies sector persistence and flush. No host partition is accessed.
 - AFS v1 has host format/populate/inspect/check tools, a kernel mount, root-file lookup/read, and journaled file create/replace. Ring-3 ABI calls can read by offset or create/replace files with up to 64 KiB per call. The kernel validates superblocks, geometry, alternating redo headers, bitmap, inode and directory checksums, extents, and allocation. Updates use copy-on-write and require device `FLUSH`; unsupported devices remain read-only. Kernel images are capped at 4 GiB, while host tools support up to 1 TiB.
-- AEX v1 defines a bounded flat x86-64 executable image with CRC-32 validation, separate read-only/executable code and read/write/NX data, zero-initialized BSS, and a guarded user stack. The kernel loads AEX files from mounted AFS into a fixed eight-slot task pool. BIOS QEMU checks initialized data and zeroed BSS for a root image and a later filename-authorized child image, verifies exit cleanup, and rejects a checksum-damaged executable.
+- AEX v1 defines a bounded flat x86-64 executable image with CRC-32 validation, separate read-only/executable code and read/write/NX data, zero-initialized BSS, and a guarded user stack. The kernel loads AEX files from mounted AFS into a fixed twelve-slot task pool, leaving ten slots for AEX tasks. BIOS QEMU checks initialized data and zeroed BSS for a root image and a later filename-authorized child image, verifies exit cleanup, and rejects a checksum-damaged executable.
 - Syscall ABI v1 defines version query, bounded COM1 input/output, cooperative yield, bounded copied IPC, task exit/create/wait/status, and bounded AFS read/write/list calls. `TASK_STATUS` reports READY, RUNNING, BLOCKED, or EXITED for any caller-owned immediate child; an EXITED result includes the child's exit value in RDX while it remains a zombie. The kernel checks user ranges page by page, allows each parent up to four direct children, returns opaque handles, and reclaims task mappings and frames on exit. BIOS QEMU verifies invalid pointers, oversized requests, missing files, parent/child messaging, file read-back, and host-visible persistence. AFS authority can be delegated globally or to up to eight exact root filenames per task; filename-scoped rights do not grant directory listing.
 - The default `init.aex` shell accepts input from COM1 and a translated PS/2 keyboard: `help`, `version`, `ls`, `cat <root-file>`, synchronous `run <root-aex>`, concurrent `start <root-aex>`, `status`, nonblocking `reap`, `wait N`, `stop N`, bare `wait`, and `exit`. Before the prompt it reads optional `services.cfg` and launches up to four newline-separated AEX names; services receive no AFS rights, bad entries are skipped, and files larger than 256 bytes are rejected. See [SERVICES.md](SERVICES.md). `CONSOLE_READ` prefers queued COM1 bytes, then PS/2 input; IRQ4 and IRQ1 wake a blocked reader. The PS/2 driver supports translated set-1 US ASCII with Shift, Caps Lock, Enter, Backspace, and Tab. If the controller is unavailable, COM1 remains usable.
 - QEMU's `qemu64` profile reports `AuthenticAMD`, which is emulator-provided. No physical AMD machine has been tested.
@@ -108,8 +110,12 @@ Using the local QEMU 11.1.3 bundle, SeaBIOS and OVMF, `qemu64`, and 256 MiB gues
 - `make uefi-test` also confirmed the no-block-device fallback on OVMF; the AFS-backed init launch itself has BIOS QEMU coverage so far.
 - Current shell-process-control continuation: `make user-session-test` passed under BIOS QEMU. An out-of-range `wait 5` preserved the four-child list; `reap` collected completed children and bare `wait` collected the remaining one. The shell then started a CPU-bound child and a short child, `wait 2` reaped the short child while retaining its active sibling, `reap` returned without blocking, and bare `wait` finally collected the slow child. `stop 1` then terminated another CPU-bound child, reclaimed its handle so init could start a replacement, and a child-side attempt to terminate its parent was rejected with `-EBADF` in the AFS mount test. The same run passed no-init fallback, AFS `cat`, configured-service startup, missing-entry continuation, and oversized-list rejection.
 - Current window-application continuation: `start-read FILE` launches an AEX with the AFS read right while existing `start FILE` remains default-deny. `userspace/file_manager_client.c` lists the AFS root, renders a keyboard-selectable window, reads the selected file, and proves writes remain denied. `make user-session-test`, `make test`, freestanding AEX build checks, and `make uefi-compositor-service-test` passed; OVMF/QEMU used the emulated EPYC-v4 CPU profile. These are emulator checks, not physical AMD hardware validation.
-- Current network milestone: the transitional VirtIO-net driver exposes bounded raw frames to tasks with the network right. Ethernet, IPv4, and IPv6 parsing and a Ring 3 ICMPv6 control service are implemented. `make virtio-net-test` verifies kernel and user TX/RX and IPv6 neighbor and echo replies through the QEMU socket backend on BIOS and UEFI. Physical NICs and a complete transport stack remain unsupported.
-- The IPv6 service now probes its tentative link-local address before becoming ready. The kernel exposes a PIT tick counter for the one-second DAD observation interval. `make test virtio-net-test` passed, including injected conflicts and successful restart on BIOS and UEFI. The implementation uses one probe and a MAC-derived identifier. Address lifetimes remain open. The control service now resolves link-local neighbors over IPC, with an eight-entry expiring cache and bounded retries. `make neighbor-qemu-test` passed on BIOS and UEFI, including cache reuse and timeout.
+- Current network milestone: the transitional/modern VirtIO-net driver exposes bounded raw frames to tasks with the network right. The Ring 3 control service now handles stable opaque IPv6 addresses, bounded DAD retry, neighbor discovery/resolution, router and prefix state, DHCPv6, DNS, UDP, and TCP. `make virtio-net-test`, `make neighbor-qemu-test`, `make udp-qemu-test`, `make dhcp6-qemu-test`, and `make dhcp6-info-qemu-test` passed on BIOS and UEFI QEMU. The desktop QEMU test also verifies random per-install IID secret provisioning, AFS readback, and exact-file delegation. Physical NICs and broader protocol conformance remain open.
+- `make secure-uefi-test` passed with OVMF/QEMU EPYC-v4: it exercised confirmed and trial packages, durable attempt decrements, read-only media, exhaustion, corrupt confirmed/trial images, recovery from a damaged confirmed slot, health confirmation and torn records. This is optional provisioned UEFI behavior; firmware Secure Boot, signed BIOS and physical power-loss behavior remain open.
+- TCP now negotiates classic ECN, marks data ECT(0), echoes CE with ECE and responds with congestion-window reduction plus CWR. It also handles simultaneous open using the original SYN sequence. Host framing/stream tests passed, and `make tcp-qemu-test` verified CE/ECE/CWR and simultaneous open with an independent peer under BIOS and UEFI. `make browser-qemu-test https-browser-qemu-test` verifies the ordinary active handshake under UEFI. Full TCP/ECN conformance and physical NIC behavior remain open.
+- The generated GPT system disk booted the desktop in BIOS and UEFI over VirtIO-blk and NVMe. Tests covered AFS persistence/remount, unrelated disks, duplicate identity rejection and damaged GPT/kernel paths; full desktop controls passed from the GPT disk in both firmware modes. `verify_system_disk.py` accepted the 512-byte-sector image and wrote a whole-image/partition SHA-256 manifest under `build/`.
+- The UEFI-only 4 KiB-sector GPT desktop image booted from a 4 KiB NVMe namespace. Its QEMU test verified AFS writes/remounts and preservation of all bytes outside the AFS partition; the standalone image verifier accepted it with logical sector size 4096.
+- The IPv6 service probes its stable link-local address before becoming ready. The supervisor provisions the per-install IID secret once, verifies AFS readback and grants the network service exact-file read access. Global prefix IIDs use the same secret with prefix-specific derivation and bounded duplicate retries. Host SLAAC/IID tests and `make neighbor-qemu-test` passed; BIOS and UEFI cases cover retry, address state, cache reuse and timeout.
 
 Useful serial logs and images are under the ignored `build/` directory. The current fixed 512-sector payload is read as eight 64-sector BIOS transfers. It reserves 4 KiB for stage 2 and 252 KiB for the embedded kernel. The hash loop advances across 64 KiB segments. A padded QEMU test verifies boot and corruption rejection beyond the previous 96 KiB limit.
 
@@ -129,14 +135,14 @@ Useful serial logs and images are under the ignored `build/` directory. The curr
 - Only `#UD`, `#DE`, `#PF`, and `#DF` paths were exercised; other exception vectors remain untested.
 - OVMF `#PF`/`#DF` now report through the kernel handlers and the double-fault IST after the kernel switches to its own page tables. Other exception vectors and recovery behavior remain untested.
 - IDT vector 32 handles PIT IRQ0, vector 33 handles PS/2 IRQ1, and vector 36 handles COM1 IRQ4 during normal AFS sessions. APIC, ACPI, storage interrupts, and physical AMD interrupt stability remain untested.
-- No physical AMD hardware test, complete process-facing desktop, blinking caret or advanced ANSI attributes, status queries for tasks other than the immediate child, or complete network protocol stack exists yet; the kernel has bounded Ethernet, IPv4, and IPv6 parsing and a QEMU-tested VirtIO-net RX/TX driver. The optional ICMPv6 service covers link-local echo and neighbor solicitation replies. Interactive and client-requested window resizing are implemented and covered in OVMF/QEMU. AEX tasks can create one kernel-owned GOP surface each; the kernel routes translated PS/2 keys and relative mouse packets to the foreground surface owner. The user-space compositor draws a pointer and title bars, supports title-bar dragging and interactive resizing, routes input to bounded windows using hit-testing and a focused owner, reports focus changes, and cleans up on client exit through the revoked-grant status query; the input event queue is limited. GOP text still draws directly to the framebuffer and may overwrite app pixels. The GOP terminal supports a static caret and only basic 16-color SGR foreground/background plus reset. The PS/2 drivers support translated set-1 US keyboard input and standard three-byte mouse packets; extended keys, alternate layouts, wheel/five-button packets, absolute devices, and USB input remain unsupported. Hardware without an 8042 remains serial-only. GOP support is limited to 32-bit RGBX/BGRX framebuffers fully below 4 GiB; the runtime framebuffer shell is UEFI-only while BIOS remains VGA at boot and serial for AEX text. The kernel does not configure PAT/write-combining for framebuffer memory, so throughput and memory-type compatibility outside OVMF remain unverified. PIT preemption still occurs only while code runs at CPL3, not during ordinary kernel syscalls. The initial `init.aex` is trusted with global AFS rights; filename capabilities are limited to eight root-level names per task, do not support directories, and can be revoked across a child and its descendants with syscall 61. AFS calls are serialized by the kernel lock, with read-ahead available in the block driver, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
+- No physical AMD hardware test, complete process-facing desktop, blinking caret or advanced ANSI attributes, status queries for tasks other than the immediate child, or complete network protocol stack exists yet. The kernel has bounded Ethernet, IPv4, and IPv6 parsing and QEMU-tested VirtIO-net RX/TX; the Ring 3 control service covers stable SLAAC, neighbor discovery, DHCPv6, DNS, UDP and TCP with the specific limits in [NETWORKING.md](NETWORKING.md). Interactive and client-requested window resizing are implemented and covered in OVMF/QEMU. AEX tasks can create one kernel-owned GOP surface each; the kernel routes translated PS/2 keys and relative mouse packets to the foreground surface owner. The user-space compositor draws a pointer and title bars, supports title-bar dragging and interactive resizing, routes input to bounded windows using hit-testing and a focused owner, reports focus changes, and cleans up on client exit through the revoked-grant status query; the input event queue is limited. GOP text still draws directly to the framebuffer and may overwrite app pixels. The GOP terminal supports a static caret and only basic 16-color SGR foreground/background plus reset. The PS/2 drivers support translated set-1 US keyboard input and standard three-byte mouse packets; extended keys, alternate layouts, wheel/five-button packets, absolute devices, and USB input remain unsupported. Hardware without an 8042 remains serial-only. GOP support is limited to 32-bit RGBX/BGRX framebuffers fully below 4 GiB; the runtime framebuffer shell is UEFI-only while BIOS remains VGA at boot and serial for AEX text. The kernel does not configure PAT/write-combining for framebuffer memory, so throughput and memory-type compatibility outside OVMF remain unverified. PIT preemption still occurs only while code runs at CPL3, not during ordinary kernel syscalls. The initial `init.aex` is trusted with global AFS rights; filename capabilities are limited to eight root-level names per task, do not support directories, and can be revoked across a child and its descendants with syscall 61. AFS calls are serialized by the kernel lock, with read-ahead available in the block driver, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
 - NX is a boot requirement: CPUs without the CPUID NX bit are rejected. The allocator and VM manager are single-CPU and unsynchronized. Physical memory management stops at 4 GiB, while the kernel identity map covers 0–4 GiB. User regions are bounded to 32 entries and the kernel high arena to 16 entries; the kernel arena covers 64 MiB and also backs the heap. Kernel regions support read-only or read/write and remain NX; there is no general kernel executable allocator. `int 0x80` implements ABI v1 for built-in and AEX tasks. The scheduler is single-CPU and switches cooperatively on yield/wait/exit or preempts AEX tasks at PIT ticks while in user mode. IPC uses copied eight-message FIFOs capped at 64 bytes per message, with optional sender reporting and parent-granted sibling send capabilities. Each task can launch up to four direct children from AFS, and active handles are not reused during a boot. The optional user-space supervisor provides a registry for its managed services. BIOS collection caps at 64 entries and disables the allocator if truncated.
 - The BIOS image reserves a 252 KiB slot for the embedded kernel. See the build output for the current binary size.
 - VirtIO block and network support both legacy and modern PCI interfaces in QEMU. Block uses one queue with MSI-X completion and read-ahead, and network uses one RX/TX pair. Additional queues, asynchronous writes and physical storage remain open. Network RX uses MSI-X where available. Reset recovery is covered by the tests below.
-- Neighbor reachability now uses REACHABLE, STALE, DELAY and PROBE states, with unicast retries, removal after failure, and trusted IPC confirmation of matching bindings. Host tests cover state transitions and advertisement flags. BIOS and UEFI QEMU tests cover delayed probes and confirmation. The reachable interval is fixed and router discovery remains open.
+- Neighbor reachability now uses REACHABLE, STALE, DELAY and PROBE states, with unicast retries, removal after failure, and trusted IPC confirmation of matching bindings. Host tests cover state transitions and advertisement flags. BIOS and UEFI QEMU tests cover delayed probes, confirmation, router discovery, stable SLAAC DAD retry and global neighbor resolution. RA timing values drive randomized reachable sampling and retransmit intervals.
 - Router discovery now sends solicitations, validates advertisements, and tracks bounded router and prefix tables with lifetimes. IPC queries expose the learned data. `make ipv6-router-test`, `make virtio-net-test` and `make neighbor-qemu-test` passed, including BIOS and UEFI discovery. Autonomous prefixes now feed SLAAC with DAD, preferred/deprecated/invalid states and the two-hour lifetime rule. Host tests and BIOS/UEFI QEMU checks cover global echo, duplicate rejection and address queries.
 - Route and source selection are now available through IPC. The service resolves global neighbors covered by an on-link prefix. Host tests cover expiry and source preference, and BIOS/UEFI QEMU tests cover direct and routed queries and global neighbor resolution. Source selection implements a subset of RFC 6724.
-- IPv6 UDP endpoints now bind ports and exchange datagrams over IPC, using route selection and neighbor resolution. Host codec tests and BIOS/UEFI QEMU tests cover checksum rejection and bidirectional delivery. IPC currently limits payloads to 40 bytes.
+- IPv6 UDP endpoints now bind ports and exchange datagrams over IPC, using route selection and neighbor resolution. Host codec tests and BIOS/UEFI QEMU tests cover checksum rejection, bidirectional delivery and 1232-byte payload fragmentation. DHCPv6 IA_NA and O-only information flows pass BIOS/UEFI QEMU tests with DAD, DNS/search configuration, T1 renewal and T2 rebinding.
 - Next: continue transport protocols and expand network integration; benchmark large-window drag/redraw cost and tune the damage merge threshold if needed; build settings and a text editor on the documented client API. Broaden keyboard support beyond translated set-1 US ASCII. Add other device interrupts only with device-specific QEMU coverage; keep unrelated IRQs masked.
 
 ## Repository
@@ -200,16 +206,14 @@ partial acknowledgements, retransmission timers, receive windows and
 orderly close. The service shares the existing IPv6 routing and neighbor
 cache. `make network-service` builds a reusable AEX service image.
 
-Host tests cover framing, checksum validation, state transitions, sequence
-wraparound, partial ACKs, zero windows and timeouts. BIOS and UEFI QEMU
-tests exchange data with an independent peer in both connection directions,
-withhold an ACK to verify retransmission, and check FIN/ACK closure.
-
-The transport has one outstanding data segment per connection. Congestion
-window growth, out-of-order buffering, advanced options, full conformance
-and entropy-backed initial sequence numbers remain open. The service image
-is built separately and installed in the test AFS image by the harness.
-Physical network hardware remains unverified.
+Host tests cover framing, checksum validation, state transitions, active and
+simultaneous open, sequence wraparound, partial ACKs, zero windows, ECN
+feedback and timeouts. BIOS and UEFI QEMU tests use an independent peer for
+active, passive and simultaneous-open connections, CE/ECE/CWR, SACK recovery,
+retransmission, and FIN/ACK closure. The sender supports a bounded eight
+segment flight. Full TCP conformance and physical network hardware remain
+unverified. The service image is built separately and installed in the test
+AFS image by the harness.
 
 ## 2026-12-16 — Hardware randomness for TCP and DNS
 
@@ -734,3 +738,31 @@ Host tests cover encoding, validation, Unicode editing, limits and hit
 testing. The UEFI QEMU browser tests submit forms to independent IPv6 HTTP
 and HTTPS peers and verify the received request. Physical hardware remains
 untested.
+
+## 2026-12-27 — Radio groups and browser network worker
+
+The HTML form model now supports mutually exclusive radio groups, last-checked
+initial selection, required-group validation, arrow-key selection, layout and
+successful-control GET encoding. Host HTML/form tests pass. The browser starts
+its network child while local pages render; the child receives only the network
+right plus read access to `ipv6-iid.key`, and the desktop image does not start a
+second consumer for the shared NIC receive queue.
+
+The browser QEMU fixture derives local and link-local peer addresses from the
+same stable-IID test key as the guest. Radio GET submission, DNS and HTTP passed
+in UEFI QEMU, and the TLS form flow passed in UEFI QEMU with the independent
+test CA. This verifies the emulator fixtures only; physical AMD hardware
+remains untested.
+
+## 2026-12-27 — HTTP response Location support and browser redirects
+
+The HTTP/1.1 response parser now captures a single bounded `Location` header
+and rejects duplicates or oversized values. The browser follows 301, 302,
+303, 307 and 308 GET responses with a five-hop limit, relative-reference
+resolution and fragment inheritance. Host HTTP, HTML and URL tests pass. UEFI
+QEMU tests with independent IPv6 HTTP and TLS 1.3 peers verify a relative 302
+redirect, the second request to `/page`, and rendering of the final document.
+The fixture handles cached neighbor state and a repeated DNS query. Host URL
+tests also verify fragment inheritance, explicit-fragment replacement, allowed
+redirect statuses, empty destinations and rejection of a sixth hop. No
+physical AMD hardware was used.

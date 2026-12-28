@@ -492,6 +492,47 @@ def resolve_directory(image, layout: dict, components: list[bytes]) -> tuple[int
     return inode_id, block
 
 
+def read_file(image_path: Path, name: str, maximum: int | None = None) -> bytes:
+    """Read one regular file from a fully validated, clean AFS image."""
+    report = inspect_image(image_path)
+    components = path_components(name)
+    with image_path.open("rb") as image:
+        layout = parse_superblock(read_block(image, 0), image_path.stat().st_size,
+                                  "primary superblock")
+        parent_id, parent_block = resolve_directory(image, layout, components[:-1])
+        directory = read_block(image, parent_block)
+        count = struct.unpack_from("<I", directory, 8)[0]
+        target_id = None
+        target_kind = None
+        for index in range(2, count):
+            offset = DIR_HEADER_SIZE + index * DIR_ENTRY_SIZE
+            inode_id, kind, length = struct.unpack_from("<IBB", directory, offset)
+            if directory[offset + 8:offset + 8 + length] == components[-1]:
+                target_id, target_kind = inode_id, kind
+                break
+        if target_id is None:
+            raise AFSError("file does not exist")
+        if target_kind != 1:
+            raise AFSError("path does not name a regular file")
+        inode_offset = layout["inode_start"] * BLOCK_SIZE + (target_id - 1) * INODE_SIZE
+        image.seek(inode_offset)
+        inode = image.read(INODE_SIZE)
+        size = struct.unpack_from("<Q", inode, 32)[0]
+        start = struct.unpack_from("<Q", inode, 48)[0]
+        blocks = struct.unpack_from("<Q", inode, 56)[0]
+        if maximum is not None and size > maximum:
+            raise AFSError("file exceeds the requested read limit")
+        if size > blocks * BLOCK_SIZE or (size and not start):
+            raise AFSError("file extent does not cover its declared size")
+        image.seek(start * BLOCK_SIZE if size else 0)
+        data = image.read(size)
+        if len(data) != size:
+            raise AFSError("file data is truncated")
+        if image_path.stat().st_size != report["image_size"]:
+            raise AFSError("image size changed during read")
+        return data
+
+
 def put_file(image_path: Path, name: str, source_path: Path) -> dict[str, int]:
     return add_entry(image_path, name, source_path, False)
 
@@ -648,6 +689,11 @@ def main(argv: list[str] | None = None) -> int:
     put_parser.add_argument("image", type=Path)
     put_parser.add_argument("name")
     put_parser.add_argument("source", type=Path)
+    get_parser = commands.add_parser("get", help="extract one regular file from a validated image")
+    get_parser.add_argument("image", type=Path)
+    get_parser.add_argument("name")
+    get_parser.add_argument("output", type=Path)
+    get_parser.add_argument("--maximum", type=int)
     mkdir_parser = commands.add_parser("mkdir", help="add a directory to a journaled AFS image")
     mkdir_parser.add_argument("image", type=Path)
     mkdir_parser.add_argument("name")
@@ -665,6 +711,15 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(put_file(args.image, args.name, args.source), sort_keys=True))
         elif args.command == "mkdir":
             print(json.dumps(make_dir(args.image, args.name), sort_keys=True))
+        elif args.command == "get":
+            data = read_file(args.image, args.name, args.maximum)
+            with args.output.open("xb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            if args.output.read_bytes() != data:
+                raise AFSError("extracted file readback failed")
+            print(json.dumps({"size": len(data), "output": str(args.output)}, sort_keys=True))
         else:
             report = inspect_image(args.image)
             if args.command == "inspect":

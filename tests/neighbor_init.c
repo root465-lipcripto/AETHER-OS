@@ -1,8 +1,11 @@
 #include "include/aether.h"
 
 int aether_main(void) {
-    int64_t service = aether_call3(AETHER_SYS_TASK_CREATE_WITH_RIGHTS,
-                                  (uintptr_t)"neighbor", 8, AETHER_SYS_TASK_RIGHT_NET);
+    static const struct aether_task_file_cap iid_key = {
+        .name = "ipv6-iid.key", .name_length = 12, .rights = AETHER_TASK_RIGHT_AFS_READ
+    };
+    int64_t service = aether_syscall6(AETHER_SYS_TASK_CREATE_WITH_CAPS, (uintptr_t)"neighbor", 8,
+        AETHER_SYS_TASK_RIGHT_NET, (uintptr_t)&iid_key, 1, 0);
     int64_t client = aether_call3(AETHER_SYS_TASK_CREATE_WITH_RIGHTS,
                                  (uintptr_t)"neighbor-test", 13, 0);
     if (service <= 0 || client <= 0 ||

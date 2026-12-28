@@ -14,6 +14,10 @@ static uint32_t read32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 static void write16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static bool valid_link_address(const uint8_t address[6]) {
+    static const uint8_t zero[6] = {0};
+    return !(address[0] & 1u) && !equal(address, zero, 6);
+}
 
 size_t aether_router_solicit(const uint8_t mac[6], const uint8_t local[16],
                               uint8_t *frame, size_t capacity) {
@@ -240,16 +244,25 @@ bool aether_router_advertisement(struct aether_router_state *state, const uint8_
     if (!(equal(ip.destination, local, 16) && equal(eth.destination, mac, 6)) &&
         !(equal(ip.destination, all_nodes, 16) && equal(eth.destination, all_nodes_mac, 6))) return false;
     /* Validate the entire option chain before changing any state. */
+    bool has_link_address = false;
+    uint8_t link_address[6] = {0};
     for (size_t off = 16; off < ip.payload_length;) {
         if (ip.payload_length - off < 2 || !ip.payload[off + 1]) return false;
         size_t size = (size_t)ip.payload[off + 1] * 8;
         if (size > ip.payload_length - off ||
             (ip.payload[off] == 3 && size != 32) ||
             ((ip.payload[off] == 1 || ip.payload[off] == 5) && size != 8)) return false;
+        if (ip.payload[off] == 1) {
+            if (has_link_address || !valid_link_address(ip.payload + off + 2)) return false;
+            for (unsigned i = 0; i < 6; ++i) link_address[i] = ip.payload[off + 2 + i];
+            has_link_address = true;
+        }
         off += size;
     }
     aether_router_expire(state, now);
     const uint8_t *msg = ip.payload;
+    state->managed_config = (msg[5] & 0x80u) != 0;
+    state->other_config = (msg[5] & 0x40u) != 0;
     uint32_t lifetime = (uint32_t)msg[6] << 8 | msg[7];
     int slot = -1;
     for (unsigned i = 0; i < AETHER_ROUTER_COUNT; ++i) {
@@ -277,5 +290,9 @@ bool aether_router_advertisement(struct aether_router_state *state, const uint8_
         }
         off += (size_t)opt[1] * 8;
     }
+    for (unsigned i = 0; i < 16; ++i) state->last_ra_source[i] = ip.source[i];
+    state->last_ra_has_link_address = has_link_address;
+    if (has_link_address)
+        for (unsigned i = 0; i < 6; ++i) state->last_ra_link_address[i] = link_address[i];
     return true;
 }

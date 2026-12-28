@@ -10,20 +10,29 @@ make service-supervisor
 
 Install the image in the AFS root as `supervisor`. Add `supervisor` to
 `services.cfg` and place its configuration in `supervisor.cfg`. Each line has
-the form `[name=]image|policy|rights|argument...`, for example
+the form `[name=]image|policy|rights|cap:filename:rights|argument...`, for example
 
 ```text
 worker=reporter|on-failure|none|daily report
-monitor|always|read
+monitor|always|net|cap:ipv6-iid.key:read
 ```
+
+Each `cap:` field grants a file-scoped AFS right to that exact root filename;
+supported rights are `read`, `write`, `execute`, `rename`, and `delete`, joined
+with `+`. Multiple capability fields are allowed, with unique filenames. A
+capability does not grant directory listing or access to sibling files. The
+supervisor uses the kernel capability-and-arguments task creation ABI, so
+arguments and file capabilities can be combined. The kernel still requires
+the supervisor to hold every delegated right.
 
 The executable names must exist in the AFS root. An optional service name lets
 multiple instances use the same executable. Controls and logs use the service
 name, which must be unique. Arguments may contain spaces.
 The separator `|` and newlines cannot appear inside an argument. The file is
-limited to 1024 bytes, four distinct service names, and eight arguments of at
-most 63 bytes each per service. Empty lines are ignored. Invalid configuration
-prevents startup. Policies are `never`, `on-failure`, and `always`. Rights are
+limited to 1024 bytes, four distinct service names, eight file capabilities,
+and eight arguments of at most 63 bytes each per service. Empty lines are
+ignored. Invalid configuration prevents startup. Policies are `never`,
+`on-failure`, and `always`. Rights are
 `none`, `read`, `net`, or `read+net`. Read grants access to all root files and
 net grants raw network access. Choose these rights only for trusted programs.
 
@@ -40,7 +49,10 @@ supervisor also retries resource exhaustion according to the selected policy.
 The system-wide task pool and the four-child limit can prevent a launch.
 
 The shell accepts `svc status`, `svc stop NAME`, `svc start NAME`,
-`svc restart NAME`, `svc shutdown`, and `svc boot`. Shutdown terminates and
+`svc restart NAME`, `svc shutdown`, and `svc boot`. The `start`, `stop`, and
+`restart` names use the shell's bounded single- or double-quoted lexer and
+backslash escapes; each command requires exactly one name of at most 56 bytes.
+Shutdown terminates and
 reaps managed children. Use `reap` in the shell after shutdown before booting
 the supervisor again. Status and errors appear on the console. The supervisor
 accepts control messages only from its parent. Services do not yet have a
@@ -51,8 +63,10 @@ for an orderly stop.
 `make service-config-test` checks the configuration parser. `make services-qemu-test`
 boots BIOS QEMU, checks argument delivery and permission denial, exercises
 manual control and retry exhaustion, and checks the current log after reboot.
-It also tests malformed argument descriptors, maximum-size arguments, and
-event wakeups through a separate ring-3 probe.
+`make services-uefi-qemu-test` runs the scoped file-capability fixture after
+booting the UEFI image under OVMF. Both targets test malformed argument
+descriptors, maximum-size arguments, and event wakeups through a separate
+ring-3 probe.
 
 ## Service discovery and connections
 

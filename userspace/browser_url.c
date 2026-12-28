@@ -55,6 +55,7 @@ static bool hostname(const char *s,size_t n) {
 bool aether_browser_http_url(const char *text,struct aether_browser_url *u) {
     if (!text || !u || (!prefix(text,"http://") && !prefix(text,"https://")) || len(text)>=AETHER_BROWSER_URL_MAX) return false;
     *u=(struct aether_browser_url){0}; u->secure=prefix(text,"https://"); u->port=u->secure ? 443 : 80;
+    for (size_t i=0; text[i]; ++i) u->canonical[i]=text[i];
     const char *s=text+(u->secure ? 8 : 7),*a=s;
     while (*s && *s!='/' && *s!='?' && *s!='#') ++s;
     size_t auth=(size_t)(s-a);
@@ -167,4 +168,30 @@ bool aether_browser_http_resolve(const char *base,const char *ref,char out[AETHE
         out[at++]=normalized[j];
     }
     out[at]=0; return aether_browser_http_url(out,&check);
+}
+static bool redirect_status(unsigned status) {
+    return status==301 || status==302 || status==303 || status==307 || status==308;
+}
+static bool has_fragment(const char *reference) {
+    for (size_t i=0; reference[i]; ++i) if (reference[i]=='#') return true;
+    return false;
+}
+static bool inherit_fragment(char target[AETHER_BROWSER_URL_MAX],const char *fragment) {
+    size_t size=len(target),part=len(fragment);
+    if (!part) return true;
+    if (size+part+2u>AETHER_BROWSER_URL_MAX) return false;
+    target[size++]='#';
+    for (size_t i=0; i<part; ++i) target[size++]=fragment[i];
+    target[size]=0;
+    return true;
+}
+bool aether_browser_http_redirect(unsigned status,const struct aether_browser_url *current,
+                                  const char *location,unsigned followed,
+                                  struct aether_browser_url *next) {
+    if (!current || !location || !next || !redirect_status(status) ||
+        followed>=AETHER_BROWSER_REDIRECT_MAX || !location[0]) return false;
+    char target[AETHER_BROWSER_URL_MAX];
+    if (!aether_browser_http_resolve(current->canonical,location,target)) return false;
+    if (!has_fragment(location) && !inherit_fragment(target,current->fragment)) return false;
+    return aether_browser_http_url(target,next);
 }

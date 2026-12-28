@@ -32,7 +32,7 @@ def main():
             shutil.copyfile(variables, work / "vars.fd")
         serial = work / "serial.log"
         qmp = work / "q"
-        command = [qemu, "-machine", "pc" if args.bios else "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
+        command = [qemu, "-machine", "pc" if args.bios else "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
                    "-smp", "1", "-m", "256M", "-display", "none", "-monitor", "none",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp},server=on,wait=off"]
         if not args.bios:
@@ -56,9 +56,13 @@ def main():
                         if data.count(marker) >= count:
                             return
                         time.sleep(0.1)
+                    if marker == b"AETHER TERMINAL PIPELINE OK" and os.environ.get("AETHER_DESKTOP_DEBUG"):
+                        shutil.copyfile(capture(), ROOT / "build/desktop-pipeline-debug.ppm")
                     raise AssertionError(f"Missing {marker!r}: {data[-1500:]!r}")
 
                 wait_for(b"AETHER USER COMPOSITOR SERVICE READY")
+                wait_for(b"AETHER SERVICE SUPERVISOR READY")
+                wait_for(b"AETHER IID SECRET READY")
                 if args.bios:
                     wait_for(b"AETHER VBE framebuffer handoff: PASS")
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:

@@ -37,6 +37,10 @@ bool aether_ipv6_parse(const struct aether_ethernet_frame *frame,
     out->hop_limit = ip[7];
     out->fragment_id = 0;
     out->fragment_offset = 0;
+    out->fragment_header_offset = 0;
+    out->fragment_previous_next_header_offset = 0;
+    out->fragment_payload_offset = 0;
+    out->fragment_next_header = 0;
     out->fragmented = false;
     out->more_fragments = false;
     out->extension_count = 0;
@@ -47,6 +51,7 @@ bool aether_ipv6_parse(const struct aether_ethernet_frame *frame,
     const uint8_t *p = ip + 40;
     bool noninitial = false;
     bool routing_required = false;
+    uint16_t previous_next_header_offset = 6;
     while (next == 0u || next == 43u || next == 44u || next == 60u) {
         if (out->extension_count >= AETHER_IPV6_MAX_EXTENSIONS || remaining < 8u ||
             (next == 0u && out->extension_count != 0)) return false;
@@ -55,10 +60,15 @@ bool aether_ipv6_parse(const struct aether_ethernet_frame *frame,
             if (out->fragmented) return false;
             length = 8u;
             uint16_t bits = be16(p + 2);
+            if (bits & 6u) return false;
             out->fragmented = true;
             out->fragment_offset = (uint16_t)(bits >> 3);
             out->more_fragments = (bits & 1u) != 0;
             out->fragment_id = ((uint32_t)be16(p + 4) << 16) | be16(p + 6);
+            out->fragment_header_offset = (uint16_t)(p - ip);
+            out->fragment_previous_next_header_offset = previous_next_header_offset;
+            out->fragment_payload_offset = (uint16_t)(p - ip + length);
+            out->fragment_next_header = p[0];
             if (out->more_fragments && ((remaining - 8u) & 7u) != 0) return false;
             size_t preceding = (size_t)(p - (ip + 40));
             if (preceding + (size_t)out->fragment_offset * 8u + remaining - 8u >
@@ -70,6 +80,7 @@ bool aether_ipv6_parse(const struct aether_ethernet_frame *frame,
             if ((next == 0u || next == 60u) && !options_valid(p, length)) return false;
             if (next == 43u && p[3] != 0) routing_required = true;
         }
+        previous_next_header_offset = (uint16_t)(p - ip);
         next = p[0];
         p += length;
         remaining -= length;

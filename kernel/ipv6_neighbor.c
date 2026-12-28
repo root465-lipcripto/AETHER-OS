@@ -14,6 +14,50 @@ static bool valid_mac(const uint8_t mac[6]) {
     return !(mac[0] & 1u) && !equal(mac, zero, 6);
 }
 
+static uint32_t milliseconds_to_ticks(uint32_t milliseconds, uint32_t fallback) {
+    if (!milliseconds) return fallback;
+    uint32_t ticks = milliseconds / 10u + (milliseconds % 10u != 0);
+    return ticks ? ticks : 1u;
+}
+
+bool aether_neighbor_reachable_sample_due(const struct aether_neighbor_cache *cache,
+                                           uint32_t base_ms, uint64_t now) {
+    return cache && base_ms && (cache->reachable_base_ms != base_ms ||
+        (now >= cache->reachable_sampled_at &&
+         now - cache->reachable_sampled_at >= AETHER_NEIGHBOR_RANDOMIZE_TICKS));
+}
+
+uint32_t aether_neighbor_randomized_reachable_ms(uint32_t base_ms, uint16_t sample) {
+    uint64_t minimum = base_ms / 2u;
+    uint64_t maximum = (uint64_t)base_ms + base_ms / 2u;
+    if (!minimum && base_ms) minimum = 1;
+    uint64_t value = minimum + ((maximum - minimum) * sample) / UINT16_MAX;
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+
+void aether_neighbor_update_timers_ms(struct aether_neighbor_cache *cache,
+                                       uint32_t base_ms, uint32_t retransmit_ms,
+                                       uint16_t sample, bool random_available, uint64_t now) {
+    if (!cache) return;
+    if (aether_neighbor_reachable_sample_due(cache, base_ms, now)) {
+        uint32_t reachable_ms = random_available
+            ? aether_neighbor_randomized_reachable_ms(base_ms, sample) : base_ms;
+        cache->reachable_ticks = milliseconds_to_ticks(reachable_ms, AETHER_NEIGHBOR_REACHABLE_TICKS);
+        cache->reachable_base_ms = base_ms;
+        cache->reachable_sampled_at = now;
+    }
+    if (retransmit_ms)
+        cache->retransmit_ticks = milliseconds_to_ticks(retransmit_ms, AETHER_NEIGHBOR_RETRY_TICKS);
+}
+
+uint32_t aether_neighbor_retransmit_ticks(const struct aether_neighbor_cache *cache) {
+    return cache && cache->retransmit_ticks ? cache->retransmit_ticks : AETHER_NEIGHBOR_RETRY_TICKS;
+}
+
+static uint32_t reachable_ticks(const struct aether_neighbor_cache *cache) {
+    return cache && cache->reachable_ticks ? cache->reachable_ticks : AETHER_NEIGHBOR_REACHABLE_TICKS;
+}
+
 bool aether_neighbor_on_link(const uint8_t address[16]) {
     return address && address[0] == 0xfe && (address[1] & 0xc0u) == 0x80u;
 }
@@ -94,7 +138,7 @@ bool aether_neighbor_lookup(struct aether_neighbor_cache *cache, const uint8_t a
         struct aether_neighbor_entry *entry = &cache->entries[i];
         if (!entry->valid || !equal(entry->address, address, 16)) continue;
         if (entry->state == AETHER_NEIGHBOR_REACHABLE &&
-            now - entry->state_since >= AETHER_NEIGHBOR_REACHABLE_TICKS)
+            now - entry->state_since >= reachable_ticks(cache))
             entry->state = AETHER_NEIGHBOR_STALE;
         if (entry->state == AETHER_NEIGHBOR_STALE) {
             entry->state = AETHER_NEIGHBOR_DELAY;
@@ -121,6 +165,30 @@ void aether_neighbor_confirm(struct aether_neighbor_cache *cache, const uint8_t 
     copy(entry->mac, mac, 6);
     entry->state_since = now;
     entry->state = AETHER_NEIGHBOR_REACHABLE;
+    entry->probes = 0;
+    entry->last_probe = 0;
+    entry->valid = true;
+    cache->next = (slot + 1) % AETHER_NEIGHBOR_CACHE_SIZE;
+}
+
+void aether_neighbor_learn_stale(struct aether_neighbor_cache *cache, const uint8_t address[16],
+                                 const uint8_t mac[6], uint64_t now) {
+    if (!cache || !aether_neighbor_on_link(address) || !mac || !valid_mac(mac)) return;
+    unsigned slot = cache->next % AETHER_NEIGHBOR_CACHE_SIZE;
+    bool found = false;
+    for (unsigned i = 0; i < AETHER_NEIGHBOR_CACHE_SIZE; ++i) {
+        if (cache->entries[i].valid && equal(cache->entries[i].address, address, 16)) {
+            slot = i;
+            found = true;
+            break;
+        }
+    }
+    struct aether_neighbor_entry *entry = &cache->entries[slot];
+    if (found && equal(entry->mac, mac, 6)) return;
+    copy(entry->address, address, 16);
+    copy(entry->mac, mac, 6);
+    entry->state_since = now;
+    entry->state = AETHER_NEIGHBOR_STALE;
     entry->probes = 0;
     entry->last_probe = 0;
     entry->valid = true;
@@ -154,7 +222,7 @@ size_t aether_neighbor_poll(struct aether_neighbor_cache *cache, uint64_t now,
             entry->probes = 0;
         }
         if (entry->state != AETHER_NEIGHBOR_PROBE ||
-            (entry->probes && now - entry->last_probe < AETHER_NEIGHBOR_RETRY_TICKS)) continue;
+            (entry->probes && now - entry->last_probe < aether_neighbor_retransmit_ticks(cache))) continue;
         if (entry->probes >= AETHER_NEIGHBOR_MAX_PROBES) {
             entry->valid = false;
             continue;

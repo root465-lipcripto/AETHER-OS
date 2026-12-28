@@ -21,14 +21,16 @@ int main(void) {
     uint8_t frame[1514], payload[] = {1, 2, 3, 4, 5};
     struct aether_tcp_segment s = {.source = {0x20, 1, [15] = 1},
         .destination = {0x20, 1, [15] = 2}, .source_port = 40000, .destination_port = 443,
-        .sequence = 0xfedcba98, .acknowledgement = 0x12345678, .flags = AETHER_TCP_SYN,
+        .sequence = 0xfedcba98, .acknowledgement = 0x12345678,
+        .flags = AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR, .traffic_class = 0x2a,
         .window = 2048, .mss = 1220, .payload = payload, .length = sizeof(payload)};
     struct aether_tcp_segment out;
     size_t n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
     assert(n == 83 && aether_tcp_parse(frame, n, mac, &out));
     assert(out.source_port == 40000 && out.destination_port == 443 && out.mss == 1220 &&
            out.sequence == s.sequence && out.acknowledgement == s.acknowledgement &&
-           out.window == 2048 && out.length == 5 && !memcmp(out.payload, payload, 5));
+           out.window == 2048 && out.flags == s.flags && out.traffic_class == 0x2a &&
+           out.length == 5 && !memcmp(out.payload, payload, 5));
     for (size_t i = 0; i < n; ++i) assert(!aether_tcp_parse(frame, i, mac, &out));
     frame[n - 1] ^= 1;
     assert(!aether_tcp_parse(frame, n, mac, &out));

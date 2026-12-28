@@ -24,7 +24,7 @@ size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer[6],
     const struct aether_tcp_segment *s, uint8_t hop, uint8_t *frame, size_t capacity) {
     if (!mac || !peer || !s || !frame || !hop || !s->source_port || !s->destination_port ||
         (!s->payload && s->length) || s->length > AETHER_TCP_MAX_PAYLOAD ||
-        (s->flags & 0xc0u) || s->sack_count > AETHER_TCP_MAX_SACK ||
+        s->sack_count > AETHER_TCP_MAX_SACK ||
         (s->window_scale_present && (!(s->flags & AETHER_TCP_SYN) || s->window_scale > 14)) ||
         (s->sack_permitted && !(s->flags & AETHER_TCP_SYN)) ||
         (s->sack_count && (!(s->flags & AETHER_TCP_ACK) || (s->flags & AETHER_TCP_SYN)))) return 0;
@@ -38,7 +38,9 @@ size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer[6],
     if (size > 1460 || capacity < 54 + size) return 0;
     copy(frame, peer, 6); copy(frame + 6, mac, 6); put16(frame + 12, AETHER_ETHERNET_TYPE_IPV6);
     for (unsigned i = 14; i < 54 + header; ++i) frame[i] = 0;
-    frame[14] = 0x60; put16(frame + 18, (uint16_t)size); frame[20] = 6; frame[21] = hop;
+    frame[14] = (uint8_t)(0x60u | (s->traffic_class >> 4));
+    frame[15] = (uint8_t)(s->traffic_class << 4);
+    put16(frame + 18, (uint16_t)size); frame[20] = 6; frame[21] = hop;
     copy(frame + 22, s->source, 16); copy(frame + 38, s->destination, 16);
     uint8_t *tcp = frame + 54;
     put16(tcp, s->source_port); put16(tcp + 2, s->destination_port);
@@ -119,7 +121,8 @@ bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],
     copy(s->source, ip.source, 16); copy(s->destination, ip.destination, 16);
     s->source_port = get16(tcp); s->destination_port = get16(tcp + 2);
     s->sequence = get32(tcp + 4); s->acknowledgement = get32(tcp + 8);
-    s->flags = tcp[13] & 0x3fu; s->window = get16(tcp + 14); s->mss = mss;
+    s->flags = tcp[13]; s->traffic_class = ip.traffic_class;
+    s->window = get16(tcp + 14); s->mss = mss;
     s->sack_permitted = sack_permitted; s->sack_count = sack_count;
     s->window_scale_present = window_scale_present; s->window_scale = window_scale;
     s->timestamp_present = timestamp_present; s->ts_value = ts_value; s->ts_echo = ts_echo;

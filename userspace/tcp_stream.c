@@ -25,6 +25,7 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->peer_sack = s->have_recent = false; s->recent_received = 0;
     s->window_scaling = false; s->peer_window_scale = 0;
     s->timestamps = s->have_ts_sent = false;
+    s->ecn = s->ecn_echo = s->ecn_reduced = s->cwr_pending = false;
     s->ts_offset = isn; s->ts_recent = s->last_ts_sent = s->last_ack_sent = 0;
     s->ts_recent_at = 0;
     for (size_t i = 0; i < sizeof(s->present); ++i) s->present[i] = 0;
@@ -40,7 +41,7 @@ static void flight(struct aether_tcp_stream *s, uint8_t flags) {
 void aether_tcp_open(struct aether_tcp_stream *s, uint32_t isn) {
     if (!s) return;
     reset(s, isn, AETHER_TCP_SYN_SENT);
-    flight(s, AETHER_TCP_SYN);
+    flight(s, AETHER_TCP_SYN | AETHER_TCP_ECE | AETHER_TCP_CWR);
 }
 void aether_tcp_listen(struct aether_tcp_stream *s, uint32_t isn) {
     if (s) reset(s, isn, AETHER_TCP_LISTEN);
@@ -248,6 +249,7 @@ static void report_options(struct aether_tcp_stream *s, struct aether_tcp_segmen
         s->last_ts_sent = out->ts_value; s->have_ts_sent = true;
     }
     if (out->flags & AETHER_TCP_ACK) s->last_ack_sent = out->acknowledgement;
+    if (s->ecn && s->ecn_echo && (out->flags & AETHER_TCP_ACK)) out->flags |= AETHER_TCP_ECE;
     if (!s->peer_sack || !s->reorder_count || !(out->flags & AETHER_TCP_ACK) || (out->flags & AETHER_TCP_SYN)) return;
     unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
     unsigned first = window, end = window;
@@ -323,8 +325,10 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
             p->length) return;
         s->rcv_nxt = p->sequence + 1;
         peer_options(s, p, now);
+        s->ecn = (p->flags & (AETHER_TCP_ECE | AETHER_TCP_CWR)) ==
+                 (AETHER_TCP_ECE | AETHER_TCP_CWR);
         s->state = AETHER_TCP_SYN_RECEIVED;
-        flight(s, AETHER_TCP_SYN | AETHER_TCP_ACK);
+        flight(s, AETHER_TCP_SYN | AETHER_TCP_ACK | (s->ecn ? AETHER_TCP_ECE : 0));
         return;
     }
     if (s->state == AETHER_TCP_SYN_SENT) {
@@ -333,16 +337,31 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
             if (valid_ack) s->state = AETHER_TCP_FAILED;
             return;
         }
+        if ((p->flags & AETHER_TCP_SYN) && !(p->flags & (AETHER_TCP_ACK | AETHER_TCP_FIN)) && !p->length) {
+            s->rcv_nxt = p->sequence + 1;
+            peer_options(s, p, now);
+            s->ecn = (p->flags & (AETHER_TCP_ECE | AETHER_TCP_CWR)) ==
+                     (AETHER_TCP_ECE | AETHER_TCP_CWR);
+            s->state = AETHER_TCP_SYN_RECEIVED;
+            /* RFC 9293 simultaneous open: answer with our original SYN
+               sequence. The local SYN already advanced SND.NXT. */
+            s->flight = true; s->sent = false; s->retries = 0;
+            s->flight_seq = s->snd_una;
+            s->flight_flags = AETHER_TCP_SYN | AETHER_TCP_ACK | (s->ecn ? AETHER_TCP_ECE : 0);
+            return;
+        }
         if (!valid_ack || !(p->flags & AETHER_TCP_SYN) || (p->flags & AETHER_TCP_FIN) || p->length) return;
         acknowledge(s, p->acknowledgement, now);
         s->rcv_nxt = p->sequence + 1;
         peer_options(s, p, now);
+        s->ecn = (p->flags & (AETHER_TCP_ECE | AETHER_TCP_CWR)) == AETHER_TCP_ECE;
         s->state = AETHER_TCP_ESTABLISHED; s->ack_pending = true;
         return;
     }
     /* Check PAWS on arrival, before queuing any out-of-order data. RST
        processing is exempt. An idle connection may have crossed the
        timestamp clock's serial-number boundary. */
+    bool ecn_signal = false;
     if (s->timestamps && !(p->flags & (AETHER_TCP_SYN | AETHER_TCP_RST))) {
         if (!p->timestamp_present) return;
         if ((int32_t)(p->ts_value - s->ts_recent) < 0 &&
@@ -388,6 +407,11 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     if (!(p->flags & AETHER_TCP_ACK) || after(p->acknowledgement, s->snd_nxt)) {
         s->ack_pending = true; return;
     }
+    if (s->ecn) {
+        if (p->flags & AETHER_TCP_CWR) s->ecn_echo = false;
+        if ((p->flags & AETHER_TCP_ECE) && !s->ecn_reduced) ecn_signal = true;
+        if (p->length && (p->traffic_class & 3u) == 3u) s->ecn_echo = true;
+    }
     if (s->timestamps && p->timestamp_present) {
         bool expired = now - s->ts_recent_at >= AETHER_TCP_PAWS_IDLE_TICKS;
         if ((expired || (int32_t)(p->ts_value - s->ts_recent) >= 0) &&
@@ -412,11 +436,22 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     }
     bool advancing = after(p->acknowledgement, s->snd_una);
     acknowledge(s, p->acknowledgement, now);
+    if (ecn_signal) {
+        s->ssthresh = maximum(s->tx_offset / 2u, 2u * s->peer_mss);
+        if (s->ssthresh > AETHER_TCP_TX_CAPACITY) s->ssthresh = AETHER_TCP_TX_CAPACITY;
+        s->cwnd = s->ssthresh;
+        s->avoidance_credit = 0;
+        s->recover = s->snd_nxt;
+        s->ecn_reduced = true;
+        s->cwr_pending = true;
+    }
     if (advancing && s->timestamps && p->timestamp_present && s->have_ts_sent) {
         uint32_t elapsed = ((uint32_t)now + s->ts_offset) - p->ts_echo;
         if (!after(p->ts_echo, s->last_ts_sent) && elapsed <= MAX_RTO)
             update_rtt(s, elapsed);
     }
+    if (advancing && !ecn_signal && s->ecn_reduced && !after(s->recover, p->acknowledgement))
+        s->ecn_reduced = false;
     if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_TIME_WAIT) return;
     if (span && (s->state == AETHER_TCP_ESTABLISHED || s->state == AETHER_TCP_FIN_WAIT_1 ||
                  s->state == AETHER_TCP_FIN_WAIT_2)) receive_data(s, p, offset, now);
@@ -479,6 +514,7 @@ bool aether_tcp_ready(const struct aether_tcp_stream *s, uint64_t now) {
 }
 bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tcp_segment *out) {
     if (!s || !out) return false;
+    out->traffic_class = 0;
     aether_tcp_expire(s, now);
     if (s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED || s->state == AETHER_TCP_LISTEN)
         return false;
@@ -549,7 +585,10 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
             }
         }
         if (data) {
-            out->flags = AETHER_TCP_ACK | AETHER_TCP_PSH; out->mss = 0;
+            out->flags = AETHER_TCP_ACK | AETHER_TCP_PSH;
+            if (s->cwr_pending) { out->flags |= AETHER_TCP_CWR; s->cwr_pending = false; }
+            out->traffic_class = s->ecn ? 2u : 0u;
+            out->mss = 0;
             s->last_data_sent = now; s->have_sent_data = true;
         }
     }

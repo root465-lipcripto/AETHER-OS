@@ -23,7 +23,10 @@ bounded deadline. Busy connections are retried until the deadline. Choose
 a fresh local port when a previous connection remains in TIME-WAIT.
 
 The incremental parser handles fixed-length, chunked and close-delimited
-responses, informational responses, and trailers. It rejects conflicting
+responses, informational responses, and trailers. It exposes one bounded
+`Location` value for redirect responses; duplicate or oversized `Location`
+fields are rejected. This low-level client still performs exactly one GET and
+does not follow redirects by itself. It rejects conflicting
 lengths, simultaneous Transfer-Encoding and Content-Length, unsupported
 transfer codings, malformed lines and truncated framed bodies. Header lines
 are limited to 1024 bytes and the combined header and trailer sections to
@@ -32,13 +35,15 @@ limits the complete request to 1024 bytes and rejects control characters.
 
 ## Verification and limits
 
-`make http-test` exercises fragmented input, framing, bounds and malformed
-responses on the host. `make http-qemu-test` runs an AEX client against an
+`make http-test` exercises fragmented input, framing, bounds, `Location`
+parsing and malformed responses on the host. `make http-qemu-test` runs an AEX client against an
 independent IPv6 peer in BIOS and UEFI. It checks request bytes, out-of-order
 response delivery, chunked and fixed bodies, invalid framing, size limits,
 timeouts and a subsequent connection after cleanup.
 
 The client accepts a resolved address. Applications can use the existing
-AAAA resolver before calling it. Redirects, TLS, proxies, authentication,
-other methods, decompression and connection reuse are not implemented.
-Cleartext HTTP provides no confidentiality or server authentication.
+AAAA resolver before calling it. Automatic redirects are implemented by the
+graphical browser, with a five-hop limit; this low-level API does not follow
+them. Proxies, authentication, other methods, decompression and connection
+reuse are not implemented. Cleartext HTTP provides no confidentiality or
+server authentication.

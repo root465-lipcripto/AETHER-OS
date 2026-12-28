@@ -17,6 +17,40 @@ static bool copy_name(const char *p, size_t n, char *out) {
     return true;
 }
 
+static bool file_rights(const char *p, size_t n, uint32_t *rights) {
+    size_t begin = 0;
+    uint32_t value = 0;
+    if (!n) return false;
+    while (begin < n) {
+        size_t end = begin;
+        while (end < n && p[end] != '+') ++end;
+        uint32_t right;
+        size_t length = end - begin;
+        if (equal(p + begin, length, "read")) right = AETHER_TASK_RIGHT_AFS_READ;
+        else if (equal(p + begin, length, "write")) right = AETHER_TASK_RIGHT_AFS_WRITE;
+        else if (equal(p + begin, length, "execute")) right = AETHER_TASK_RIGHT_AFS_EXECUTE;
+        else if (equal(p + begin, length, "rename")) right = AETHER_TASK_RIGHT_AFS_RENAME;
+        else if (equal(p + begin, length, "delete")) right = AETHER_TASK_RIGHT_AFS_DELETE;
+        else return false;
+        if (value & right) return false;
+        value |= right;
+        if (end < n && end + 1u == n) return false;
+        begin = end + 1u;
+    }
+    *rights = value;
+    return value != 0;
+}
+
+static bool parse_file_cap(const char *p, size_t n, struct aether_task_file_cap *cap) {
+    if (n < 9u || !equal(p, 4, "cap:")) return false;
+    size_t separator = 4;
+    while (separator < n && p[separator] != ':') ++separator;
+    if (separator == n || !copy_name(p + 4, separator - 4u, cap->name) ||
+        !file_rights(p + separator + 1u, n - separator - 1u, &cap->rights)) return false;
+    cap->name_length = (uint32_t)(separator - 4u);
+    return true;
+}
+
 bool aether_service_config_parse(const char *text, size_t length,
     struct aether_service_spec *out, size_t capacity, size_t *count) {
     if (!text || !out || !count || length > AETHER_SERVICE_CONFIG_MAX) return false;
@@ -63,10 +97,23 @@ bool aether_service_config_parse(const char *text, size_t length,
                     s->rights = AETHER_TASK_RIGHT_AFS_READ | AETHER_TASK_RIGHT_NET;
                 else return false;
             } else {
-                if (field - 3u >= AETHER_TASK_ARGS_MAX || n >= AETHER_TASK_ARG_SIZE)
-                    return false;
-                for (size_t j = 0; j < n; ++j) s->args.values[field - 3u][j] = text[begin + j];
-                ++s->args.count;
+                if (n >= 4u && equal(text + begin, 4, "cap:")) {
+                    if (s->file_cap_count == AETHER_SERVICE_FILE_CAPS_MAX ||
+                        !parse_file_cap(text + begin, n,
+                                        &s->file_caps[s->file_cap_count])) return false;
+                    for (uint32_t j = 0; j < s->file_cap_count; ++j)
+                        if (s->file_caps[j].name_length == s->file_caps[s->file_cap_count].name_length &&
+                            equal(s->file_caps[j].name,
+                                  s->file_caps[j].name_length,
+                                  s->file_caps[s->file_cap_count].name)) return false;
+                    ++s->file_cap_count;
+                } else {
+                    if (s->args.count >= AETHER_TASK_ARGS_MAX || n >= AETHER_TASK_ARG_SIZE)
+                        return false;
+                    for (size_t j = 0; j < n; ++j)
+                        s->args.values[s->args.count][j] = text[begin + j];
+                    ++s->args.count;
+                }
             }
             ++field;
             begin = i + 1u;

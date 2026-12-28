@@ -37,7 +37,11 @@ struct aether_ipv6_packet {
     uint32_t flow_label;
     uint32_t fragment_id;
     uint16_t fragment_offset;
+    uint16_t fragment_header_offset;
+    uint16_t fragment_previous_next_header_offset;
+    uint16_t fragment_payload_offset;
     uint8_t traffic_class;
+    uint8_t fragment_next_header;
     uint8_t hop_limit;
     uint8_t next_header;
     uint8_t extension_count;

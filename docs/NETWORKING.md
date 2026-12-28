@@ -8,13 +8,13 @@ The Ethernet parser recognizes the 14-byte Ethernet II header. VLAN tags are not
 
 The IPv6 parser follows the base header and structurally walks Hop-by-Hop Options, Destination Options, Routing, and Fragment headers in their wire order. It checks lengths, option boundaries, fragment alignment and size, and limits the chain to eight extension headers. It treats AH and ESP as opaque. It reports the upper layer as unavailable for incomplete fragments, routing headers with segments left, protected headers, and No Next Header. Ethernet padding beyond the IPv6 payload length is ignored. Jumbograms are unsupported.
 
-Parsing does not process option actions, authenticate packets, perform routing, or validate transport headers. The optional control service handles a limited subset of Neighbor Discovery and ICMPv6. IPv6 address lifetimes, fragment reassembly, and transport sockets remain to be implemented. A caller must complete the relevant protocol processing before delivering a packet to a transport.
+Parsing does not process option actions, authenticate packets, perform routing, or validate transport headers. The `ipv6-control` service builds on it with Neighbor Discovery, router and prefix state, SLAAC, DHCPv6, neighbor resolution, DNS, UDP endpoints, and TCP streams. Fragment reassembly accepts non-overlapping pieces out of order, expires incomplete datagrams after 60 seconds, and drops overlapping pieces. It allows two concurrent datagrams, up to 64 pieces in each, and up to 2048 bytes of headers before the Fragment header. Mixed ECT(0)/ECT(1) pieces without CE are dropped. CE is retained when the fragments are ECN-capable; Not-ECT mixed with ECN-capable fragments is dropped. A caller must complete the relevant protocol processing before delivering a packet to a transport.
 
-The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and the Hop-by-Hop processing considerations in [RFC 9673](https://www.rfc-editor.org/rfc/rfc9673/). The QEMU test injects an IPv6 packet with a Hop-by-Hop header and an experimental next-header value. It verifies reception and parsing on BIOS and UEFI. Host tests cover malformed lengths, extension limits, fragments, and opaque headers.
+The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and the Hop-by-Hop processing considerations in [RFC 9673](https://www.rfc-editor.org/rfc/rfc9673/); ECN reassembly follows [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168/). `make ipv6-reassembly-test` covers out-of-order and overlapping pieces, limits, expiry, atomic fragments, pre-fragment extensions and ECN combinations. `make udp-qemu-test` verifies out-of-order IPv6 fragments deliver a checked UDP datagram to a ring-3 endpoint under BIOS and UEFI. Host parser tests cover malformed lengths, extension limits, fragment fields and opaque headers.
 
 ## IPv6 control service
 
-The optional `ipv6-control` AEX service handles ICMPv6 Echo Requests addressed to its link-local address and answers Neighbor Solicitations for that address. It validates the ICMPv6 checksum, destination, hop limit for Neighbor Discovery, and option lengths. It sends a Neighbor Advertisement to the sender or to the all-nodes multicast address for an unspecified source. It does not process extension headers, perform address selection, or implement router discovery. The address is derived from the interface MAC using a modified EUI-64 identifier for reproducible lab use. At startup the service sends one Duplicate Address Detection solicitation from the unspecified address and listens for conflicts for 100 PIT ticks, nominally one second. A valid conflicting solicitation or advertisement stops startup. Frames from the same MAC are ignored as loopback. Address lifetimes, randomized identifiers, and a full production DAD policy remain open.
+The `ipv6-control` AEX service handles Neighbor Discovery, router advertisements and solicitation, SLAAC address lifetimes, DHCPv6, neighbor resolution, DNS, UDP endpoints, and TCP streams. Its ICMPv6 handling validates checksums, destinations, hop limits for Neighbor Discovery, and option lengths. It derives link-local and per-prefix global addresses with RFC 7217 stable opaque identifiers from a persistent per-install secret and probes them with Duplicate Address Detection before use. Fragment reassembly is bounded and tested. A complete production Neighbor Discovery policy remains open. The service consumes the shared receive queue, so it must be the active network consumer.
 
 Build the service with the shared packet code and place the AEX in an AFS volume alongside `init.aex`.
 
@@ -51,12 +51,12 @@ eight entries and sends at most three multicast solicitations, one per 100 ticks
 on a cache miss. A solicited
 advertisement must match the pending target, local destination, hop limit,
 checksum and target link-layer option. The service handles one outstanding
-resolution at a time. An entry becomes stale after 3,000 ticks. The next use
-returns the cached MAC and starts a 500-tick delay. If no confirmation arrives,
-the service sends up to three unicast probes, 100 ticks apart, then removes
-the entry. Valid advertisements and trusted upper-layer confirmations can
-restore reachability. Changed bindings honor the Override flag. The fixed
-reachable interval is a lab default and does not implement randomized timing.
+resolution at a time. An entry defaults to stale after 3,000 ticks until a
+router advertises Reachable Time. The next use returns the cached MAC and
+starts a 500-tick delay. If no confirmation arrives, the service sends up to
+three unicast probes, 100 ticks apart by default, then removes the entry.
+Valid advertisements and trusted upper-layer confirmations can restore
+reachability. Changed bindings honor the Override flag.
 
 For upper-layer confirmation, send the 23-byte
 `AETHER_NEIGHBOR_CONFIRM` message with the IPv6 address and the six-byte MAC
@@ -81,7 +81,57 @@ is known. It accepts Router Advertisements from link-local sources with hop
 limit 255, valid ICMPv6 checksums and structurally valid options. It tracks
 up to four default routers and eight prefixes, including independent on-link
 and autonomous lifetimes. It records advertised MTU, hop limit, and timing
-values. The current neighbor timers still use their fixed defaults.
+values. Nonzero Reachable Time and Retrans Timer values update the neighbor
+cache and solicitation retries after conversion from milliseconds to 100 Hz
+kernel ticks. Missing values keep the protocol defaults. Reachable Time is
+sampled uniformly from 0.5 to 1.5 times its advertised base when the random
+syscall is available. The sample is refreshed when the base changes or after
+three hours. Without RDRAND, the service uses the base interval directly.
+The Source Link-Layer Address option seeds a missing router entry as STALE;
+changed router link-layer addresses replace the cached binding as STALE.
+After validation, the service retains the Managed and Other Configuration
+bits from each advertisement for DHCPv6 policy. Managed advertisements start a
+stateful exchange; Other-only advertisements start an Information-request
+exchange. Replies are matched to the transaction, DUID, server and IAID before
+their address or resolver settings are applied.
+
+The standalone bounded codec in `userspace/dhcp6.c` builds Solicit, Request and
+Information-request messages with DUID-LL, IA_NA, elapsed time and DNS/search
+option requests. Information-request also asks for refresh timing options. It
+validates Advertise and Reply transaction IDs, client/server identities, IAID,
+nested IAADDR lifetimes, DNS addresses and domain-search labels. Its wire
+formats follow [RFC 9915](https://www.rfc-editor.org/rfc/rfc9915) and the DNS
+options in [RFC 3646](https://www.rfc-editor.org/rfc/rfc3646). Run
+`make dhcp6-test` for its host tests. The Ring 3 network service sends and
+retries Solicit, Request and Information-request exchanges, runs DAD on an
+IA_NA address before exposing it through router IPC, and merges DHCP DNS and
+search options with RDNSS and DNSSL results. It schedules Renew at T1 and
+Rebind at T2, updates the selected server after a successful Rebind, and
+removes the DHCP address and configuration when the valid lifetime expires.
+Zero T1/T2 values use bounded client-selected deadlines at half and four-fifths
+of the valid lifetime. `make dhcp6-qemu-test` uses a controlled server peer to
+exercise malformed live Advertise and Reply handling, DAD, DNS/search, Renew,
+unanswered Renew, Rebind, and server change under BIOS and UEFI QEMU; host
+tests cover lease expiry and restart.
+`make dhcp6-dnsmasq-qemu-test` starts `dnsmasq` on a TAP interface inside an
+unprivileged user/network namespace, injects a Managed Router Advertisement,
+and verifies a real IA_NA lease, DAD, DNS/search configuration and a T1 Renew
+recorded by the server under BIOS and UEFI QEMU. A guest IPC check confirms the
+address remains preferred and its visible valid lifetime rises again after the
+Renew Reply. `make dhcp6-rebind-qemu-test` drops the server replies after T1,
+keeps the same `dnsmasq` process running until it records T2 Rebind, then allows
+its Reply through and checks that the guest refreshes the address lifetime.
+This validates same-server Renew and Rebind interoperability; changed-server
+acceptance remains covered by the controlled peer test above, not by `dnsmasq`
+server takeover. The Rebind case waits through `dnsmasq`'s default 105-second
+T2 deadline. `make dhcp6-kea-qemu-test` runs the same IA_NA, DAD, DNS/search
+and T1 renewal checks against Kea in the isolated TAP namespace under BIOS and
+UEFI QEMU. Set `AETHER_KEA_DHCP6` to the Kea `kea-dhcp6` executable when it is
+not on `PATH`; set `AETHER_KEA_LIBDIR` and `AETHER_KEA_LFC` when using an
+extracted package tree. The test keeps Kea's lease database and runtime files
+inside `build/`. These checks cover the tested `dnsmasq` and Kea builds;
+physical NIC compatibility and other DHCPv6 servers remain unverified. A
+protocol exchange through QEMU is not proof of physical NIC compatibility.
 
 Trusted IPC clients can query a slot using the three-byte request in
 [router_protocol.h](../userspace/include/router_protocol.h). The 32-byte
@@ -92,9 +142,10 @@ flags indicate on-link and autonomous eligibility. When both flags are set,
 the valid lifetime returned is the autonomous lifetime. Empty slots return
 `AETHER_ROUTER_EMPTY`. Slot numbers are not stable across expiry and reuse.
 
-Autonomous /64 prefixes feed SLAAC as described below. Route selection is described below. Use of advertised neighbor timers remains unimplemented. Router Advertisements are
-unauthenticated. The current service accepts one interface and uses bounded
-tables, so additional routers and prefixes may be ignored.
+Autonomous /64 prefixes feed SLAAC as described below. Route selection is
+described below. Router Advertisements are unauthenticated. The current
+service accepts one interface and uses bounded tables, so additional routers
+and prefixes may be ignored.
 
 `make ipv6-router-test` covers parsing and expiry. The VirtIO QEMU tests
 inject malformed and valid advertisements and verify solicitation framing.
@@ -118,13 +169,37 @@ in [RFC 4862 section 5.5.3](https://www.rfc-editor.org/rfc/rfc4862#section-5.5.3
 The preferred lifetime is updated independently. Query address slots using
 `AETHER_ROUTER_KIND_ADDRESS`. The response flags contain an
 `AETHER_ADDRESS_*` state and the lifetime fields contain remaining seconds.
-Duplicate addresses are retained until their valid lifetime expires. The
-current interface identifier is MAC-derived and does not provide privacy
-addresses or automatic recovery with a new identifier after a conflict.
+Duplicate addresses are retained until their valid lifetime expires. RFC 8064
+recommends stable opaque identifiers using RFC 7217 instead of embedding a
+stable link-layer address.
 
-`make ipv6-slaac-test` checks lifetime transitions and the two-hour rule.
-The QEMU network tests verify global DAD, conflict rejection, global echo
-replies and address queries. Full socket semantics remain open.
+`userspace/slaac_iid.c` now implements the RFC 7217 pseudorandom derivation
+with HMAC-SHA-256. It length-prefixes the stable interface identifier and
+optional network identifier, includes the /64 prefix and DAD counter, and
+uses the low 64 bits of the result as opaque IID bits. `make slaac-iid-test`
+checks a fixed vector, repeatability, input separation and invalid inputs.
+The helper exposes the RFC's default three total DAD candidates and leaves
+the counter unchanged when exhausted. The supervisor reads exactly 32 bytes
+from the root AFS file `ipv6-iid.key` when a configured service has its
+file-scoped read capability. A zero-filled image placeholder is replaced
+once using the kernel random syscall, written back to AFS and read back for
+verification before the service starts. A missing or malformed file,
+unavailable randomness, failed write or failed readback stops supervisor
+startup. The network service receives only the read capability and also
+fails closed for a zero key. Isolated protocol fixtures use a deterministic
+test key so they can derive expected frames. Link-local and per-prefix global
+SLAAC addresses use the same derivation with separate prefixes. On a DAD
+collision, the service advances that prefix's counter and tries another IID,
+up to three total candidates. DHCPv6-owned addresses do not use this retry
+path. The supervisor's exact-file AFS capability path and the network
+service's key load pass in BIOS and UEFI QEMU fixtures.
+
+`make ipv6-slaac-test` checks lifetime transitions, bounded duplicate retry
+and the two-hour rule. `make slaac-iid-test` checks a fixed vector,
+repeatability, input separation and invalid inputs. The QEMU network tests
+verify stable link-local/global DAD, conflict retry, neighbor resolution,
+global echo replies and address queries. Physical AMD networking remains
+unverified. Full socket semantics remain open.
 
 ## Route and source selection
 
@@ -209,7 +284,9 @@ payload integrity.
 UDP uses the IPv6 pseudo-header checksum and rejects zero or invalid
 checksums. Routing selects the source and next hop, then resolves the neighbor
 on a cache miss. The queued limit fits a 1280-byte IPv6 packet with the base
-header and UDP header. Fragment reassembly, extension-header transport,
+header and UDP header. The UDP parser accepts a UDP segment up to 1460 bytes
+including its 8-byte header, while the queued endpoint caps application
+payloads at 1232 bytes. Transport processing through extension headers,
 multicast membership, full socket semantics and IPv4 UDP remain open. The
 frame codec can represent larger Ethernet payloads, but the queued interface
 does not expose them.
@@ -344,8 +421,9 @@ connections or listeners, one per task, with an 8192-byte send buffer and a
 2048-byte receive buffer per connection. A listener accepts one connection
 on its bound port. The application can release it and create another listener.
 
-The stream state machine handles active and passive handshakes, sequence
-number wraparound, bounded out-of-order reassembly, partial acknowledgements, receive-window
+The stream state machine handles active, passive and simultaneous-open
+handshakes, sequence number wraparound, bounded out-of-order reassembly,
+partial acknowledgements, receive-window
 updates, zero-window probes, retransmission with exponential backoff, and
 orderly close. The retransmission timer uses measured round-trip times when
 a segment has not been retransmitted. FIN-WAIT-2 expires after 60 seconds,
@@ -431,22 +509,28 @@ are discarded, except for RST processing. With timestamps enabled, at most
 three SACK ranges fit in the TCP option space. TIME-WAIT entries retain the
 timestamp state needed to acknowledge duplicate FINs.
 
-The transport does not yet implement
-ECN, simultaneous open,
-IP fragmentation or path-MTU discovery. Closed ports currently discard
+TCP negotiates classic Explicit Congestion Notification (ECN) during the
+three-way handshake. It marks data packets ECT(0), echoes a received IPv6 CE
+mark with ECE, reduces the congestion window on ECE, and sets CWR on the next
+data packet. It does not mark pure ACKs or handshake packets ECN-capable.
+The behavior follows the TCP mechanism in
+[RFC 3168](https://www.rfc-editor.org/rfc/rfc3168); newer ECN extensions and a
+full conformance suite remain open. Simultaneous open, IP fragmentation and
+path-MTU discovery are also unimplemented. Closed ports currently discard
 segments. The service generates initial sequence numbers internally and
 returns `AETHER_TCP_NO_ENTROPY` if its key cannot be initialized. The
-implementation is an early bounded transport and has not passed a full TCP
-conformance suite.
+implementation remains an early bounded transport.
 
 `make ipv6-tcp-test` checks framing and checksums. `make tcp-stream-test`
 checks state transitions, sequence wraparound, partial ACKs, zero windows,
-timeouts and close. `make tcp-qemu-test` exercises active and passive
-connections with an independent IPv6 peer on BIOS and UEFI, including a
-retransmission after a deliberately withheld ACK. The bulk-transfer test
+timeouts, simultaneous open and close. `make tcp-qemu-test` exercises active,
+passive and simultaneous-open connections with an independent IPv6 peer on
+BIOS and UEFI, including a retransmission after a deliberately withheld ACK. The bulk-transfer test
 drops a segment and checks retransmission after three duplicate ACKs.
-It also negotiates SACK, checks the receiver's gap report and sends
-selective acknowledgements during bulk loss recovery.
+It also negotiates SACK and ECN, injects a CE-marked data segment, checks the
+receiver's ECE response, observes CWR on the next data packet, checks the
+receiver's gap report and sends selective acknowledgements during bulk loss
+recovery.
 
 ## System randomness
 

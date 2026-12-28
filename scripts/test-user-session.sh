@@ -234,14 +234,14 @@ run_log="$ROOT/build/user-session-run-qemu.log"
 : > "$run_log"
 set +e
 {
-    printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait 5\n'
+    printf '\nrun demo\nstart demo\nstart demo\nstart demo\nstart demo\nstart demo\nstatus\nwait 5\nwait 5 extra\nstop ""\n'
     # Wait for the four short children to run before testing nonblocking reap.
     for _ in {1..100}; do
         [[ "$(rg -c 'AETHER RUN PROGRAM OK' "$run_log" 2>/dev/null || true)" -ge 5 ]] && break
         sleep 0.05
     done
     sleep 0.3
-    printf 'reap\nwait\nstatus\nwait\nstart slow\nstart demo\nwait 2\nstatus\nreap\nstatus\nwait\nstart slow\nstop 1\nstart demo\nwait\n'
+    printf 'reap\nwait\nstatus\nwait\nstart slow\nstart demo\nwait "2"\nstatus\nreap\nstatus\nwait\nstart slow\nstop \\1\nstart demo\nwait\n'
 } | timeout 30s "$QEMU" -machine pc -cpu qemu64 -m 256M \
     -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
     -drive "if=none,id=afs0,format=raw,file=$image" \
@@ -255,6 +255,7 @@ if [[ "$status" -ne 124 && "$status" -ne 0 ]] ||
    [[ "$(rg -c '^child started\r?$' "$run_log" || true)" -ne 8 ]] ||
    [[ "$(rg -c '^start failed\r?$' "$run_log" || true)" -ne 1 ]] ||
    [[ "$(rg -c '^wait failed\r?$' "$run_log" || true)" -ne 1 ]] ||
+   [[ "$(rg -c '^unknown command\r?$' "$run_log" || true)" -ne 2 ]] ||
    [[ "$(rg -c '^child stopped\r?$' "$run_log" || true)" -ne 1 ]] ||
    [[ "$(rg -c '^child [1-4]: (READY  |RUNNING|BLOCKED|EXITED )\r?$' "$run_log" || true)" -ne 6 ]] ||
    [[ "$(rg -c '^selected child exited successfully\r?$' "$run_log" || true)" -ne 1 ]] ||

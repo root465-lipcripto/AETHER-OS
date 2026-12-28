@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -54,22 +55,37 @@ def main() -> None:
         (work / "services.cfg").write_text("supervisor\n")
         (work / "supervisor.cfg").write_text(
             "fail=fixture|on-failure|none|fail|alpha beta\n"
-            "once=fixture|on-failure|read|once|alpha beta\n"
+            "scoped=fixture|never|net|cap:ipv6-iid.key:read|scoped|alpha beta\n"
             "worker=fixture|never|none|worker|alpha beta\n"
             "pulse=fixture|always|net|pulse|alpha beta\n")
+        (work / "ipv6-iid.key").write_bytes(bytes(32))
+        (work / "neighbor.key").write_bytes(bytes(reversed(range(16))))
         image = work / "afs.raw"
         afs.format_image(image, 2 * 1024 * 1024)
         for name, source in (("init.aex", init), ("services.cfg", work / "services.cfg"),
                 ("supervisor", supervisor), ("supervisor.cfg", work / "supervisor.cfg"),
-                ("fixture", fixture)):
+                ("fixture", fixture), ("ipv6-iid.key", work / "ipv6-iid.key"),
+                ("neighbor.key", work / "neighbor.key")):
             afs.put_file(image, name, source)
 
         def boot(exercise: bool, probe: bool = False, registry: bool = False,
-                 invalid_acl: bool = False) -> bytes:
+                 invalid_acl: bool = False, firmware: str = "bios") -> bytes:
             path = work / "serial.sock"
             path.unlink(missing_ok=True)
-            command = [qemu, "-machine", "pc", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
-                "-m", "256M", "-drive", f"format=raw,file={ROOT / 'build/AETHER.img'},if=ide",
+            machine = "q35" if firmware == "uefi" else "pc"
+            boot_image = ROOT / "build" / ("AETHER-UEFI.img" if firmware == "uefi" else "AETHER.img")
+            command = [qemu, "-machine", machine, "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
+                "-m", "256M"]
+            if firmware == "uefi":
+                code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
+                variables = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
+                if not code.is_file() or not variables.is_file():
+                    raise RuntimeError("UEFI service test requires AETHER_OVMF_CODE and AETHER_OVMF_VARS")
+                vars_copy = work / "OVMF_VARS.services.fd"
+                shutil.copyfile(variables, vars_copy)
+                command += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
+                            "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}"]
+            command += ["-drive", f"format=raw,file={boot_image},if=ide",
                 "-drive", f"if=none,id=afs0,format=raw,file={image}", "-device",
                 "virtio-blk-pci,drive=afs0,disable-modern=on", "-display", "none", "-chardev",
                 f"socket,id=serial0,path={path},server=on,wait=on", "-serial", "chardev:serial0",
@@ -120,7 +136,7 @@ def main() -> None:
                     return bytes(output)
                 wait(b"AETHER SERVICE SUPERVISOR READY")
                 wait(b"AETHER FIXTURE WORKER")
-                wait(b"AETHER FIXTURE ONCE")
+                wait(b"AETHER FIXTURE SCOPED CAP PASSED")
                 wait(b"fail exited 7")
                 if exercise:
                     wait(b"AETHER FIXTURE FAILURE", 2)
@@ -129,13 +145,16 @@ def main() -> None:
                     send(b"svc stop fail"); wait(b"fail stopped")
                     send(b"svc stop pulse"); wait(b"pulse stopped")
                     send(b"svc stop worker"); wait(b"worker stopped")
-                    send(b"svc start worker"); wait(b"AETHER FIXTURE WORKER", 2)
-                    send(b"svc restart worker"); wait(b"AETHER FIXTURE WORKER", 3)
+                    send(b'svc start "worker"'); wait(b"AETHER FIXTURE WORKER", 2)
+                    send(b"svc restart 'worker'"); wait(b"AETHER FIXTURE WORKER", 3)
+                    send(b"svc restart w\\orker"); wait(b"AETHER FIXTURE WORKER", 4)
+                    send(b"svc start worker extra"); wait(b"service request failed")
+                    send(b'svc restart "worker'); wait(b"service request failed", 2)
                 else:
                     wait(b"fail retry-limit 7")
                     wait(b"pulse retry-limit 0")
                     send(b"svc status"); wait(b"AETHER SERVICE STATUS fail failed")
-                    assert output.count(b"AETHER FIXTURE ONCE") == 1
+                    assert output.count(b"AETHER FIXTURE SCOPED CAP PASSED") == 1
                 send(b"svc shutdown"); wait(b"AETHER SERVICE SUPERVISOR STOPPED")
                 send(b"reap"); wait(b"reaped exited children")
                 if exercise:
@@ -153,10 +172,18 @@ def main() -> None:
 
         boot(True)
         first = read_file(image, b"supervisor.log")
+        first_secret = read_file(image, b"ipv6-iid.key")
+        assert len(first_secret) == 32 and any(first_secret), "supervisor did not provision the IID secret"
         assert b"fail exited 7" in first and b"worker stopped" in first
         boot(False)
         second = read_file(image, b"supervisor.log")
+        second_secret = read_file(image, b"ipv6-iid.key")
+        assert second_secret == first_secret, "IID secret changed across restart"
         assert second.startswith(first) and len(second) > len(first), "log did not survive reboot"
+        if os.environ.get("AETHER_SERVICE_UEFI") == "1":
+            output = boot(False, firmware="uefi")
+            assert b"AETHER FIXTURE SCOPED CAP PASSED" in output
+            assert read_file(image, b"ipv6-iid.key") == first_secret
         probe, child = work / "probe.aex", work / "argchild.aex"
         for source, output in (("tests/task_args_probe.c", probe), ("tests/task_args_child.c", child)):
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / source),

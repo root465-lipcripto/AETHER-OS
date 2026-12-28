@@ -26,7 +26,7 @@ int main(void) {
     frame[18] = 0; frame[19] = 48; frame[20] = 58; frame[21] = 255;
     frame[22] = 0xfe; frame[23] = 0x80; frame[37] = 1;
     frame[38] = 0xff; frame[39] = 2; frame[53] = 1;
-    frame[54] = 134; frame[58] = 64; frame[59] = 8; frame[61] = 60;
+    frame[54] = 134; frame[58] = 64; frame[59] = 0xc8; frame[61] = 60;
     frame[70] = 3; frame[71] = 4; frame[72] = 64; frame[73] = 0xc0;
     frame[76] = 0x0e; frame[77] = 0x10; /* valid 3600 */
     frame[80] = 0x07; frame[81] = 0x08; /* preferred 1800 */
@@ -40,8 +40,24 @@ int main(void) {
     frame[71] = 4; checksum(frame, 102);
     CHECK(aether_router_advertisement(&state, frame, 102, mac, local, 100));
     CHECK(state.routers[0].valid && state.routers[0].preference == 1);
+    CHECK(state.managed_config && state.other_config);
     CHECK(state.prefixes[0].on_link && state.prefixes[0].autonomous && state.prefixes[0].length == 64);
     CHECK(state.prefixes[0].autonomous_lifetime == 3600 && state.prefixes[0].preferred_lifetime == 1800);
+    frame[59] = 0x08; checksum(frame, 102);
+    CHECK(aether_router_advertisement(&state, frame, 102, mac, local, 100));
+    CHECK(!state.managed_config && !state.other_config);
+    const uint8_t advertised_mac[6] = {2, 0, 0, 0, 0, 1};
+    frame[19] = 56; frame[102] = 1; frame[103] = 1;
+    memcpy(frame + 104, advertised_mac, 6); checksum(frame, 110);
+    CHECK(aether_router_advertisement(&state, frame, 110, mac, local, 100));
+    CHECK(state.last_ra_has_link_address && state.last_ra_source[0] == 0xfe &&
+          !memcmp(state.last_ra_link_address, advertised_mac, 6));
+    frame[104] = 3; checksum(frame, 110);
+    CHECK(!aether_router_advertisement(&state, frame, 110, mac, local, 100));
+    CHECK(state.last_ra_has_link_address && !memcmp(state.last_ra_link_address, advertised_mac, 6));
+    frame[104] = advertised_mac[0]; frame[19] = 48; checksum(frame, 102);
+    CHECK(aether_router_advertisement(&state, frame, 102, mac, local, 100));
+    CHECK(!state.last_ra_has_link_address);
     /* RDNSS has its own lifetime and preserves the advertised order. */
     const uint8_t dns1[16] = {0x20, 1, 0x0d, 0xb8, [15] = 1};
     const uint8_t dns2[16] = {0xfe, 0x80, [15] = 0x53};

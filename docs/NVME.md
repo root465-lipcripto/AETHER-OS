@@ -15,8 +15,9 @@ BIOS or UEFI boot path.
 
 - 512-byte and 4096-byte logical blocks without metadata or protection
   information. A 4 KiB namespace requires aligned requests.
-- One outstanding command, one I/O queue pair, 4 KiB DMA transfers and polling
-  from the bootstrap timer. NVMe interrupts and multiple queues remain open.
+- One outstanding command and one I/O queue pair. Completion uses MSI-X when
+  the bootstrap APIC is available; otherwise the bootstrap timer polls the
+  completion queue. Multiple outstanding commands and queues remain open.
 - A write-protected namespace can be read, but AFS writes and journal recovery
   require a writable namespace.
 - Controller reset before DMA pages are released. If reset cannot be confirmed,
@@ -40,6 +41,16 @@ non-default namespace ID, rejects an unsupported block size, and injects
 controller and journal failures to verify recovery. A separate identity-change
 test verifies that recovery refuses access and preserves the existing file. Fault injection is
 compiled only into test images.
+
+The normal BIOS and UEFI runs verify MSI-X completion delivery and wakeup of a
+blocked storage task. Delayed concurrent reads exercise the timer polling path;
+test-only builds also disable MSI-X setup to verify the polling fallback in
+both firmware paths.
+
+`make system-disk-4k-qemu-test` additionally boots the UEFI GPT desktop image
+from a 4 KiB-logical-sector NVMe namespace, writes and remounts AFS, and checks
+that bytes outside the AFS partition did not change. This system-disk format
+currently has no BIOS boot path.
 
 The implementation follows the queue and controller model in the
 [NVM Express specifications](https://nvmexpress.org/specifications/) and is

@@ -47,6 +47,34 @@ int main(void) {
         }
     }
     assert(found);
+    const char radios[]="<form><input type='radio' name='mode' value='slow' required>"
+        "<input type='radio' name='mode' value='fast' checked>"
+        "<input type='radio' name='other' checked><button name='go' value='1'>Go</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)radios,strlen(radios))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==4);
+    uint16_t slow=forms.controls[0].node, fast=forms.controls[1].node;
+    go=forms.controls[3].node;
+    assert(!forms.controls[0].checked && forms.controls[1].checked && forms.controls[2].checked);
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"mode=fast&other=on&go=1"));
+    assert(aether_html_forms_radio(&doc,&forms,fast,-1));
+    assert(forms.focused==slow && forms.controls[0].checked && !forms.controls[1].checked);
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"mode=slow&other=on&go=1"));
+    assert(aether_html_forms_radio(&doc,&forms,fast,0));
+    assert(forms.controls[1].checked && !forms.controls[0].checked);
+    assert(aether_html_layout_forms(&doc,40,&layout,&forms)==AETHER_HTML_OK);
+    found=false;
+    for (unsigned i=0; i<layout.count; ++i) {
+        struct aether_html_glyph g=layout.glyphs[i];
+        if (g.control==fast && g.codepoint=='(') { found=true; break; }
+    }
+    assert(found);
+    const char required_radio[]="<form><input type='radio' name='x' required>"
+        "<input type='radio' name='x'><button>Go</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)required_radio,strlen(required_radio))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms));
+    assert(!aether_html_forms_query(&doc,&forms,forms.controls[2].node,query,sizeof(query),&form));
     const char post[]="<form method='post'><input name='x'><button>Send</button></form>";
     assert(aether_html_parse(&doc,(const uint8_t *)post,strlen(post))==AETHER_HTML_OK);
     assert(aether_html_forms_init(&doc,&forms));

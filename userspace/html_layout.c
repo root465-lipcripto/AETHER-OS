@@ -262,14 +262,14 @@ static bool control(struct flow *f, const struct aether_html_document *d,
     st.color=(c->flags&AETHER_HTML_ATTR_DISABLED) ? 0xff808080u :
              focused ? 0xff1859a9u : 0xff36566fu;
     unsigned width=c->kind==AETHER_CONTROL_TEXT ? 16u :
-                   c->kind==AETHER_CONTROL_CHECKBOX ? 3u : 8u;
+                   c->kind==AETHER_CONTROL_CHECKBOX || c->kind==AETHER_CONTROL_RADIO ? 3u : 8u;
     if (f->pending && f->x && f->x+width+1u>f->columns) newline(f,false);
     else if (f->pending && f->x && !glyph(f,' ',st,0)) return false;
     f->pending=false;
     if (width>f->columns) width=f->columns;
     if (f->x+width>f->columns) newline(f,false);
     f->control=c->node;
-    if (!glyph(f,'[',st,0)) return false;
+    if (!glyph(f,c->kind==AETHER_CONTROL_RADIO ? '(' : '[',st,0)) return false;
     if (c->kind==AETHER_CONTROL_TEXT) {
         uint32_t chars[AETHER_HTML_VALUE_MAX];
         unsigned count=0, cursor=0;
@@ -289,6 +289,8 @@ static bool control(struct flow *f, const struct aether_html_document *d,
         }
     } else if (c->kind==AETHER_CONTROL_CHECKBOX) {
         if (!glyph(f,c->checked ? 'X' : ' ',st,0)) return false;
+    } else if (c->kind==AETHER_CONTROL_RADIO) {
+        if (!glyph(f,c->checked ? 'o' : ' ',st,0)) return false;
     } else {
         const char *label="Submit";
         const struct aether_html_node *n=&d->nodes[c->node];
@@ -301,7 +303,7 @@ static bool control(struct flow *f, const struct aether_html_document *d,
             if (!glyph(f,cp,st,0)) return false;
         }
     }
-    if (!glyph(f,']',st,0)) return false;
+    if (!glyph(f,c->kind==AETHER_CONTROL_RADIO ? ')' : ']',st,0)) return false;
     f->control=0;
     return true;
 }

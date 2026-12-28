@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build/AETHER-desktop.afs")
     parser.add_argument("--web-root", type=Path, default=ROOT / "assets/web",
                         help="directory containing index.html and about.html")
+    parser.add_argument("--iid-key", type=Path,
+                        help="optional 32-byte deterministic key for isolated tests")
     parser.add_argument("--replace", action="store_true", help="replace an existing regular output file")
     args = parser.parse_args()
     output = args.output.absolute()
@@ -52,12 +54,21 @@ def main():
                 *(ROOT / "userspace" / library for library in libraries))
         run(ROOT / "scripts/build-browser.sh", work / "browser.aex")
         run(ROOT / "scripts/build-network-service.sh", work / "network.aex")
-        (work / "services.cfg").write_text("compositor\n")
+        run(ROOT / "scripts/build-aex-c.sh", ROOT / "userspace/service_supervisor.c",
+            work / "supervisor.aex", "supervisor", ROOT / "userspace/service_config.c")
+        (work / "services.cfg").write_text("compositor\nsupervisor\n")
+        # Network clients start their own scoped worker on demand. Starting a
+        # second supervised consumer would race for the shared NIC RX queue.
+        (work / "supervisor.cfg").write_text("")
+        iid_key = args.iid_key.read_bytes() if args.iid_key else bytes(32)
+        if len(iid_key) != 32:
+            parser.error("--iid-key must contain exactly 32 bytes")
+        (work / "ipv6-iid.key").write_bytes(iid_key)
         image = work / "desktop.afs"
         afs.format_image(image, 8 * 1024 * 1024)
-        for name in ("init.aex", "services.cfg"):
+        for name in ("init.aex", "services.cfg", "supervisor.aex", "supervisor.cfg", "ipv6-iid.key"):
             afs.put_file(image, name, work / name)
-        for name in ("compositor", "browser", "network", "settings", "file-manager.aex", "editor", "terminal", "hello", "readline", "stream", "games"):
+        for name in ("compositor", "supervisor", "browser", "network", "settings", "file-manager.aex", "editor", "terminal", "hello", "readline", "stream", "games"):
             afs.put_file(image, name, work / (name + ".aex"))
         for name in ("index.html", "about.html"):
             afs.put_file(image, name, args.web_root / name)

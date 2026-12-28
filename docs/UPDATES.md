@@ -91,7 +91,12 @@ The optional [signed UEFI boot slots](BOOT_SLOTS.md) verify a confirmed
 kernel and a trial kernel, persist attempt counts in redundant records,
 and fall back to the confirmed slot when a trial fails. An operator
 currently confirms a healthy trial offline. AFS candidates are not
-automatically installed into the ESP.
+automatically installed into the ESP. With the guest stopped, an operator can
+explicitly promote a staged candidate using the offline `boot_slots.py
+stage-afs` command documented in [BOOT_SLOTS.md](BOOT_SLOTS.md). It reads and
+validates the AFS image and candidate chunks, then verifies the signed kernel
+package before changing the inactive ESP slot. It does not run in the guest or
+update a mounted/running system.
 
 Signed BIOS loading, automatic health acknowledgement, trusted monotonic
 rollback state, key rotation and revocation remain open. The default
@@ -108,4 +113,5 @@ It checks the single-file and chunked paths, the 393,216-byte staging
 limit, oversize rejection, read-only capability denial, candidate bytes
 after QEMU stops, and rejection of a corrupted chunk. Test keys are
 created in a temporary directory and are never installed in the default
-image.
+image. `make secure-uefi-test` also stages a signed trial through the offline
+AFS candidate bridge before booting the resulting slot under OVMF/QEMU.

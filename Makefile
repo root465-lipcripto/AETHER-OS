@@ -1,5 +1,5 @@
 CRYPTO_SOURCES := userspace/sha256.c userspace/tls13_keys.c userspace/chacha20_poly1305.c userspace/tls13_record.c userspace/x25519.c
-.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test neighbor-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test blocking-ipc-test ipc-service-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -45,7 +45,7 @@ virtio-pci-net-qemu-test:
 desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 
-test: launcher-test arcade-test terminal-pipeline-test task-input-test terminal-test boot-state-test update-test build cpu-test acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
+test: launcher-test arcade-test terminal-pipeline-test task-input-test terminal-test boot-state-test update-test build cpu-test acpi-test ioapic-test afs-test aex-test editor-test desktop-test html-test crypto-test slaac-iid-test x509-test tls-client-test service-config-test ipc-queue-test net-packet-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-reassembly-test ipv6-tcp-test tcp-stream-test udp-endpoint-test dhcp6-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
 	python3 scripts/check-bios-image.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -90,7 +90,7 @@ afs-test:
 
 .PHONY: editor-test
 .PHONY: desktop-test
-.PHONY: service-config-test services-qemu-test service-supervisor ipc-queue-test ipc-queue-qemu-test
+.PHONY: service-config-test services-qemu-test services-uefi-qemu-test service-supervisor ipc-queue-test ipc-queue-qemu-test
 ipc-queue-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel tests/test_ipc_queue.c -o build/test-ipc-queue
@@ -109,6 +109,9 @@ service-config-test:
 
 services-qemu-test: build service-config-test
 	python3 scripts/test-services-qemu.py
+
+services-uefi-qemu-test: build uefi-build service-config-test
+	AETHER_SERVICE_UEFI=1 python3 scripts/test-services-qemu.py
 
 desktop-test:
 	mkdir -p build
@@ -205,15 +208,40 @@ ipv6-neighbor-test:
 neighbor-qemu-test:
 	python3 ./scripts/test-virtio-net.py --neighbors --firmware both
 
+dhcp6-qemu-test: uefi-build
+	python3 ./scripts/test-virtio-net.py --dhcp --firmware both
+
+dhcp6-info-qemu-test: uefi-build
+	python3 ./scripts/test-virtio-net.py --dhcp-info --firmware both
+
+dhcp6-dnsmasq-qemu-test: uefi-build
+	python3 ./scripts/test-virtio-net.py --dhcp-server dnsmasq --firmware both
+
+dhcp6-rebind-qemu-test: uefi-build
+	python3 ./scripts/test-virtio-net.py --dhcp-server dnsmasq-rebind --firmware both
+
+dhcp6-kea-qemu-test: uefi-build
+	python3 ./scripts/test-virtio-net.py --dhcp-server kea --firmware both
+
 ipv6-router-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c kernel/ipv6_neighbor.c kernel/ipv6_router.c tests/test_ipv6_router.c -o build/test-ipv6-router
 	./build/test-ipv6-router
 
+dhcp6-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/dhcp6.c tests/test_dhcp6.c -o build/test-dhcp6
+	./build/test-dhcp6
+
 ipv6-slaac-test:
 	mkdir -p build
-	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c kernel/ipv6_slaac.c tests/test_ipv6_slaac.c -o build/test-ipv6-slaac
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel -Iuserspace kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_control.c kernel/ipv6_slaac.c userspace/sha256.c userspace/slaac_iid.c tests/test_ipv6_slaac.c -o build/test-ipv6-slaac
 	./build/test-ipv6-slaac
+
+slaac-iid-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/sha256.c userspace/slaac_iid.c tests/test_slaac_iid.c -o build/test-slaac-iid
+	./build/test-slaac-iid
 
 ipv6-route-test:
 	mkdir -p build
@@ -224,6 +252,11 @@ ipv6-udp-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/net_packet.c kernel/ipv6_packet.c kernel/ipv6_udp.c tests/test_ipv6_udp.c -o build/test-ipv6-udp
 	./build/test-ipv6-udp
+
+ipv6-reassembly-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel -Iuserspace kernel/net_packet.c kernel/ipv6_packet.c userspace/ipv6_reassembly.c tests/test_ipv6_reassembly.c -o build/test-ipv6-reassembly
+	./build/test-ipv6-reassembly
 
 ipv6-tcp-test:
 	mkdir -p build
@@ -327,6 +360,7 @@ clean:
 
 .PHONY: acpi-test acpi-qemu-test
 .PHONY: cpu-test cpu-qemu-test
+.PHONY: host-kvm-test
 .PHONY: nvme-qemu-test
 nvme-qemu-test: uefi-build
 	python3 scripts/test-nvme-qemu.py
@@ -338,6 +372,9 @@ cpu-test:
 
 cpu-qemu-test: build uefi-build cpu-test
 	python3 scripts/test-cpu-qemu.py
+
+host-kvm-test: build uefi-build
+	python3 scripts/test-host-kvm.py
 
 acpi-test:
 	mkdir -p build
@@ -492,6 +529,7 @@ boot-state-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared boot/boot_state.c userspace/sha256.c -o build/libaether-boot-state.so
 	python3 tests/test_boot_state.py
+	python3 tests/test_boot_slots_afs.py
 
 secure-uefi-test: boot-state-test
 	python3 scripts/test-secure-uefi.py

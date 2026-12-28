@@ -41,6 +41,10 @@ int main(void) {
     good("HTTP/1.0 200 OK\r\n\r\nclose body", "close body", 200, true);
     good("HTTP/1.1 204 No Content\r\n\r\n", "", 204, false);
     good("HTTP/1.1 304 Not Modified\r\nContent-Length: 123\r\n\r\n", "", 304, false);
+    uint8_t body[8]; struct aether_http_parser parser;
+    const char redirect[]="HTTP/1.1 302 Found\r\nLocation:  ../next?q=1  \r\nContent-Length: 0\r\n\r\n";
+    assert(parse(redirect,sizeof(redirect)-1,1,body,sizeof(body),&parser)==AETHER_HTTP_DONE &&
+           parser.status==302 && parser.location_present && !strcmp(parser.location,"../next?q=1"));
     bad("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc");
     bad("HTTP/1.1 200 OK\r\nContent-Length: 2, 3\r\n\r\nabc");
     bad("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n");
@@ -52,13 +56,14 @@ int main(void) {
     bad("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naX\r\n0\r\n\r\n");
     bad("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nContent-Length: 1\r\n\r\n");
     bad("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;foo=\"unterminated\r\na\r\n");
-    uint8_t body[4], request[AETHER_HTTP_REQUEST_MAX]; struct aether_http_parser p;
+    bad("HTTP/1.1 302 Found\r\nLocation: /one\r\nLocation: /two\r\nContent-Length: 0\r\n\r\n");
+    uint8_t small_body[4], request[AETHER_HTTP_REQUEST_MAX]; struct aether_http_parser p;
     const char *large = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
-    assert(parse(large, strlen(large), 2, body, sizeof(body), &p) == AETHER_HTTP_LIMIT);
+    assert(parse(large, strlen(large), 2, small_body, sizeof(small_body), &p) == AETHER_HTTP_LIMIT);
     large = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello";
-    assert(parse(large, strlen(large), 3, body, sizeof(body), &p) == AETHER_HTTP_LIMIT);
+    assert(parse(large, strlen(large), 3, small_body, sizeof(small_body), &p) == AETHER_HTTP_LIMIT);
     large = "HTTP/1.0 200 OK\r\n\r\n12345";
-    assert(parse(large, strlen(large), 1, body, sizeof(body), &p) == AETHER_HTTP_LIMIT);
+    assert(parse(large, strlen(large), 1, small_body, sizeof(small_body), &p) == AETHER_HTTP_LIMIT);
     size_t n = aether_http_get_request("[2001:db8::1]:8080", "/a%20b?q=x", request, sizeof(request));
     const char *expected = "GET /a%20b?q=x HTTP/1.1\r\nHost: [2001:db8::1]:8080\r\nConnection: close\r\nAccept: */*\r\n\r\n";
     assert(n == strlen(expected) && !memcmp(request, expected, n));
