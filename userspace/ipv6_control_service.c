@@ -82,6 +82,10 @@ static bool dhcp_has_lease(const struct aether_dhcp6_client *client) {
     return client->phase == AETHER_DHCP6_BOUND || client->phase == AETHER_DHCP6_RENEWING ||
            client->phase == AETHER_DHCP6_REBINDING;
 }
+static bool dhcp4_has_lease(const struct aether_dhcp4_client *client) {
+    return client->phase == AETHER_DHCP4_BOUND || client->phase == AETHER_DHCP4_RENEWING ||
+           client->phase == AETHER_DHCP4_REBINDING;
+}
 static uint32_t search_generation(const struct aether_router_state *routers,
                                   const struct aether_dhcp6_client *dhcp) {
     return routers->search_generation ^ dhcp->config_generation;
@@ -398,7 +402,7 @@ int aether_main(void) {
                     uint16_t source_port = aether_ipv4_udp_port(&endpoints4, requester);
                     if (received >= 7 && received <= 7 + AETHER_IPV4_UDP_PAYLOAD_MAX &&
                         source_port && message[5] + message[6] != 0 &&
-                        dhcp4.phase == AETHER_DHCP4_BOUND && ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE) {
+                        dhcp4_has_lease(&dhcp4) && ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE) {
                         uint8_t source_ip[4], next_hop[4], peer_mac[6];
                         enum aether_ipv4_route_status route = aether_ipv4_route_select(
                             &dhcp4.config, message + 1, source_ip, next_hop);
@@ -628,7 +632,7 @@ int aether_main(void) {
                         aether_write("AETHER DHCP4 LEASE RENEWED\n", 27);
                     }
                 }
-            } else if (ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE && dhcp4.phase == AETHER_DHCP4_BOUND &&
+            } else if (ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE && dhcp4_has_lease(&dhcp4) &&
                        ipv4_udp_packet.destination_port != 67 && ipv4_udp_packet.destination_port != 68 &&
                        ipv4_udp_packet.destination[0] == dhcp4.config.address[0] &&
                        ipv4_udp_packet.destination[1] == dhcp4.config.address[1] &&
