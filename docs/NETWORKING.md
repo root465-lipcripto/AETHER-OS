@@ -479,6 +479,15 @@ interval while the peer keeps its window closed. See
 [RFC 6582](https://datatracker.ietf.org/doc/html/rfc6582) and
 [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298).
 
+ICMPv6 Packet Too Big errors are accepted only when the checksum, local
+destination, quoted IPv6/TCP tuple and quoted sequence range match an
+outstanding connection. The service keeps up to eight per-destination PMTU
+entries for ten minutes, applies the IPv6 1280-byte minimum, and resegments
+outstanding TCP data promptly after a reduction. UDP currently stays within
+the IPv6 minimum MTU. Parser and stream behavior have host coverage; the
+existing BIOS/UEFI TCP QEMU matrix checks service integration and regression,
+but does not yet inject a PTB packet end to end.
+
 SYN and SYN-ACK advertise SACK permission. When the peer also advertises
 support, the receiver reports up to four ranges of buffered out-of-order
 data, with the most recently received range first. The sender records

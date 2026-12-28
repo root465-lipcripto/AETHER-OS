@@ -185,7 +185,7 @@ static void test_advertised_mtu(void) {
     assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
     assert(aether_tcp_poll(&s, 2, &out) && out.length == 1404);
     assert(aether_tcp_set_local_mtu(&s, 1280));
-    assert(aether_tcp_poll(&s, s.data_timer + s.rto, &out) && out.length == 1184);
+    assert(aether_tcp_poll(&s, 3, &out) && out.length == 1184);
 
     aether_tcp_listen(&s, 0);
     assert(aether_tcp_set_local_mtu(&s, 1280));

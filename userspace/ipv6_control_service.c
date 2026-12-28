@@ -520,6 +520,19 @@ int aether_main(void) {
         }
         if (aether_tcp_service_neighbor(&cache, frame, frame_length, mac, address, now)) continue;
         if (aether_neighbor_refresh(&cache, frame, frame_length, mac, address, now)) continue;
+        struct aether_ipv6_packet_too_big packet_too_big;
+        bool is_packet_too_big = aether_ipv6_packet_too_big_parse(frame, frame_length,
+            mac, address, &packet_too_big);
+        for (unsigned i = 0; !is_packet_too_big && i < AETHER_SLAAC_COUNT; ++i) {
+            const struct aether_slaac_address *a = &slaac.addresses[i];
+            if (a->state == AETHER_SLAAC_PREFERRED || a->state == AETHER_SLAAC_DEPRECATED)
+                is_packet_too_big = aether_ipv6_packet_too_big_parse(frame, frame_length,
+                    mac, a->address, &packet_too_big);
+        }
+        if (is_packet_too_big) {
+            (void)aether_tcp_service_packet_too_big(&packet_too_big, &routers, now);
+            continue;
+        }
         struct aether_tcp_segment tcp_packet;
         if (aether_tcp_parse(frame, frame_length, mac, &tcp_packet)) {
             aether_tcp_service_input(&tcp_packet, &routers, &slaac, address, now);

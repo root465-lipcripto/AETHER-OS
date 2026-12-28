@@ -24,7 +24,7 @@ int main(void) {
     const uint8_t peer[16] = {[0] = 0xfe, [1] = 0x80, [15] = 1};
     const uint8_t solicited[16] = {[0] = 0xff, [1] = 2, [11] = 1, [12] = 0xff, [13] = 0x12, [14] = 0x34, [15] = 0x56};
     const uint8_t multicast_mac[6] = {0x33, 0x33, 0xff, 0x12, 0x34, 0x56};
-    uint8_t local[16], frame[100] = {0}, reply[100];
+    uint8_t local[16], frame[128] = {0}, reply[100];
     size_t reply_length = 0;
     aether_ipv6_link_local(mac, local);
     CHECK(local[0] == 0xfe && local[1] == 0x80 && local[8] == 0x50 &&
@@ -71,6 +71,38 @@ int main(void) {
     CHECK(aether_ipv6_control_reply(frame, 63, mac, local, reply, sizeof(reply), &reply_length));
     CHECK(reply_length == 63 && reply[54] == 129 && memcmp(reply + 58, frame + 58, 5) == 0 &&
           aether_icmpv6_checksum(reply + 22, reply + 38, reply + 54, 9) == 0);
+
+    const uint8_t global_peer[16] = {0x20, 1, 0x0d, 0xb8, 0, 1, [15] = 1};
+    memset(frame, 0, 110);
+    memcpy(frame, mac, 6); memcpy(frame + 6, peer_mac, 6);
+    frame[12] = 0x86; frame[13] = 0xdd; frame[14] = 0x60;
+    frame[19] = 56; frame[20] = 58; frame[21] = 64;
+    memcpy(frame + 22, peer, 16); memcpy(frame + 38, local, 16);
+    frame[54] = 2; frame[61] = 0x00; frame[60] = 0x05;
+    frame[62] = 0x60; frame[66] = 0x05; frame[67] = 0x78; frame[68] = 6;
+    memcpy(frame + 70, local, 16); memcpy(frame + 86, global_peer, 16);
+    frame[102] = 0x9c; frame[103] = 0x40;
+    frame[104] = 0x1f; frame[105] = 0x90;
+    frame[109] = 7;
+    checksum_frame(frame, 110);
+    struct aether_ipv6_packet_too_big too_big;
+    CHECK(aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
+    CHECK(too_big.mtu == 1280 && too_big.source_port == 40000 &&
+          too_big.destination_port == 8080 && too_big.tcp_sequence == 7 &&
+          memcmp(too_big.quoted_source, local, 16) == 0 &&
+          memcmp(too_big.quoted_destination, global_peer, 16) == 0);
+    frame[56] ^= 1;
+    CHECK(!aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
+    checksum_frame(frame, 110);
+    frame[70] ^= 1; checksum_frame(frame, 110);
+    CHECK(!aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
+    frame[70] ^= 1; checksum_frame(frame, 110);
+    frame[68] = 17; checksum_frame(frame, 110);
+    CHECK(!aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
+    frame[68] = 6; frame[67] = 0; frame[66] = 4; checksum_frame(frame, 110);
+    CHECK(!aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
+    frame[66] = 5; memset(frame + 86, 0, 16); checksum_frame(frame, 110);
+    CHECK(!aether_ipv6_packet_too_big_parse(frame, 110, mac, local, &too_big));
     puts("IPv6 control reply tests passed");
     return 0;
 }

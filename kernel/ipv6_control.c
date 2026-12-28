@@ -20,6 +20,51 @@ static void put16(uint8_t *p, uint16_t value) {
     p[1] = (uint8_t)value;
 }
 
+static uint16_t get16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
+           (uint32_t)p[2] << 8 | p[3];
+}
+
+bool aether_ipv6_packet_too_big_parse(const uint8_t *frame, size_t length,
+                                      const uint8_t mac[6], const uint8_t local[16],
+                                      struct aether_ipv6_packet_too_big *result) {
+    struct aether_ethernet_frame ethernet;
+    struct aether_ipv6_packet ip;
+    if (!frame || !mac || !local || !result ||
+        !aether_ethernet_parse(frame, length, &ethernet) ||
+        !equal(ethernet.destination, mac, 6) || (ethernet.source[0] & 1u) ||
+        zero(ethernet.source, 6) || !aether_ipv6_parse(&ethernet, &ip) ||
+        ip.extension_count || !ip.upper_layer_available || ip.next_header != 58 ||
+        ip.payload_length < 56 || ip.source[0] == 0xff || zero(ip.source, 16) ||
+        !equal(ip.destination, local, 16) ||
+        aether_icmpv6_checksum(ip.source, ip.destination, ip.payload, ip.payload_length))
+        return false;
+    const uint8_t *message = ip.payload;
+    if (message[0] != 2 || message[1] != 0) return false;
+    const uint8_t *quoted = message + 8;
+    if ((quoted[0] >> 4) != 6 || quoted[6] != 6 || get16(quoted + 4) < 8 ||
+        zero(quoted + 8, 16) || zero(quoted + 24, 16) ||
+        quoted[8] == 0xff || quoted[24] == 0xff ||
+        !equal(quoted + 8, ip.destination, 16)) return false;
+    uint32_t reported_mtu = get32(message + 4);
+    uint32_t effective_mtu = reported_mtu < 1280u ? 1280u : reported_mtu;
+    uint32_t quoted_size = 40u + get16(quoted + 4);
+    if (quoted_size <= effective_mtu) return false;
+    struct aether_ipv6_packet_too_big parsed = {0};
+    copy(parsed.quoted_source, quoted + 8, 16);
+    copy(parsed.quoted_destination, quoted + 24, 16);
+    parsed.mtu = effective_mtu;
+    parsed.source_port = get16(quoted + 40);
+    parsed.destination_port = get16(quoted + 42);
+    parsed.tcp_sequence = get32(quoted + 44);
+    *result = parsed;
+    return true;
+}
+
 void aether_ipv6_link_local(const uint8_t mac[6], uint8_t address[16]) {
     for (size_t i = 0; i < 16; ++i) address[i] = 0;
     address[0] = 0xfe;

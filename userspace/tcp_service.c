@@ -7,6 +7,8 @@
 #define TCP_SLOTS 4u
 #define TCP_TIME_WAIT_SLOTS 32u
 #define TCP_RESET_SLOTS 4u
+#define TCP_PMTU_SLOTS 8u
+#define TCP_PMTU_AGE_TICKS 60000u
 struct tcp_slot {
     uint64_t owner, probe_at, detached_at;
     uint16_t local_port, peer_port;
@@ -36,6 +38,8 @@ struct reset_entry {
     bool used;
 };
 static struct reset_entry resets[TCP_RESET_SLOTS];
+struct pmtu_entry { uint8_t destination[16]; uint32_t mtu; uint64_t updated; bool used; };
+static struct pmtu_entry pmtu_entries[TCP_PMTU_SLOTS];
 static unsigned next_slot;
 static void cancel_resets(uint16_t local_port) {
     for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i)
@@ -50,6 +54,32 @@ static bool equal(const uint8_t *a, const uint8_t *b, size_t n) {
 }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)((uint16_t)p[0] << 8 | p[1]); }
 static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
+static uint32_t pmtu_for(const uint8_t destination[16], uint32_t interface_mtu, uint64_t now) {
+    for (unsigned i = 0; i < TCP_PMTU_SLOTS; ++i) {
+        struct pmtu_entry *entry = &pmtu_entries[i];
+        if (!entry->used) continue;
+        if (now < entry->updated || now - entry->updated >= TCP_PMTU_AGE_TICKS) {
+            entry->used = false;
+            continue;
+        }
+        if (equal(entry->destination, destination, 16))
+            return entry->mtu < interface_mtu ? entry->mtu : interface_mtu;
+    }
+    return interface_mtu;
+}
+static void pmtu_remember(const uint8_t destination[16], uint32_t mtu, uint64_t now) {
+    unsigned selected = 0;
+    for (unsigned i = 0; i < TCP_PMTU_SLOTS; ++i) {
+        if (pmtu_entries[i].used && equal(pmtu_entries[i].destination, destination, 16)) {
+            selected = i; break;
+        }
+        if (!pmtu_entries[i].used) { selected = i; break; }
+        if (pmtu_entries[i].updated < pmtu_entries[selected].updated) selected = i;
+    }
+    struct pmtu_entry *entry = &pmtu_entries[selected];
+    copy(entry->destination, destination, 16);
+    entry->mtu = mtu; entry->updated = now; entry->used = true;
+}
 static void capture_urgent_state(struct tcp_slot *slot) {
     uint16_t offset = 0;
     bool active = aether_tcp_urgent_offset(&slot->stream, &offset);
@@ -135,7 +165,8 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
             copy(slot->local, source, 16); copy(slot->peer, m + 3, 16);
             slot->peer_port = get16(m + 19);
             aether_tcp_open(&slot->stream, initial_sequence(source, slot->peer, port, slot->peer_port, now));
-            (void)aether_tcp_set_local_mtu(&slot->stream, routers->mtu);
+            (void)aether_tcp_set_local_mtu(&slot->stream,
+                pmtu_for(slot->peer, routers->mtu, now));
         } else {
             slot->peer_port = 0;
             aether_tcp_listen(&slot->stream, 0);
@@ -280,7 +311,8 @@ size_t aether_tcp_service_tick(const struct aether_router_state *routers,
         struct tcp_slot *slot = &slots[i];
         if (!slot->used) continue;
         struct aether_tcp_stream *s = &slot->stream;
-        (void)aether_tcp_set_local_mtu(s, routers->mtu);
+        (void)aether_tcp_set_local_mtu(s,
+            pmtu_for(slot->peer, routers->mtu, now));
         if (slot->owner && aether_call1(AETHER_SYS_IPC_PEER_ALIVE, slot->owner) != 1) {
             if (s->state == AETHER_TCP_TIME_WAIT) slot->owner = 0;
             else { slot->used = false; continue; }
@@ -392,7 +424,8 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
             slot->peer_port = p->source_port;
             aether_tcp_listen(&slot->stream, initial_sequence(slot->local, slot->peer,
                                                                slot->local_port, slot->peer_port, now));
-            (void)aether_tcp_set_local_mtu(&slot->stream, routers->mtu);
+            (void)aether_tcp_set_local_mtu(&slot->stream,
+                pmtu_for(slot->peer, routers->mtu, now));
         } else if (slot->peer_port != p->source_port || !equal(slot->local, p->destination, 16) ||
                    !equal(slot->peer, p->source, 16)) continue;
         aether_tcp_input(&slot->stream, p, now);
@@ -416,4 +449,26 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
         r->flags = AETHER_TCP_RST | AETHER_TCP_ACK;
     }
     r->used = true;
+}
+
+bool aether_tcp_service_packet_too_big(const struct aether_ipv6_packet_too_big *packet,
+    const struct aether_router_state *routers, uint64_t now) {
+    if (!packet || !routers) return false;
+    bool matched = false;
+    uint32_t reported = packet->mtu < 1280u ? 1280u : packet->mtu;
+    for (unsigned i = 0; i < TCP_SLOTS; ++i) {
+        struct tcp_slot *slot = &slots[i];
+        struct aether_tcp_stream *stream = &slot->stream;
+        if (!slot->used || slot->stream.state == AETHER_TCP_LISTEN ||
+            slot->local_port != packet->source_port || slot->peer_port != packet->destination_port ||
+            !equal(slot->local, packet->quoted_source, 16) ||
+            !equal(slot->peer, packet->quoted_destination, 16)) continue;
+        uint32_t outstanding = stream->snd_nxt - stream->snd_una;
+        uint32_t offset = packet->tcp_sequence - stream->snd_una;
+        if (!outstanding || offset >= outstanding) continue;
+        matched = true;
+        uint32_t current = pmtu_for(slot->peer, routers->mtu, now);
+        if (reported <= current) pmtu_remember(slot->peer, reported, now);
+    }
+    return matched;
 }

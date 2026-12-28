@@ -58,9 +58,11 @@ bool aether_tcp_set_local_mtu(struct aether_tcp_stream *s, uint32_t mtu) {
     uint32_t mss = mtu - 60u;
     if (mss > AETHER_TCP_IPV6_MAX_MSS) mss = AETHER_TCP_IPV6_MAX_MSS;
     if (s->local_mss == mss) return true;
+    bool reduced = mss < s->local_mss;
     s->local_mss = (uint16_t)mss;
     uint32_t initial_window = 2u * minimum(s->local_mss, s->peer_mss);
     if (s->cwnd > initial_window) s->cwnd = initial_window;
+    if (reduced && s->sent_count) s->retransmit = true;
     return true;
 }
 static uint16_t data_mss(const struct aether_tcp_stream *s) {
