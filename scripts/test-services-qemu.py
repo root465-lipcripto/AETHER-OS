@@ -69,12 +69,14 @@ def main() -> None:
             afs.put_file(image, name, source)
 
         def boot(exercise: bool, probe: bool = False, registry: bool = False,
-                 invalid_acl: bool = False, firmware: str = "bios") -> bytes:
+                 invalid_acl: bool = False, firmware: str = "bios",
+                 no_random: bool = False, cpu: str | None = None) -> bytes:
             path = work / "serial.sock"
             path.unlink(missing_ok=True)
             machine = "q35" if firmware == "uefi" else "pc"
             boot_image = ROOT / "build" / ("AETHER-UEFI.img" if firmware == "uefi" else "AETHER.img")
-            command = [qemu, "-machine", machine, "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
+            command = [qemu, "-machine", machine, "-cpu",
+                cpu or os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
                 "-m", "256M"]
             if firmware == "uefi":
                 code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
@@ -123,6 +125,13 @@ def main() -> None:
                     return bytes(output)
                 if probe:
                     wait(b"AETHER ARGUMENT PROBE PASSED")
+                    return bytes(output)
+                if no_random:
+                    wait(b"AETHER SERVICE SUPERVISOR READY")
+                    assert b"AETHER IID SECRET RANDOM SOURCE FAILED" not in output
+                    assert b"AETHER IID SECRET READY" not in output
+                    send(b"svc shutdown")
+                    wait(b"AETHER SERVICE SUPERVISOR STOPPED")
                     return bytes(output)
                 if registry:
                     wait(b"AETHER REGISTRY SERVER READY")
@@ -218,6 +227,16 @@ def main() -> None:
                 ("supervisor.acl", work / "supervisor.acl"), ("registry", registry)):
             afs.put_file(image, name, source)
         boot(False, invalid_acl=True)
+        (work / "supervisor.cfg").write_text("")
+        image = work / "no-rdrand.raw"
+        afs.format_image(image, 2 * 1024 * 1024)
+        for name, source in (("init.aex", init), ("services.cfg", work / "services.cfg"),
+                ("supervisor", supervisor), ("supervisor.cfg", work / "supervisor.cfg"),
+                ("ipv6-iid.key", work / "ipv6-iid.key")):
+            afs.put_file(image, name, source)
+        output = boot(False, no_random=True, cpu="qemu64")
+        assert bytes(32) == read_file(image, b"ipv6-iid.key")
+        assert b"AETHER USER COMPOSITOR SERVICE READY" not in output
         print("Service arguments, permissions, restart, registry, revocation and persistence passed in QEMU")
 
 

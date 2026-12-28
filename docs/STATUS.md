@@ -766,3 +766,25 @@ The fixture handles cached neighbor state and a repeated DNS query. Host URL
 tests also verify fragment inheritance, explicit-fragment replacement, allowed
 redirect statuses, empty destinations and rejection of a sixth hop. No
 physical AMD hardware was used.
+
+## 2026-12-27 — Desktop IID first-boot provisioning
+
+The desktop image ships a zero-filled `ipv6-iid.key` placeholder. The service
+supervisor now checks it at startup and replaces it with 32 bytes from the
+kernel random syscall, then reads the file back and compares all bytes. A
+present malformed key, storage failure or failed readback stops supervisor
+startup. If a managed service requires the key, unavailable randomness also
+stops startup; otherwise unrelated desktop services can continue and the
+network service rejects the zero placeholder.
+
+QEMU with the AMD EPYC-v4 profile booted a disposable GPT disk, confirmed a
+nonzero first-boot key in its AFS partition, rebooted the same disk and
+confirmed all 32 bytes were unchanged. `make services-qemu-test
+services-uefi-qemu-test` passed configurations with and without the optional
+key. A separate BIOS QEMU run with the `qemu64` CPU profile, which lacks
+RDRAND, confirmed that the supervisor continues with unrelated services and
+leaves the zero placeholder unchanged. `make system-disk-qemu-test
+bios-system-disk-qemu-test` passed desktop interaction, storage identity,
+persistence and damaged-image rejection over UEFI and BIOS. Networking stays
+fail-closed while the key remains zero. This is QEMU evidence, not physical AMD
+validation.

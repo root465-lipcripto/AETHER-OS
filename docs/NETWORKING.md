@@ -179,15 +179,17 @@ optional network identifier, includes the /64 prefix and DAD counter, and
 uses the low 64 bits of the result as opaque IID bits. `make slaac-iid-test`
 checks a fixed vector, repeatability, input separation and invalid inputs.
 The helper exposes the RFC's default three total DAD candidates and leaves
-the counter unchanged when exhausted. The supervisor reads exactly 32 bytes
-from the root AFS file `ipv6-iid.key` when a configured service has its
-file-scoped read capability. A zero-filled image placeholder is replaced
-once using the kernel random syscall, written back to AFS and read back for
-verification before the service starts. A missing or malformed file,
-unavailable randomness, failed write or failed readback stops supervisor
-startup. The network service receives only the read capability and also
-fails closed for a zero key. Isolated protocol fixtures use a deterministic
-test key so they can derive expected frames. Link-local and per-prefix global
+the counter unchanged when exhausted. The supervisor checks the root AFS file
+`ipv6-iid.key` at startup. A zero-filled image placeholder is replaced once
+using the kernel random syscall, written back to AFS and read back for
+verification. A missing key is allowed when no managed service declares the
+exact-file read capability; a malformed or unreadable key, or a failed
+write/readback, stops supervisor startup. If randomness is unavailable,
+startup stops when a managed service needs the key; otherwise unrelated
+desktop services can start and the network service fails closed when it
+encounters the zero placeholder. The network service receives only the
+read capability. Isolated protocol fixtures use a deterministic test key so
+they can derive expected frames. Link-local and per-prefix global
 SLAAC addresses use the same derivation with separate prefixes. On a DAD
 collision, the service advances that prefix's counter and tries another IID,
 up to three total candidates. DHCPv6-owned addresses do not use this retry

@@ -24,7 +24,7 @@ def command(work, disk, device, extra=None, extra_device=None, logical=512, snap
     variables = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
     var = work / "vars.fd"
     shutil.copyfile(variables, var)
-    cmd = [qemu, "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
+    cmd = [qemu, "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
            "-smp", "4", "-m", "256M", "-display", "none", "-serial", "stdio",
            "-monitor", "none", "-no-reboot", "-no-shutdown",
            "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
@@ -106,7 +106,21 @@ def main():
         for device in ("virtio", "nvme"):
             disk = work / f"desktop-{device}.raw"
             shutil.copyfile(desktop, disk)
-            run(command(work, disk, device), b"AETHER USER COMPOSITOR SERVICE READY")
+            run(command(work, disk, device), b"AETHER IID SECRET READY")
+            if device == "virtio":
+                start, end = afs_extent(disk)
+                secret_image = work / "provisioned-desktop.afs"
+                def read_secret():
+                    with disk.open("rb") as source, secret_image.open("wb") as target:
+                        source.seek(start)
+                        target.write(source.read(end - start))
+                    afs.inspect_image(secret_image)
+                    return read_file(secret_image, "ipv6-iid.key")
+                secret = read_secret()
+                assert len(secret) == 32 and any(secret), "first boot did not provision a random IID key"
+                run(command(work, disk, device), b"AETHER IID SECRET READY")
+                assert read_secret() == secret, "IID key changed after reboot"
+                print("desktop first boot: random IID key persisted unchanged across reboot", flush=True)
             print(f"{device}: GPT system disk booted desktop from its own AFS partition", flush=True)
         init, volume = work / "init.aex", work / "afs.raw"
         subprocess.run([ROOT / "scripts/build-aex-c.sh", ROOT / "tests/gpt_init.c", init, "init"],

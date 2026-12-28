@@ -22,7 +22,7 @@ read_file = helpers["read_file"]
 
 def command(work, disk, device, extra=None, extra_device="virtio", snapshot=False):
     cmd = [os.environ.get("AETHER_QEMU", "qemu-system-x86_64"),
-           "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"),
+           "-machine", "q35", "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4"),
            "-smp", "4", "-m", "256M", "-display", "none", "-monitor", "none",
            "-serial", f"file:{work / 'serial'}", "-debugcon", f"file:{work / 'debug'}",
            "-global", "isa-debugcon.iobase=0xe9", "-no-reboot", "-no-shutdown"]

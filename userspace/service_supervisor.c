@@ -47,16 +47,22 @@ static void clear_secret(uint8_t *bytes, size_t count) {
     volatile uint8_t *target = bytes;
     while (count--) *target++ = 0;
 }
-static const char *provision_iid_secret(void) {
+static const char *provision_iid_secret(bool required, bool *ready) {
     uint8_t secret[IID_SECRET_SIZE], verify[IID_SECRET_SIZE];
+    *ready = false;
     int64_t got = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)iid_secret_name,
         sizeof(iid_secret_name) - 1u, 0, (uintptr_t)secret, sizeof(secret), 0);
     if (got != (int64_t)sizeof(secret)) {
+        if (got == -AETHER_ENOENT && !required) {
+            clear_secret(secret, sizeof(secret));
+            return 0;
+        }
         iid_secret_error_code = got;
         clear_secret(secret, sizeof(secret));
         return "READ FAILED";
     }
     if (!all_zero(secret, sizeof(secret))) {
+        *ready = true;
         clear_secret(secret, sizeof(secret));
         return 0;
     }
@@ -64,7 +70,7 @@ static const char *provision_iid_secret(void) {
             (int64_t)sizeof(secret) || all_zero(secret, sizeof(secret))) {
         iid_secret_error_code = -AETHER_ENODEV;
         clear_secret(secret, sizeof(secret));
-        return "RANDOM SOURCE FAILED";
+        return required ? "RANDOM SOURCE FAILED" : 0;
     }
     int64_t written = aether_syscall6(AETHER_SYS_AFS_WRITE,
         (uintptr_t)iid_secret_name, sizeof(iid_secret_name) - 1u,
@@ -81,9 +87,10 @@ static const char *provision_iid_secret(void) {
     uint8_t difference = 0;
     if (valid) for (size_t i = 0; i < sizeof(secret); ++i)
         difference |= secret[i] ^ verify[i];
+    *ready = valid && difference == 0;
     clear_secret(secret, sizeof(secret));
     clear_secret(verify, sizeof(verify));
-    return valid && difference == 0 ? 0 : "READBACK FAILED";
+    return *ready ? 0 : "READBACK FAILED";
 }
 static bool needs_iid_secret(void) {
     for (size_t i = 0; i < service_count; ++i)
@@ -307,15 +314,15 @@ int aether_main(int argc, char **argv, uint64_t parent) {
         print("AETHER SERVICE CONFIG INVALID\n"); return 2;
     }
     for (size_t i = 0; i < service_count; ++i) services[i].spec = specs[i];
-    bool provision_secret = needs_iid_secret();
-    const char *secret_error = provision_secret ? provision_iid_secret() : 0;
+    bool secret_ready = false;
+    const char *secret_error = provision_iid_secret(needs_iid_secret(), &secret_ready);
     if (secret_error) {
         char error_number[24];
         (void)number(error_number, iid_secret_error_code);
         print("AETHER IID SECRET "); print(secret_error); print(" ");
         print(error_number); print("\n"); return 5;
     }
-    if (provision_secret) print("AETHER IID SECRET READY\n");
+    if (secret_ready) print("AETHER IID SECRET READY\n");
     n = aether_syscall6(AETHER_SYS_AFS_READ, (uintptr_t)acl_name, sizeof(acl_name) - 1u,
                         0, (uintptr_t)config, sizeof(config), 0);
     if (n == -AETHER_ENOENT) n = 0;
