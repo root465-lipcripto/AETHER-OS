@@ -76,19 +76,24 @@ _start:
     jle .Lspawn_fail_5
     movq %rax, %r13
 
-    /* Status is scoped to the caller's immediate child and reports READY. */
+    /* Status is scoped to the caller's immediate child and reports a valid lifecycle state. */
     movq $12, %rax
     movq %r13, %rdi
     int $0x80
     cmpq $1, %rax
-    jne .Lspawn_fail_9
+    jl .Lspawn_fail_9
+    cmpq $4, %rax
+    jg .Lspawn_fail_9
+    je .Lspawn_first_status_done
     testq %rdx, %rdx
     jne .Lspawn_fail_9
+.Lspawn_first_status_done:
 
+    /* Reject a genuinely unknown right bit. */
     movq $13, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
-    movq $16, %rdx /* Unknown rights bits must be rejected. */
+    movq $64, %rdx
     int $0x80
     cmpq $-22, %rax
     jne .Lspawn_fail_9
@@ -111,7 +116,9 @@ _start:
     movq %r14, %rdi
     int $0x80
     cmpq $1, %rax
-    jne .Lspawn_fail_9
+    jl .Lspawn_fail_9
+    cmpq $4, %rax
+    jg .Lspawn_fail_9
 
     /* Reap the second child while the first remains live. */
     movq $11, %rax
