@@ -218,6 +218,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Send sequence-correct stateless RST replies for unmatched non-RST TCP segments; verify ACK, payload, SYN, FIN and reset-loop suppression with an independent IPv6 peer under BIOS and UEFI QEMU.
 - [x] Parse receive-side TCP urgent pointers and expose their bounded offset from unread stream data; verify out-of-order data and marker consumption in host and BIOS/UEFI QEMU tests.
 - [x] Send TCP urgent data through the user service, preserve its pointer across MSS segmentation and retransmission, and clear it when acknowledged; verify with host tests and an independent BIOS/UEFI QEMU peer.
+- [x] Deliver receive-side TCP urgent marker changes as bounded unsolicited IPC events and make TCP clients tolerate them between replies; verify event delivery in the independent BIOS/UEFI QEMU exchange.
 - Extend TCP with more options and conformance testing.
 - [x] Add bounded DHCPv6 Solicit, Request and Information-request builders plus strict Advertise/Reply parsing for DUID-LL, IA_NA/IAADDR, DNS and search options; cover valid and malformed messages with host tests.
 - [x] Connect DHCPv6 Solicit/Advertise/Request/Reply and Information-request/Reply to validated RA M/O policy, retry active exchanges, run DAD before exposing IA_NA addresses, merge DHCP DNS/search options into router IPC, and verify stateful and O-only exchanges under BIOS/UEFI QEMU.

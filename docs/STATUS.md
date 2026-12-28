@@ -818,3 +818,20 @@ clearance, and the transmitted URG flag and pointer. Host tests and
 `make tcp-qemu-test` passed under BIOS and UEFI. The receive API is poll-based;
 asynchronous urgent notifications remain unimplemented. Full TCP conformance
 and physical NIC behavior remain open.
+
+## 2026-12-28 — TCP urgent marker events
+
+Receive marker arrival or forward movement now queues an unsolicited
+four-byte IPC event for the connection owner. The TCP integration client
+records the event while waiting for normal replies and verifies the marker's
+offset in the independent out-of-order data exchange. The HTTP and DNS TCP
+clients also consume these events without mistaking them for command replies.
+The bounded polling query remains available. `make ipv6-tcp-test
+tcp-stream-test` passed, as did the urgent event receive/clear assertions in
+the independent TCP peer test under BIOS and UEFI QEMU with the EPYC-v4 model.
+HTTP GET integration also passed under both firmware modes. The DNS integration
+test was attempted twice and stopped in its BIOS run at the DNS-over-TCP
+fallback: its peer did not observe the expected SYN after the UDP truncation
+response, while the guest had already printed `AETHER DNS RESOLVE PASS`. DNS
+fallback is therefore not counted as verified in this run. No physical AMD
+hardware was tested.

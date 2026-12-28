@@ -12,7 +12,8 @@ struct tcp_slot {
     uint16_t local_port, peer_port;
     uint8_t local[16], peer[16], probe_hop[16];
     unsigned probes;
-    bool used;
+    bool used, urgent_event_pending, urgent_event_active;
+    uint16_t urgent_event_offset;
     struct aether_tcp_stream stream;
 };
 static struct tcp_slot slots[TCP_SLOTS];
@@ -49,6 +50,16 @@ static bool equal(const uint8_t *a, const uint8_t *b, size_t n) {
 }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)((uint16_t)p[0] << 8 | p[1]); }
 static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
+static void capture_urgent_state(struct tcp_slot *slot) {
+    uint16_t offset = 0;
+    bool active = aether_tcp_urgent_offset(&slot->stream, &offset);
+    if (active != slot->urgent_event_active ||
+        (active && offset != slot->urgent_event_offset)) {
+        slot->urgent_event_pending = true;
+        slot->urgent_event_active = active;
+        slot->urgent_event_offset = offset;
+    }
+}
 static uint8_t sequence_key[16];
 static bool have_sequence_key;
 static uint32_t sequence_counter;
@@ -130,6 +141,9 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         }
         cancel_resets(port);
         slot->owner = owner; slot->local_port = port; slot->used = true; slot->probes = 0;
+        slot->urgent_event_pending = false;
+        slot->urgent_event_active = false;
+        slot->urgent_event_offset = 0;
         reply[1] = AETHER_TCP_OK;
         return 2;
     }
@@ -152,6 +166,9 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         reply[1] = AETHER_TCP_OK;
         reply[2] = aether_tcp_urgent_offset(s, &offset) ? 1u : 0u;
         put16(reply + 3, offset);
+        slot->urgent_event_active = reply[2] != 0;
+        slot->urgent_event_offset = offset;
+        slot->urgent_event_pending = false;
         return 5;
     }
     if (op == AETHER_TCP_WRITE && size >= 2 && size <= 64) {
@@ -168,6 +185,7 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
     }
     if (op == AETHER_TCP_READ && size == 1) {
         size_t n = aether_tcp_read(s, reply + 2, 62);
+        capture_urgent_state(slot);
         reply[1] = n ? AETHER_TCP_OK : s->state == AETHER_TCP_FAILED ? AETHER_TCP_ERROR :
             s->state == AETHER_TCP_CLOSE_WAIT || s->state == AETHER_TCP_CLOSED ||
             s->state == AETHER_TCP_TIME_WAIT ? AETHER_TCP_EOF : AETHER_TCP_EMPTY;
@@ -185,9 +203,18 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
     }
     return 2;
 }
+static void flush_urgent_event(struct tcp_slot *slot) {
+    if (!slot->used || !slot->owner || !slot->urgent_event_pending) return;
+    uint8_t message[4] = {AETHER_TCP_URGENT_EVENT, slot->urgent_event_active ? 1u : 0u,
+                          (uint8_t)(slot->urgent_event_offset >> 8), (uint8_t)slot->urgent_event_offset};
+    int64_t sent = aether_call3(AETHER_SYS_IPC_SEND, slot->owner,
+                                (uintptr_t)message, sizeof(message));
+    if (sent != -AETHER_EAGAIN) slot->urgent_event_pending = false;
+}
 size_t aether_tcp_service_tick(const struct aether_router_state *routers,
     const struct aether_slaac *slaac, struct aether_neighbor_cache *cache,
     const uint8_t mac[6], const uint8_t local[16], uint64_t now, uint8_t *frame, size_t capacity) {
+    for (unsigned i = 0; i < TCP_SLOTS; ++i) flush_urgent_event(&slots[i]);
     for (unsigned i = 0; i < TCP_RESET_SLOTS; ++i) {
         struct reset_entry *r = &resets[i];
         if (!r->used) continue;
@@ -365,6 +392,7 @@ void aether_tcp_service_input(const struct aether_tcp_segment *p,
         } else if (slot->peer_port != p->source_port || !equal(slot->local, p->destination, 16) ||
                    !equal(slot->peer, p->source, 16)) continue;
         aether_tcp_input(&slot->stream, p, now);
+        capture_urgent_state(slot);
         return;
     }
     if (p->flags & AETHER_TCP_RST) return;

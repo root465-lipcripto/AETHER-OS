@@ -5,13 +5,23 @@
 
 static uint64_t service;
 static uint8_t message[64], reply[64];
+static bool urgent_event_seen;
+static uint16_t urgent_event_offset;
 static void put16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8); p[1] = (uint8_t)n; }
 static int exchange(size_t size, uint8_t op) {
     uint64_t sender = 0;
     if (aether_call3(AETHER_SYS_IPC_SEND, service, (uintptr_t)message, size) != (int64_t)size) return -1;
-    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)reply, sizeof(reply),
-                            (uintptr_t)&sender);
-    return sender == service && n >= 2 && reply[0] == op ? (int)n : -1;
+    for (;;) {
+        int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)reply, sizeof(reply),
+                                (uintptr_t)&sender);
+        if (sender != service || n < 2) return -1;
+        if (n == 4 && reply[0] == AETHER_TCP_URGENT_EVENT) {
+            urgent_event_seen = reply[1] != 0;
+            urgent_event_offset = (uint16_t)((uint16_t)reply[2] << 8 | reply[3]);
+            continue;
+        }
+        return reply[0] == op ? (int)n : -1;
+    }
 }
 static bool ok(size_t size, uint8_t op) { return exchange(size, op) == 2 && reply[1] == AETHER_TCP_OK; }
 static bool wait_state(enum aether_tcp_state state) {
@@ -60,6 +70,22 @@ static bool urgent_offset(bool pending, unsigned expected) {
     return n == 5 && reply[1] == AETHER_TCP_OK && reply[2] == (pending ? 1 : 0) &&
            (((unsigned)reply[3] << 8) | reply[4]) == expected;
 }
+static bool wait_urgent_clear(void) {
+    if (!urgent_event_seen && urgent_event_offset == 0) return true;
+    uint64_t start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    do {
+        uint64_t sender = 0;
+        int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_FROM, (uintptr_t)reply, sizeof(reply),
+                                (uintptr_t)&sender);
+        if (n == 4 && sender == service && reply[0] == AETHER_TCP_URGENT_EVENT) {
+            urgent_event_seen = reply[1] != 0;
+            urgent_event_offset = (uint16_t)((uint16_t)reply[2] << 8 | reply[3]);
+            if (!urgent_event_seen) return urgent_event_offset == 0;
+        } else if (n != -AETHER_EAGAIN) return false;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - start < 1000);
+    return false;
+}
 int aether_main(void) {
     uint64_t sender = 0;
     if (aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)&service, 8,
@@ -87,7 +113,9 @@ int aether_main(void) {
         if (urgent_offset(true, 3)) break;
         (void)aether_call0(AETHER_SYS_YIELD);
     } while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - urgent_start < 1000);
-    if (!urgent_offset(true, 3) || !read_text("world", 5) || !urgent_offset(false, 0)) return 1;
+    if (!urgent_offset(true, 3) || !urgent_event_seen || urgent_event_offset != 3 ||
+        !read_text("world", 5) || !wait_urgent_clear() ||
+        !urgent_offset(false, 0)) return 1;
     message[0] = AETHER_TCP_CLOSE;
     if (!ok(1, AETHER_TCP_CLOSE_RESULT) || !wait_state(AETHER_TCP_TIME_WAIT)) return 1;
     message[0] = AETHER_TCP_RELEASE;

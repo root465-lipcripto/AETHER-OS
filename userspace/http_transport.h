@@ -8,7 +8,8 @@
 struct http_transport {
     uint64_t service, start, timeout;
     uint8_t message[64], reply[64];
-    bool pending, opened;
+    bool pending, opened, urgent_pending;
+    uint16_t urgent_offset;
 };
 static inline uint64_t clock_ticks(void) { return (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS); }
 static inline bool expired(const struct http_transport *t) { return clock_ticks() - t->start >= t->timeout; }
@@ -20,6 +21,11 @@ static inline int receive_reply(struct http_transport *t, uint8_t operation) {
                                 sizeof(t->reply), (uintptr_t)&sender);
         if (n >= 0) {
             if (sender != t->service) return -1;
+            if (n == 4 && t->reply[0] == AETHER_TCP_URGENT_EVENT) {
+                t->urgent_pending = t->reply[1] != 0;
+                t->urgent_offset = (uint16_t)((uint16_t)t->reply[2] << 8 | t->reply[3]);
+                continue;
+            }
             t->pending = false;
             return n >= 2 && (!operation || t->reply[0] == operation) ? (int)n : -1;
         }

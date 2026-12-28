@@ -525,11 +525,15 @@ out-of-order data, and exposes the `AETHER_TCP_URGENT` query to report its
 offset from the first unread byte. Its five-byte result contains operation,
 status, pending flag and big-endian 16-bit offset; the offset can point ahead
 of contiguous buffered data but stays inside the bounded receive window.
-Applications can poll this boundary as they consume data. Asynchronous urgent
-notifications are not implemented. `AETHER_TCP_WRITE_URGENT` appends urgent
-bytes and marks the end of the accepted data; the stream adjusts the pointer
-for each segment and retransmission, then clears it when acknowledged. URG
-support remains partial because receive notifications are poll-based.
+Applications can poll this boundary as they consume data. When the marker
+arrives, advances, or is consumed, the service also sends an unsolicited
+four-byte IPC event `[AETHER_TCP_URGENT_EVENT, pending, offset_be16]`; clients
+must accept this event between ordinary replies. `pending=0` reports that the
+application read past the marker. `AETHER_TCP_WRITE_URGENT` appends urgent bytes
+and marks the end of the accepted data; the stream adjusts the pointer for
+each segment and retransmission, then clears it when acknowledged. Urgent data
+is still exposed in the normal ordered byte stream, so this is not a separate
+out-of-band receive channel.
 An unmatched tuple now receives a sequence-correct stateless RST unless the
 incoming segment is itself a reset. The service generates initial sequence
 numbers internally and returns `AETHER_TCP_NO_ENTROPY` if its key cannot be
@@ -548,9 +552,10 @@ receiver's gap report and sends selective acknowledgements during bulk loss
 recovery. The independent peer also verifies the ACK and non-ACK stateless RST
 sequence rules, payload/SYN/FIN sequence-space accounting, and reset-loop
 suppression for segments sent to closed tuples under both firmware paths. Its
-urgent-data exchange checks that the application sees the marker three bytes
-past the first unread byte after out-of-order data is assembled and that the
-marker clears after the application reads past the boundary. Host tests also
+urgent-data exchange checks that the application receives an asynchronous
+marker event three bytes past the first unread byte after out-of-order data is
+assembled and an inactive event after the application reads past the boundary.
+Host tests also
 check offset movement as the read cursor advances, urgent send offsets across
 MSS segmentation, retransmission and acknowledgement. The passive QEMU exchange
 checks the outgoing URG flag and pointer from the independent peer.

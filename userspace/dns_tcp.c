@@ -8,6 +8,8 @@ struct tcp_dns {
     uint8_t message[64], reply[64];
     uint8_t pending[62];
     size_t pending_start, pending_length;
+    bool urgent_pending;
+    uint16_t urgent_offset;
 };
 /* AEX tasks have one execution thread. This workspace is shared by calls
    within the task and makes the TCP resolver non-reentrant. */
@@ -16,9 +18,17 @@ static int exchange(struct tcp_dns *t, size_t length, uint8_t operation) {
     uint64_t sender = 0;
     if (aether_call3(AETHER_SYS_IPC_SEND, t->service, (uintptr_t)t->message, length) != (int64_t)length)
         return -1;
-    int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)t->reply,
-                            sizeof(t->reply), (uintptr_t)&sender);
-    return sender == t->service && n >= 2 && t->reply[0] == operation ? (int)n : -1;
+    for (;;) {
+        int64_t n = aether_call3(AETHER_SYS_IPC_RECEIVE_BLOCKING_FROM, (uintptr_t)t->reply,
+                                sizeof(t->reply), (uintptr_t)&sender);
+        if (sender != t->service || n < 2) return -1;
+        if (n == 4 && t->reply[0] == AETHER_TCP_URGENT_EVENT) {
+            t->urgent_pending = t->reply[1] != 0;
+            t->urgent_offset = (uint16_t)((uint16_t)t->reply[2] << 8 | t->reply[3]);
+            continue;
+        }
+        return t->reply[0] == operation ? (int)n : -1;
+    }
 }
 static bool command(struct tcp_dns *t, uint8_t op, uint8_t result) {
     t->message[0] = op;
