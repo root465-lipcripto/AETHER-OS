@@ -860,7 +860,9 @@ new SACKs below it and its release. Limited Transmit sends at most one MSS
 for each of the first two duplicate ACKs, within the peer window and
 `cwnd + 2 MSS`; it requires new SACK information when SACK is active and does
 not change `cwnd`. Fast-recovery `ssthresh` excludes its sent bytes. Host tests
-cover both sends and the threshold calculation. Other recovery-after-RTO
+cover SACK and non-SACK sends, queued ACKs and partial acknowledgements. The
+independent BIOS/UEFI QEMU peer verifies both Limited Transmit sends followed
+by retransmission on the third duplicate ACK. Other recovery-after-RTO
 details and broader conformance remain open. DSACK receive reporting has host
 coverage, and the independent QEMU peer asserts both out-of-order and
 cumulatively acknowledged cases.

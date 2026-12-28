@@ -905,14 +905,61 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
         raise RuntimeError("missing bulk TCP connection")
     base = (syn[2] + 1) & 0xffffffff
     remote = 50000
-    send(8080, 40200, remote, base, 0x52, mss=100, sack_permitted=True, scale=4, window=100)
+    send(8080, 40200, remote, base, 0x52, mss=50, sack_permitted=True, scale=0, window=50)
+    first = until(data=True)
+    if first[:2] != (40200, 8080) or first[2] != base or len(first[5]) != 50:
+        raise RuntimeError("bulk TCP did not respect its initial one-MSS window")
+    # Open a two-MSS receiver window. The sender fills it; the first of those
+    # packets is lost while the second is retained to produce a duplicate ACK.
+    send(8080, 40200, remote + 1, base + 50, 0x10, window=100)
+    staged = []
+    staged_length = 0
+    while staged_length < 100:
+        packet = until(data=True)
+        if packet[:2] != (40200, 8080) or not packet[5] or len(packet[5]) > 50 or \
+                packet[2] != base + 50 + staged_length:
+            raise RuntimeError(f"bulk TCP did not fill the two-MSS test window: "
+                               f"{(packet[2], len(packet[5]))} after {staged_length} bytes")
+        staged.append(packet)
+        staged_length += len(packet[5])
+    sacked_start = base + 50 + len(staged[0][5])
+    initial_end = base + 50 + staged_length
+    # Grow the advertised window only with each duplicate ACK. This leaves no
+    # normal send room and makes both new segments observable as Limited Transmit.
+    send(8080, 40200, remote + 1, base + 50, 0x10,
+         sacks=[(sacked_start, initial_end)], window=staged_length + 50)
+    limited_first = until(data=True)
+    if limited_first[:2] != (40200, 8080) or limited_first[2] != initial_end or \
+            len(limited_first[5]) != 50 or limited_first[5] != \
+            bytes(i % 251 for i in range(initial_end - base, initial_end - base + 50)):
+        raise RuntimeError(f"first duplicate ACK did not trigger Limited Transmit: "
+                           f"seq={limited_first[2]} length={len(limited_first[5])} "
+                           f"expected={initial_end} staged={[(p[2], len(p[5])) for p in staged]}")
+    send(8080, 40200, remote + 1, base + 50, 0x10,
+         sacks=[(sacked_start, initial_end + 50)], window=staged_length + 100)
+    limited_second = until(data=True)
+    if limited_second[:2] != (40200, 8080) or limited_second[2] != initial_end + 50 or \
+            len(limited_second[5]) != 50 or limited_second[5] != \
+            bytes(i % 251 for i in range(initial_end - base + 50, initial_end - base + 100)):
+        raise RuntimeError(f"second duplicate ACK did not trigger Limited Transmit: "
+                           f"seq={limited_second[2]} length={len(limited_second[5])} "
+                           f"expected={initial_end + 50} staged={[(p[2], len(p[5])) for p in staged]}")
+    send(8080, 40200, remote + 1, base + 50, 0x10,
+         sacks=[(sacked_start, initial_end + 100)], window=staged_length + 150)
+    fast_retransmit = until(data=True)
+    if fast_retransmit[:2] != (40200, 8080) or fast_retransmit[2] != base + 50 or \
+            fast_retransmit[5] != staged[0][5]:
+        raise RuntimeError("third duplicate ACK did not retransmit the missing first segment")
+    covered = base + 150 + staged_length
+    send(8080, 40200, remote + 1, covered, 0x50, window=staged_length + 150)
     received = bytearray(1500)
-    contiguous = 0
-    dropped = None
-    duplicate_acks = 0
-    repaired = False
-    saw_selective_ack = False
-    ecn_marked = False
+    received[:covered - base] = b"\x01" * (covered - base)
+    contiguous = covered - base
+    dropped = 50
+    duplicate_acks = 3
+    repaired = True
+    saw_selective_ack = True
+    ecn_marked = True
     saw_cwr = False
     for _ in range(512):
         src, dst, seq, ack, flags, data = receive()
@@ -1405,7 +1452,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if tcp:
                 test_tcp_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER TCP CLIENT PASS", 10)
-                print(f"IPv6 TCP active/passive connections, ECN, retransmission, close and closed-port resets passed under QEMU {firmware.upper()}")
+                print(f"IPv6 TCP, Limited Transmit, ECN, retransmission and close passed under QEMU {firmware.upper()}")
                 return
             if dns:
                 test_dns_transport(connection, process, selector, serial)
