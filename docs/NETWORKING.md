@@ -24,8 +24,8 @@ present. `make dhcp4-test` covers these cases and malformed input. The
 codec and the raw VirtIO-net interface. After an ACK it runs three ARP address
 probes, waits two seconds, and sends an ARP announcement before reporting the
 lease ready. A detected conflict sends DHCPDECLINE and starts a new discovery
-after a ten-second cooldown. Normal IPv4 routing and UDP endpoints remain open;
-no DHCPv4 QEMU interoperability claim is made yet.
+after a ten-second cooldown. IPv4 route selection and UDP endpoints are
+implemented; DHCPv4 QEMU interoperability is not verified yet.
 `make dhcp4-qemu-test` scripts the Discover/Offer/Request/Ack exchange and T1
 renewal in BIOS and UEFI QEMU. DHCP message behavior follows
 [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
@@ -35,9 +35,14 @@ on-link neighbors, an on-link DHCP gateway, and destinations without a route.
 `kernel/ipv4_neighbor.c` adds a bounded eight-entry ARP neighbor cache with
 validated learning, 30-second reachability aging, and three one-second probes
 for pending resolutions. `ipv6-control` feeds validated ARP observations into
-the cache after DAD. There is not yet an IPv4 application endpoint that queues
-resolution requests or sends routed datagrams, so active neighbor resolution
-from user UDP remains open.
+the cache after DAD. Ring 3 IPv4 UDP endpoints support bind, close, bounded FIFO
+receive, local delivery, and sends up to 40 bytes. Routed sends select an
+on-link neighbor or DHCP gateway, start ARP resolution when needed, and return
+a pending status for caller retry; exhausted resolution returns timeout.
+The IPC operations and big-endian layouts are defined in
+`userspace/include/ipv4_udp_protocol.h`; datagrams are limited to 40 payload
+bytes per request and receive queue entry. QEMU end-to-end coverage for the
+IPv4 endpoint is still open.
 
 ## IPv6 control service
 

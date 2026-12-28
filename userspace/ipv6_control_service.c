@@ -11,6 +11,8 @@
 #include "ipv4_arp.h"
 #include "ipv4_acd.h"
 #include "ipv4_neighbor.h"
+#include "ipv4_route.h"
+#include "ipv4_udp_endpoint.h"
 #include "udp_endpoint.h"
 #include "dhcp6.h"
 #include "dhcp4.h"
@@ -228,6 +230,7 @@ int aether_main(void) {
     uint64_t router_last = 0;
     struct aether_neighbor_cache cache = {0};
     static struct aether_udp_endpoints endpoints;
+    static struct aether_ipv4_udp_endpoints endpoints4;
     static struct aether_udp_outgoing udp;
     struct aether_neighbor_request request;
     uint8_t message[64];
@@ -341,6 +344,11 @@ int aether_main(void) {
                 now = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
                 aether_router_expire(&routers, now);
                 aether_slaac_tick(&slaac, now);
+                for (unsigned i = 0; i < AETHER_IPV4_UDP_ENDPOINTS; ++i) {
+                    uint64_t owner = endpoints4.slots[i].owner;
+                    if (owner && aether_call1(AETHER_SYS_IPC_PEER_ALIVE, owner) != 1)
+                        (void)aether_ipv4_udp_close(&endpoints4, owner);
+                }
                 response.neighbor = (struct aether_neighbor_result){.operation = AETHER_NEIGHBOR_RESULT};
                 response_size = sizeof(response.neighbor);
                 responding = true;
@@ -351,11 +359,85 @@ int aether_main(void) {
                     request.operation = message[0];
                     for (unsigned i = 0; i < 16; ++i) request.address[i] = message[i + 1];
                 }
+                bool ipv4_send = received >= 1 && message[0] == AETHER_IPV4_UDP_SEND;
+                bool ipv4_command = received >= 1 && message[0] >= AETHER_IPV4_UDP_BIND &&
+                    message[0] <= AETHER_IPV4_UDP_RECV;
+                if (received >= 1 && message[0] == AETHER_IPV4_UDP_BIND) {
+                    response.bytes[0] = AETHER_IPV4_UDP_BIND_RESULT;
+                    response.bytes[1] = AETHER_UDP_INVALID;
+                    if (received == 3 && aether_call1(AETHER_SYS_IPC_PEER_ALIVE, requester) == 1)
+                        response.bytes[1] = (uint8_t)aether_ipv4_udp_bind(&endpoints4, requester,
+                            (uint16_t)((uint16_t)message[1] << 8 | message[2]));
+                    response_size = 2;
+                } else if (received == 1 && message[0] == AETHER_IPV4_UDP_CLOSE) {
+                    response.bytes[0] = AETHER_IPV4_UDP_CLOSE_RESULT;
+                    response.bytes[1] = (uint8_t)aether_ipv4_udp_close(&endpoints4, requester);
+                    response_size = 2;
+                } else if (received == 1 && message[0] == AETHER_IPV4_UDP_RECV) {
+                    struct aether_ipv4_udp_received packet;
+                    response.bytes[0] = AETHER_IPV4_UDP_RECV_RESULT;
+                    response.bytes[1] = aether_ipv4_udp_port(&endpoints4, requester)
+                        ? AETHER_UDP_EMPTY : AETHER_UDP_INVALID;
+                    response_size = 2;
+                    if (aether_ipv4_udp_receive(&endpoints4, requester, &packet)) {
+                        response.bytes[1] = AETHER_UDP_OK;
+                        for (unsigned i = 0; i < 4; ++i) response.bytes[2 + i] = packet.source[i];
+                        response.bytes[6] = (uint8_t)(packet.source_port >> 8);
+                        response.bytes[7] = (uint8_t)packet.source_port;
+                        response.bytes[8] = (uint8_t)(packet.destination_port >> 8);
+                        response.bytes[9] = (uint8_t)packet.destination_port;
+                        response.bytes[10] = (uint8_t)(packet.length >> 8);
+                        response.bytes[11] = (uint8_t)packet.length;
+                        for (unsigned i = 0; i < packet.length; ++i) response.bytes[12 + i] = packet.data[i];
+                        response_size = 12 + packet.length;
+                    }
+                } else if (ipv4_send) {
+                    response.bytes[0] = AETHER_IPV4_UDP_SEND_RESULT;
+                    response.bytes[1] = AETHER_UDP_INVALID;
+                    response_size = 2;
+                    uint16_t source_port = aether_ipv4_udp_port(&endpoints4, requester);
+                    if (received >= 7 && received <= 7 + AETHER_IPV4_UDP_PAYLOAD_MAX &&
+                        source_port && message[5] + message[6] != 0 &&
+                        dhcp4.phase == AETHER_DHCP4_BOUND && ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE) {
+                        uint8_t source_ip[4], next_hop[4], peer_mac[6];
+                        enum aether_ipv4_route_status route = aether_ipv4_route_select(
+                            &dhcp4.config, message + 1, source_ip, next_hop);
+                        uint16_t destination_port = (uint16_t)((uint16_t)message[5] << 8 | message[6]);
+                        size_t payload_length = (size_t)received - 7;
+                        if (route == AETHER_IPV4_ROUTE_LOCAL) {
+                            struct aether_ipv4_udp_packet packet = {.source_port = source_port,
+                                .destination_port = destination_port, .payload = message + 7,
+                                .length = payload_length};
+                            for (unsigned i = 0; i < 4; ++i) {
+                                packet.source[i] = source_ip[i]; packet.destination[i] = message[1 + i];
+                            }
+                            aether_ipv4_udp_deliver(&endpoints4, &packet);
+                            response.bytes[1] = AETHER_UDP_OK;
+                        } else if (route == AETHER_IPV4_ROUTE_ON_LINK || route == AETHER_IPV4_ROUTE_GATEWAY) {
+                            if (aether_ipv4_neighbor_lookup(&ipv4_neighbors, next_hop, now, peer_mac)) {
+                                size_t frame_size = aether_ipv4_udp_frame(mac, peer_mac, source_ip,
+                                    message + 1, source_port, destination_port, 64, message + 7,
+                                    payload_length, outgoing, sizeof(outgoing));
+                                response.bytes[1] = frame_size && aether_call2(AETHER_SYS_NET_FRAME_SEND,
+                                    (uintptr_t)outgoing, frame_size) == (int64_t)frame_size
+                                    ? AETHER_UDP_OK : AETHER_UDP_IO_ERROR;
+                            } else if (aether_ipv4_neighbor_failed(&ipv4_neighbors, next_hop)) {
+                                response.bytes[1] = AETHER_UDP_TIMEOUT;
+                            } else if (aether_ipv4_neighbor_resolve(&ipv4_neighbors, next_hop, now)) {
+                                response.bytes[1] = AETHER_IPV4_UDP_NEIGHBOR_PENDING;
+                            } else response.bytes[1] = AETHER_UDP_NO_ROUTE;
+                        } else if (route == AETHER_IPV4_ROUTE_NO_ROUTE) {
+                            response.bytes[1] = AETHER_UDP_NO_ROUTE;
+                        }
+                    }
+                }
                 bool dispatch_udp = false;
                 bool extended_udp = received > 0 && message[0] >= AETHER_UDP_BEGIN &&
                     message[0] <= AETHER_UDP_CANCEL && (message[0] & 1u);
                 /* Requests have odd operation numbers in the extended protocol. */
-                if (extended_udp) {
+                if (ipv4_command) {
+                    /* IPv4 command response was prepared above. */
+                } else if (extended_udp) {
                     response_size = aether_udp_command(&endpoints, requester, message, (size_t)received,
                                                        now, response.bytes, &udp, &dispatch_udp);
                 } else if (received > 0 && (message[0] == AETHER_UDP_BIND || message[0] == AETHER_UDP_CLOSE ||
@@ -400,7 +482,9 @@ int aether_main(void) {
                         }
                     }
                 }
-                else if (extended_udp || (received > 0 && (message[0] == AETHER_UDP_BIND ||
+                else if (ipv4_command) {
+                    /* IPv4 command response was prepared above. */
+                } else if (extended_udp || (received > 0 && (message[0] == AETHER_UDP_BIND ||
                          message[0] == AETHER_UDP_CLOSE || message[0] == AETHER_UDP_SEND))) {
                     /* The UDP command already produced its response. */
                 } else if (received > 0 && message[0] >= AETHER_TCP_OPEN &&
@@ -544,6 +628,13 @@ int aether_main(void) {
                         aether_write("AETHER DHCP4 LEASE RENEWED\n", 27);
                     }
                 }
+            } else if (ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE && dhcp4.phase == AETHER_DHCP4_BOUND &&
+                       ipv4_udp_packet.destination_port != 67 && ipv4_udp_packet.destination_port != 68 &&
+                       ipv4_udp_packet.destination[0] == dhcp4.config.address[0] &&
+                       ipv4_udp_packet.destination[1] == dhcp4.config.address[1] &&
+                       ipv4_udp_packet.destination[2] == dhcp4.config.address[2] &&
+                       ipv4_udp_packet.destination[3] == dhcp4.config.address[3]) {
+                aether_ipv4_udp_deliver(&endpoints4, &ipv4_udp_packet);
             }
             continue;
         }

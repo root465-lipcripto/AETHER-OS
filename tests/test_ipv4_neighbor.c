@@ -29,7 +29,10 @@ int main(void) {
     }
     CHECK(aether_ipv4_neighbor_poll(&cache, 300, local_mac, local_ip, frame, sizeof(frame)) == 0);
     CHECK(cache.entries[0].state == AETHER_IPV4_NEIGHBOR_FAILED);
+    CHECK(aether_ipv4_neighbor_failed(&cache, peer_ip));
     CHECK(!aether_ipv4_neighbor_lookup(&cache, peer_ip, 300, result_mac));
+    CHECK(aether_ipv4_neighbor_resolve(&cache, peer_ip, 301));
+    CHECK(!aether_ipv4_neighbor_failed(&cache, peer_ip));
 
     struct aether_arp_packet learned = {.operation = AETHER_ARP_REPLY};
     memcpy(learned.sender_mac, peer_mac, sizeof(peer_mac));

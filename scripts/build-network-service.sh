@@ -11,7 +11,8 @@ AETHER_AEX_STACK_PAGES=8 "$ROOT/scripts/build-aex-c.sh" \
     "$ROOT/kernel/ipv6_neighbor.c" "$ROOT/kernel/ipv6_router.c" "$ROOT/kernel/ipv6_slaac.c" \
     "$ROOT/kernel/ipv4_arp.c" "$ROOT/kernel/ipv4_udp.c" \
     "$ROOT/userspace/ipv4_acd.c" "$ROOT/kernel/ipv4_neighbor.c" \
-    "$ROOT/kernel/ipv4_route.c" "$ROOT/userspace/dhcp4.c" "$ROOT/userspace/dhcp6.c" "$ROOT/userspace/ipv6_reassembly.c" \
+    "$ROOT/kernel/ipv4_route.c" "$ROOT/userspace/ipv4_udp_endpoint.c" \
+    "$ROOT/userspace/dhcp4.c" "$ROOT/userspace/dhcp6.c" "$ROOT/userspace/ipv6_reassembly.c" \
     "$ROOT/userspace/slaac_iid.c" "$ROOT/userspace/sha256.c" \
     "$ROOT/kernel/ipv6_route.c" "$ROOT/kernel/ipv6_udp.c" "$ROOT/kernel/ipv6_tcp.c" \
     "$ROOT/userspace/udp_endpoint.c" "$ROOT/userspace/tcp_stream.c" "$ROOT/userspace/tcp_service.c" \

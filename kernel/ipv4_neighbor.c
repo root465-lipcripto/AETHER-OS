@@ -71,6 +71,17 @@ bool aether_ipv4_neighbor_resolve(struct aether_ipv4_neighbor_cache *cache,
     return true;
 }
 
+bool aether_ipv4_neighbor_failed(const struct aether_ipv4_neighbor_cache *cache,
+                                 const uint8_t address[4]) {
+    if (!cache || !address || !valid_ipv4(address)) return false;
+    for (unsigned i = 0; i < AETHER_IPV4_NEIGHBOR_CACHE_SIZE; ++i) {
+        const struct aether_ipv4_neighbor_entry *entry = &cache->entries[i];
+        if (entry->valid && equal(entry->address, address, 4))
+            return entry->state == AETHER_IPV4_NEIGHBOR_FAILED;
+    }
+    return false;
+}
+
 void aether_ipv4_neighbor_learn(struct aether_ipv4_neighbor_cache *cache,
                                 const struct aether_arp_packet *packet, uint64_t now) {
     if (!cache || !packet || (packet->operation != AETHER_ARP_REQUEST &&

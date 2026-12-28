@@ -1,0 +1,19 @@
+#ifndef AETHER_IPV4_UDP_PROTOCOL_H
+#define AETHER_IPV4_UDP_PROTOCOL_H
+#include <stdint.h>
+#include "udp_protocol.h"
+
+#define AETHER_IPV4_UDP_BIND 41u
+#define AETHER_IPV4_UDP_BIND_RESULT 42u
+#define AETHER_IPV4_UDP_CLOSE 43u
+#define AETHER_IPV4_UDP_CLOSE_RESULT 44u
+#define AETHER_IPV4_UDP_SEND 45u
+#define AETHER_IPV4_UDP_SEND_RESULT 46u
+#define AETHER_IPV4_UDP_RECV 47u
+#define AETHER_IPV4_UDP_RECV_RESULT 48u
+#define AETHER_IPV4_UDP_NEIGHBOR_PENDING 10u
+#define AETHER_IPV4_UDP_PAYLOAD_MAX AETHER_UDP_PAYLOAD_MAX
+#define AETHER_IPV4_UDP_RX_CAPACITY AETHER_UDP_RX_QUEUE_CAPACITY
+
+/* Integers are big endian. Send is op + IPv4 + destination port + payload. */
+#endif

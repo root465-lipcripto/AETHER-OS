@@ -35,6 +35,8 @@ bool aether_ipv4_neighbor_lookup(struct aether_ipv4_neighbor_cache *cache,
                                  const uint8_t address[4], uint64_t now, uint8_t mac[6]);
 bool aether_ipv4_neighbor_resolve(struct aether_ipv4_neighbor_cache *cache,
                                   const uint8_t address[4], uint64_t now);
+bool aether_ipv4_neighbor_failed(const struct aether_ipv4_neighbor_cache *cache,
+                                 const uint8_t address[4]);
 void aether_ipv4_neighbor_learn(struct aether_ipv4_neighbor_cache *cache,
                                 const struct aether_arp_packet *packet, uint64_t now);
 /* Emits at most one due broadcast ARP request. Exhausted entries become FAILED. */
