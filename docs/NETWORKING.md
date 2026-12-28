@@ -510,7 +510,8 @@ of previously unsent data on each of the first two duplicate ACKs, bounded by
 the receiver window and `cwnd + 2 MSS`, without changing `cwnd`. With SACK,
 the ACK must add new SACK information. Those bytes are excluded from the
 fast-recovery `ssthresh` calculation. Host tests cover the two sends, their
-window bound and the resulting loss threshold. If an RTO interrupts
+window bound, queued duplicate ACKs, SACK gating, and partial ACK accounting.
+If an RTO interrupts
 SACK recovery, AETHER retains the recovery point and does not enter a new
 recovery phase until a cumulative ACK reaches it; the host test covers fresh
 SACK information arriving below that boundary. See

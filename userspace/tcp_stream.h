@@ -39,9 +39,10 @@ struct aether_tcp_stream {
     uint16_t reorder_head, reorder_count;
     uint32_t fin_sequence;
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries, peer_window_scale;
+    uint8_t limited_transmit_pending;
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent, window_scaling;
-    bool rto_recovery_pending, limited_transmit_pending;
+    bool rto_recovery_pending;
     bool timestamps, have_ts_sent, dsack_pending;
     bool ecn, ecn_echo, ecn_reduced, cwr_pending, urgent_valid, urgent_send_valid;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];

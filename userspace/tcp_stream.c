@@ -346,18 +346,20 @@ static void duplicate_ack(struct aether_tcp_stream *s, bool new_sack) {
     bool first_lost = s->peer_sack && segment_sack_lost(s, &s->segments[0]);
     if (!s->fast_recovery && !s->rto_recovery_pending && !first_lost &&
         s->duplicate_acks <= 2 && (!s->peer_sack || new_sack) &&
-        s->tx_offset < s->tx_length && s->tx_offset < s->peer_window &&
-        s->sent_count < AETHER_TCP_MAX_FLIGHT) {
+        s->limited_transmit_pending < 2) {
         uint32_t mss = s->peer_mss;
         if (s->peer_sack) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 36u);
         else if (s->timestamps) mss = minimum(mss, AETHER_TCP_IPV6_MSS - 12u);
         uint32_t limit = s->cwnd + 2u * mss;
-        if (s->tx_offset < limit && s->tx_offset < s->peer_window && mss)
-            s->limited_transmit_pending = true;
+        uint32_t reserved = (uint32_t)s->limited_transmit_pending * mss;
+        if (mss && (uint32_t)s->sent_count + s->limited_transmit_pending < AETHER_TCP_MAX_FLIGHT &&
+            s->tx_offset + reserved < s->tx_length && s->tx_offset + reserved < s->peer_window &&
+            s->tx_offset + reserved < limit)
+            ++s->limited_transmit_pending;
     }
     if (!s->fast_recovery && !s->rto_recovery_pending &&
         (s->duplicate_acks >= TCP_DUP_THRESH || first_lost)) {
-        s->limited_transmit_pending = false;
+        s->limited_transmit_pending = 0;
         congestion_loss(s, true);
         s->cwnd = s->peer_sack ? s->ssthresh :
             minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
@@ -892,7 +894,7 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 if (s->fast_recovery && s->peer_sack) s->pipe += count;
                 if (limited) {
                     s->limited_transmit_bytes += count;
-                    s->limited_transmit_pending = false;
+                    --s->limited_transmit_pending;
                 }
             }
         }

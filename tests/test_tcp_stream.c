@@ -349,6 +349,31 @@ static void test_limited_transmit(void) {
     s.cwnd = 16; s.peer_sack = true;
     assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
     for (unsigned i = 0; i < 4; ++i) assert(aether_tcp_poll(&s, 2 + i, &out));
+    p = input(1000, 101, AETHER_TCP_ACK, 0); p.sack_count = 1;
+    p.sacks[0] = (struct aether_tcp_sack){105, 106};
+    aether_tcp_input(&s, &p, 6);
+    p.sacks[0] = (struct aether_tcp_sack){109, 110};
+    aether_tcp_input(&s, &p, 7);
+    assert(s.duplicate_acks == 2 && s.limited_transmit_pending == 2 && !s.fast_recovery);
+    assert(aether_tcp_poll(&s, 7, &out) && out.sequence == 117 && out.length == 4 &&
+           s.limited_transmit_pending == 1);
+    assert(aether_tcp_poll(&s, 7, &out) && out.sequence == 121 && out.length == 4 &&
+           !s.limited_transmit_pending && s.tx_offset == 24 && s.cwnd == 16);
+
+    established(&s, 1000);
+    s.cwnd = 16;
+    assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
+    for (unsigned i = 0; i < 4; ++i) assert(aether_tcp_poll(&s, 2 + i, &out));
+    p = input(1000, 101, AETHER_TCP_ACK, 0);
+    aether_tcp_input(&s, &p, 6); aether_tcp_input(&s, &p, 7);
+    assert(!s.peer_sack && s.duplicate_acks == 2 && s.limited_transmit_pending == 2);
+    assert(aether_tcp_poll(&s, 7, &out) && out.length == 4 && s.limited_transmit_pending == 1);
+    assert(aether_tcp_poll(&s, 7, &out) && out.length == 4 && !s.limited_transmit_pending && s.cwnd == 16);
+
+    established(&s, 1000);
+    s.cwnd = 16; s.peer_sack = true;
+    assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
+    for (unsigned i = 0; i < 4; ++i) assert(aether_tcp_poll(&s, 2 + i, &out));
     p = input(1000, 101, AETHER_TCP_ACK, 0);
     aether_tcp_input(&s, &p, 6);
     assert(s.duplicate_acks == 1 && !s.limited_transmit_pending);
