@@ -23,7 +23,8 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->cwnd = 2u * AETHER_TCP_IPV6_MSS; s->ssthresh = AETHER_TCP_TX_CAPACITY;
     s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
     s->fast_recovery = s->retransmit = s->have_sent_data = false;
-    s->peer_sack = s->have_recent = false; s->recent_received = 0;
+    s->peer_sack = s->have_recent = s->dsack_pending = false; s->recent_received = 0;
+    s->dsack_left = s->dsack_right = 0;
     s->window_scaling = false; s->peer_window_scale = 0;
     s->timestamps = s->have_ts_sent = false;
     s->ecn = s->ecn_echo = s->ecn_reduced = s->cwr_pending = false;
@@ -270,17 +271,22 @@ static void report_options(struct aether_tcp_stream *s, struct aether_tcp_segmen
     }
     if (out->flags & AETHER_TCP_ACK) s->last_ack_sent = out->acknowledgement;
     if (s->ecn && s->ecn_echo && (out->flags & AETHER_TCP_ACK)) out->flags |= AETHER_TCP_ECE;
-    if (!s->peer_sack || !s->reorder_count || !(out->flags & AETHER_TCP_ACK) || (out->flags & AETHER_TCP_SYN)) return;
+    if (!s->peer_sack || !(out->flags & AETHER_TCP_ACK) || (out->flags & AETHER_TCP_SYN)) return;
     unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
     unsigned first = window, end = window;
     uint32_t recent = s->recent_received - s->rcv_nxt;
+    unsigned limit = s->timestamps ? 3u : AETHER_TCP_MAX_SACK;
+    if (s->dsack_pending) {
+        out->sacks[out->sack_count++] = (struct aether_tcp_sack){s->dsack_left, s->dsack_right};
+        s->dsack_pending = false;
+    }
+    if (!s->reorder_count) return;
     if (s->have_recent && recent < window && received_at(s, recent)) {
         first = recent; end = recent + 1;
         while (first && received_at(s, first - 1)) --first;
         while (end < window && received_at(s, end)) ++end;
         out->sacks[out->sack_count++] = (struct aether_tcp_sack){s->rcv_nxt + first, s->rcv_nxt + end};
     }
-    unsigned limit = s->timestamps ? 3u : AETHER_TCP_MAX_SACK;
     for (unsigned i = 0; i < window && out->sack_count < limit;) {
         if (i == first) { i = end; continue; }
         if (!received_at(s, i)) { ++i; continue; }
@@ -304,6 +310,17 @@ static void receive_fin(struct aether_tcp_stream *s, uint64_t now) {
 static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_segment *p,
                          int32_t offset, uint64_t now) {
     unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
+    bool duplicate = false;
+    uint32_t duplicate_left = 0, duplicate_right = 0;
+    /* Bytes below RCV.NXT are already cumulatively acknowledged. */
+    if (offset < 0) {
+        uint32_t count = (uint32_t)(-(int64_t)offset);
+        if (count > p->length) count = (uint32_t)p->length;
+        if (count) {
+            duplicate = true; duplicate_left = p->sequence;
+            duplicate_right = p->sequence + count;
+        }
+    }
     if ((p->flags & AETHER_TCP_URG) && p->urgent_pointer && p->length) {
         uint32_t mark = p->sequence + p->urgent_pointer;
         int32_t distance = (int32_t)(mark - (s->rcv_nxt - s->rx_length));
@@ -325,6 +342,17 @@ static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_se
         unsigned index = (s->reorder_head + (unsigned)at) % AETHER_TCP_RX_CAPACITY;
         if (!present(s, index)) {
             s->reorder[index] = p->payload[i]; set_present(s, index, true); ++s->reorder_count;
+        } else if (!duplicate) {
+            /* Report the first contiguous overlap with queued out-of-order data. */
+            size_t run = i;
+            while (run < p->length) {
+                int64_t pos = (int64_t)offset + (int64_t)run;
+                if (pos < 0 || (uint64_t)pos >= window ||
+                    !received_at(s, (unsigned)pos)) break;
+                ++run;
+            }
+            duplicate = true; duplicate_left = p->sequence + (uint32_t)i;
+            duplicate_right = p->sequence + (uint32_t)run;
         }
         s->recent_received = s->rcv_nxt + (uint32_t)at; s->have_recent = true;
     }
@@ -342,6 +370,10 @@ static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_se
         --s->reorder_count;
         s->reorder_head = (uint16_t)((index + 1) % AETHER_TCP_RX_CAPACITY);
         ++s->rcv_nxt;
+    }
+    if (duplicate && s->peer_sack) {
+        s->dsack_left = duplicate_left; s->dsack_right = duplicate_right;
+        s->dsack_pending = true;
     }
     s->ack_pending = true;
 }
@@ -422,7 +454,21 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     bool acceptable = span ? window && (int64_t)offset < window && (int64_t)offset + (int64_t)span > 0 :
                              offset == 0 || (offset > 0 && (uint32_t)offset < window);
     if (!acceptable) {
-        if (!(p->flags & AETHER_TCP_RST)) s->ack_pending = true;
+        if (!(p->flags & AETHER_TCP_RST)) {
+            /* An old data segment can be outside the receive window while
+               still qualifying for a DSACK below the cumulative ACK. */
+            if (s->peer_sack && (p->flags & AETHER_TCP_ACK) &&
+                !(p->flags & AETHER_TCP_SYN) && p->length <= AETHER_TCP_MAX_PAYLOAD &&
+                p->payload && offset < 0) {
+                uint32_t count = (uint32_t)(-(int64_t)offset);
+                if (count > p->length) count = (uint32_t)p->length;
+                if (count) {
+                    s->dsack_left = p->sequence; s->dsack_right = p->sequence + count;
+                    s->dsack_pending = true;
+                }
+            }
+            s->ack_pending = true;
+        }
         return;
     }
     if (p->flags & AETHER_TCP_RST) {

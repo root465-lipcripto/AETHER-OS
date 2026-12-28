@@ -186,6 +186,14 @@ static void test_sack(void) {
     p = input(base, 101, AETHER_TCP_ACK, "abcd"); aether_tcp_input(&s, &p, 6);
     assert(aether_tcp_poll(&s, 6, &out) && out.acknowledgement == base + 12 &&
            out.sack_count == 1 && out.sacks[0].left == base + 16);
+    p = input(base + 2, 101, AETHER_TCP_ACK, "cd"); aether_tcp_input(&s, &p, 7);
+    assert(aether_tcp_poll(&s, 7, &out) && out.sack_count == 2 &&
+           out.sacks[0].left == base + 2 && out.sacks[0].right == base + 4 &&
+           out.sacks[1].left == base + 16 && out.sacks[1].right == base + 20);
+    p = input(base + 17, 101, AETHER_TCP_ACK, "rs"); aether_tcp_input(&s, &p, 8);
+    assert(aether_tcp_poll(&s, 8, &out) && out.sack_count == 2 &&
+           out.sacks[0].left == base + 17 && out.sacks[0].right == base + 19 &&
+           out.sacks[1].left == base + 16 && out.sacks[1].right == base + 20);
 
     const uint8_t data[] = "abcdefghijklmnopqrstuvwxyz012345";
     s.cwnd = 32;

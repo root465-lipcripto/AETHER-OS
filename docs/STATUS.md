@@ -296,8 +296,12 @@ clears the scoreboard to allow retransmission after receiver reneging.
 Host tests cover option framing, malformed options, sequence wraparound,
 multiple holes and timeout recovery. The QEMU TCP peer checks the gap report
 and supplies SACK blocks during a deliberately interrupted bulk transfer.
-The implementation uses conservative loss detection and does not implement
-the full RFC 6675 pipe algorithm or DSACK.
+The receiver also emits one RFC 2883 DSACK range for the first duplicate run
+in an acknowledged segment, covering bytes below the cumulative ACK and
+overlaps with queued out-of-order data. Host tests cover both forms and
+sequence wraparound. The BIOS/UEFI QEMU TCP regression passes, but its peer
+does not yet assert DSACK packets. The full RFC 6675 pipe algorithm and broader
+TCP conformance remain open.
 
 ## 2026-12-16 — TCP window scaling
 
@@ -844,8 +848,9 @@ three duplicate ACKs arrive. Host coverage proves that two ranges do not
 trigger this path and three do. `make tcp-stream-test tcp-qemu-test` passed,
 including loss recovery in BIOS and UEFI QEMU with the EPYC-v4 profile.
 `make http-qemu-test dns-qemu-test` also passed under both firmware modes.
-The full RFC 6675 pipe algorithm and DSACK remain unimplemented; this is not a
-claim of complete SACK conformance.
+The full RFC 6675 pipe algorithm remains unimplemented; this is not a claim of
+complete SACK conformance. DSACK receive reporting has host coverage, while
+the independent QEMU peer does not yet assert its wire representation.
 
 ## 2026-12-28 — Host and firmware regression pass
 

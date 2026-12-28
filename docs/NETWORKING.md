@@ -493,8 +493,14 @@ packets within 1280 bytes. See
 uses a bounded byte scoreboard and the RFC 6675 loss threshold: more than
 `(DupThresh - 1) * SMSS` selectively acknowledged bytes or three discontiguous
 SACK ranges above a hole. SACK evidence can declare the first hole lost before
-three duplicate ACKs arrive. The implementation does not implement the
-complete RFC 6675 pipe algorithm or DSACK.
+three duplicate ACKs arrive. When SACK was negotiated, the receiver also emits
+one RFC 2883 DSACK range for the first duplicate run in the segment being
+acknowledged. This covers duplicate bytes below the cumulative ACK and
+overlaps with queued out-of-order data; for the latter, the containing receive
+range follows as a regular SACK block. Host tests cover both forms, including
+sequence wraparound. The QEMU TCP suite remains a regression check and does
+not yet assert DSACK packets from an independent peer. The complete RFC 6675
+pipe algorithm and broader TCP conformance remain open.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

@@ -211,6 +211,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add a bounded multi-segment TCP sender with slow start, congestion avoidance, fast retransmit and recovery.
 - [x] Negotiate TCP SACK and track selectively acknowledged ranges during loss recovery.
 - [x] Apply the RFC 6675 loss threshold for bytes or three discontiguous SACK ranges and begin fast recovery when SACK evidence identifies the first hole; verify the two-range and three-range boundaries on the host and the independent BIOS/UEFI QEMU TCP peer.
+- [x] Emit one RFC 2883 DSACK range for the first duplicate run in a received segment, including data below the cumulative ACK and duplicate out-of-order data; verify both cases and wraparound on the host. The general BIOS/UEFI TCP QEMU regression passes, but its peer does not yet assert DSACK packets.
 - [x] Negotiate TCP window scaling and apply the peer's shift to established windows.
 - [x] Negotiate TCP timestamps, echo recent values, reject stale segments with PAWS and use timestamp RTT samples.
 - [x] Negotiate classic TCP ECN, preserve IPv6 ECN codepoints, echo CE with ECE, reduce congestion on ECE and acknowledge it with CWR; verify CE/ECE/CWR against an independent QEMU peer on BIOS and UEFI.
