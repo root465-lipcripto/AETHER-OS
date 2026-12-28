@@ -37,8 +37,9 @@ validated learning, 30-second reachability aging, and three one-second probes
 for pending resolutions. `ipv6-control` feeds validated ARP observations into
 the cache after DAD. Ring 3 IPv4 UDP endpoints support bind, close, bounded FIFO
 receive, local delivery, and sends up to 40 bytes. Routed sends select an
-on-link neighbor or DHCP gateway, start ARP resolution when needed, and return
-a pending status for caller retry; exhausted resolution returns timeout.
+on-link neighbor or DHCP gateway, start ARP resolution when needed, and retry
+the send while the neighbor is pending. The Ring 3 helper yields between
+retries and returns timeout after one second if resolution does not complete.
 The IPC operations and big-endian layouts are defined in
 `userspace/include/ipv4_udp_protocol.h`; datagrams are limited to 40 payload
 bytes per request and receive queue entry. `userspace/udp4_socket.h` exposes

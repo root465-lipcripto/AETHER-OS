@@ -60,8 +60,15 @@ int aether_udp4_send(struct aether_udp4_socket *socket, const uint8_t destinatio
     write16(request + 5, port);
     const uint8_t *data = payload;
     for (size_t i = 0; i < length; ++i) request[7 + i] = data[i];
-    int size = exchange(socket->service, request, 7 + length, reply, sizeof(reply));
-    return size == 2 && reply[0] == AETHER_IPV4_UDP_SEND_RESULT ? reply[1] : AETHER_UDP_IO_ERROR;
+    uint64_t started = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    for (;;) {
+        int size = exchange(socket->service, request, 7 + length, reply, sizeof(reply));
+        if (size != 2 || reply[0] != AETHER_IPV4_UDP_SEND_RESULT) return AETHER_UDP_IO_ERROR;
+        if (reply[1] != AETHER_IPV4_UDP_NEIGHBOR_PENDING) return reply[1];
+        if ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) - started >= AETHER_CLOCK_HZ)
+            return AETHER_UDP_TIMEOUT;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    }
 }
 
 int aether_udp4_receive(struct aether_udp4_socket *socket, struct aether_udp4_datagram *datagram) {
