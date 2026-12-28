@@ -506,7 +506,10 @@ octets, `IsLost`, and `HighRxt`, and uses that estimate when accounting
 retransmissions and allowing new data. `NextSeg` selects proven lost ranges,
 then available new data, then fallback holes, with one rescue retransmission
 when recovery would otherwise stall. Limited Transmit and recovery after an
-RTO still need work, along with broader TCP conformance.
+RTO still need work, along with broader TCP conformance. If an RTO interrupts
+SACK recovery, AETHER retains the recovery point and does not enter a new
+recovery phase until a cumulative ACK reaches it; the host test covers fresh
+SACK information arriving below that boundary.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

@@ -23,6 +23,7 @@ static void reset(struct aether_tcp_stream *s, uint32_t isn, enum aether_tcp_sta
     s->cwnd = 2u * AETHER_TCP_IPV6_MSS; s->ssthresh = AETHER_TCP_TX_CAPACITY;
     s->recover = s->avoidance_credit = 0; s->sent_count = s->duplicate_acks = s->data_retries = 0;
     s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;
+    s->rto_recover = 0; s->rto_recovery_pending = false;
     s->fast_recovery = s->retransmit = s->have_sent_data = false;
     s->peer_sack = s->have_recent = s->dsack_pending = false; s->recent_received = 0;
     s->dsack_left = s->dsack_right = 0;
@@ -282,6 +283,9 @@ static void acknowledge_data(struct aether_tcp_stream *s, uint32_t amount, uint6
     for (unsigned i = amount; i < s->tx_length; ++i) s->tx[i - amount] = s->tx[i];
     s->tx_length -= (uint16_t)amount; s->tx_offset -= (uint16_t)amount;
     s->snd_una += amount; s->data_timer = now; s->data_retries = s->duplicate_acks = 0;
+    if (s->rto_recovery_pending && !after(s->rto_recover, s->snd_una)) {
+        s->rto_recovery_pending = false; s->rto_recover = 0;
+    }
     if (s->urgent_send_valid && !after(s->urgent_send_mark, s->snd_una))
         s->urgent_send_valid = false;
     s->retransmit = false;
@@ -330,7 +334,8 @@ static void duplicate_ack(struct aether_tcp_stream *s) {
     if (!s->tx_offset || !s->sent_count) return;
     if (s->duplicate_acks < 255) ++s->duplicate_acks;
     bool first_lost = s->peer_sack && segment_sack_lost(s, &s->segments[0]);
-    if (!s->fast_recovery && (s->duplicate_acks >= TCP_DUP_THRESH || first_lost)) {
+    if (!s->fast_recovery && !s->rto_recovery_pending &&
+        (s->duplicate_acks >= TCP_DUP_THRESH || first_lost)) {
         congestion_loss(s);
         s->cwnd = s->peer_sack ? s->ssthresh :
             minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
@@ -800,6 +805,9 @@ bool aether_tcp_poll(struct aether_tcp_stream *s, uint64_t now, struct aether_tc
                 if (timeout) {
                     if (s->data_retries >= MAX_RETRIES) { s->state = AETHER_TCP_FAILED; return false; }
                     ++s->data_retries;
+                    if (s->fast_recovery && !s->rto_recovery_pending) {
+                        s->rto_recovery_pending = true; s->rto_recover = s->snd_nxt;
+                    }
                     congestion_loss(s); s->cwnd = s->peer_mss;
                     s->fast_recovery = false; s->duplicate_acks = 0;
                     s->high_rxt = s->rescue_rxt = s->snd_una - 1; s->pipe = 0;

@@ -26,7 +26,7 @@ struct aether_tcp_sent {
 struct aether_tcp_stream {
     enum aether_tcp_state state;
     uint32_t snd_una, snd_nxt, rcv_nxt, flight_seq, snd_wl1, snd_wl2, urgent_mark, urgent_send_mark;
-    uint32_t high_rxt, rescue_rxt, pipe;
+    uint32_t high_rxt, rescue_rxt, pipe, rto_recover;
     uint32_t rto, srtt, rttvar;
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint64_t data_timer, last_data_sent;
@@ -40,6 +40,7 @@ struct aether_tcp_stream {
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries, peer_window_scale;
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent, window_scaling;
+    bool rto_recovery_pending;
     bool timestamps, have_ts_sent, dsack_pending;
     bool ecn, ecn_echo, ecn_reduced, cwr_pending, urgent_valid, urgent_send_valid;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];

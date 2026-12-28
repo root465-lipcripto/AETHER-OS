@@ -853,10 +853,13 @@ RFC 6675 `SetPipe` estimates outstanding bytes from the scoreboard and
 `HighRxt`. `NextSeg` now prioritizes lost holes, then available new data,
 fallback holes and one bounded rescue retransmission. Host tests cover
 multi-hole choice, fallback, rescue and pipe accounting. The independent QEMU
-peer exercises loss recovery under BIOS and UEFI. Limited Transmit and
-recovery after an RTO remain open, so this is not a claim of complete SACK
-conformance. DSACK receive reporting has host coverage, and the independent
-QEMU peer asserts both out-of-order and cumulatively acknowledged cases.
+peer exercises loss recovery under BIOS and UEFI. If RTO interrupts SACK
+recovery, the sender preserves its RecoveryPoint and suppresses another
+recovery phase until cumulative ACK reaches that boundary; a host test checks
+new SACKs below it and its release. Limited Transmit, other recovery-after-RTO
+details and broader conformance remain open. DSACK receive reporting has host
+coverage, and the independent QEMU peer asserts both out-of-order and
+cumulatively acknowledged cases.
 
 ## 2026-12-28 — Host and firmware regression pass
 
