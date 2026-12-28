@@ -71,9 +71,12 @@ def main():
             copy_to(name)
 
         def boot(expected, success=True, readonly=False, serial_expected=None,
-                 runtime_expected=False):
-            variables = work / "vars.fd"
-            shutil.copyfile(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"), variables)
+                 runtime_expected=False, variables=None):
+            if variables is None:
+                variables = work / "vars.fd"
+                shutil.copyfile(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"), variables)
+            elif not variables.exists():
+                shutil.copyfile(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"), variables)
             debug, serial = work / "debug.log", work / "serial.log"
             debug.unlink(missing_ok=True)
             serial.unlink(missing_ok=True)
@@ -95,11 +98,13 @@ def main():
                 try:
                     deadline = time.monotonic() + 60
                     marker = expected.encode()
-                    serial_marker = serial_expected.encode() if serial_expected else None
+                    serial_markers = ([item.encode() for item in serial_expected]
+                                      if isinstance(serial_expected, (tuple, list)) else
+                                      [serial_expected.encode()] if serial_expected else [])
                     while time.monotonic() < deadline and proc.poll() is None:
                         d = debug.read_bytes() if debug.exists() else b""
                         s = serial.read_bytes() if serial.exists() else b""
-                        serial_ok = serial_marker is None or serial_marker in s
+                        serial_ok = all(item in s for item in serial_markers)
                         runtime_match = re.search(
                             rb"AETHER UEFI signed trial handoff .* runtime=0x([0-9a-f]{16})", s)
                         runtime_ok = not runtime_expected or (
@@ -132,12 +137,16 @@ def main():
         boot("AETHER trial state write failed; using confirmed slot", readonly=True)
         assert refresh().attempts == slots.ATTEMPTS
         boot("AETHER signed trial boot",
-             serial_expected="AETHER UEFI signed trial handoff slot=1 sequence=42",
-             runtime_expected=True)
+             serial_expected=("AETHER UEFI signed trial handoff slot=1 sequence=42",
+                              "AETHER UEFI signed trial health acknowledgement stored"),
+             runtime_expected=True,
+             variables=work / "trial-vars.fd")
         state = refresh()
         assert state.trial_sequence == 42 and state.attempts == 2
-        subprocess.run(command + ["confirm", "--public-key", public, "--sequence", "42", "--healthy"],
-                       check=True, stdout=subprocess.DEVNULL)
+        boot("AETHER signed trial health acknowledged; state confirmed",
+             variables=work / "trial-vars.fd")
+        state = refresh()
+        assert state.confirmed_sequence == 42 and state.trial_slot == slots.NONE
         for name in slots.RECORDS:
             copy_to(name)
         boot("AETHER signed confirmed boot")

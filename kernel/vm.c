@@ -51,6 +51,7 @@ static uint32_t mmio_map_count;
 static uintptr_t mmio_next;
 static struct aether_vm_kernel_layout kernel_layout;
 static bool initialized;
+static bool efi_runtime_ready;
 
 static uint64_t *directory_entry(uint64_t virtual_address);
 static uint64_t *table_pointer(uint64_t entry);
@@ -112,6 +113,83 @@ static bool protect_identity_range(uint64_t base, uint64_t end,
 failed:
     if (changed) aether_tlb_flush();
     return false;
+}
+
+static bool efi_runtime_permissions(uint32_t type, uint64_t attributes,
+                                    uint64_t *permissions) {
+    enum { EFI_RUNTIME_CODE = 5u, EFI_RUNTIME_DATA = 6u };
+    const uint64_t cache_mask = UINT64_C(0x1f);
+    const uint64_t read_protect = UINT64_C(1) << 13;
+    const uint64_t write_protect = UINT64_C(1) << 12;
+    const uint64_t execute_protect = UINT64_C(1) << 14;
+    const uint64_t read_only = UINT64_C(1) << 17;
+    uint64_t flags = 0;
+    uint64_t cache = attributes & cache_mask;
+    if (cache & (UINT64_C(0x1) | UINT64_C(0x2) | UINT64_C(0x10))) {
+        /* UC is safe for WC too; the bootstrap PAT does not define WC. */
+        flags |= VM_WRITE_THROUGH | VM_CACHE_DISABLE;
+    } else if (cache & UINT64_C(0x4)) flags |= VM_WRITE_THROUGH;
+    else if (!(cache & UINT64_C(0x8)) && cache != 0) return false;
+    if (attributes & read_protect) return false;
+    if (type == EFI_RUNTIME_DATA || (attributes & execute_protect)) flags |= VM_NX;
+    if (type == EFI_RUNTIME_DATA && !(attributes & (write_protect | read_only)))
+        flags |= VM_WRITABLE;
+    *permissions = flags;
+    return type == EFI_RUNTIME_CODE || type == EFI_RUNTIME_DATA;
+}
+
+/* Keep firmware Runtime Services identity-mapped with their UEFI code/data
+   permissions. This loader does not call SetVirtualAddressMap. */
+static bool prepare_efi_runtime(const struct aether_boot_info *boot_info) {
+    enum { EFI_RUNTIME_CODE = 5u, EFI_RUNTIME_DATA = 6u };
+    const uint64_t runtime_attribute = UINT64_C(1) << 63;
+    if (!boot_info || boot_info->firmware_type != AETHER_FIRMWARE_UEFI ||
+        !boot_info->efi_runtime_services || boot_info->memory_descriptor_size < 40u ||
+        !boot_info->memory_map_address || !boot_info->memory_map_size ||
+        boot_info->memory_map_size % boot_info->memory_descriptor_size) return false;
+    const uint8_t *map = (const uint8_t *)(uintptr_t)boot_info->memory_map_address;
+    bool found_code = false, found_data = false, table_in_data = false;
+    for (uint64_t offset = 0; offset < boot_info->memory_map_size;
+         offset += boot_info->memory_descriptor_size) {
+        const uint32_t *type = (const uint32_t *)(const void *)(map + offset);
+        if (*type != EFI_RUNTIME_CODE && *type != EFI_RUNTIME_DATA) continue;
+        const uint64_t *fields = (const uint64_t *)(const void *)(map + offset + 8u);
+        uint64_t base = fields[0], pages = fields[2], attributes = fields[3];
+        if (!(attributes & runtime_attribute)) continue;
+        uint64_t permissions;
+        if (!efi_runtime_permissions(*type, attributes, &permissions)) return false;
+        if (!pages || (base & (AETHER_VM_PAGE_SIZE - 1u)) ||
+            pages > (UINT64_MAX - base) / AETHER_VM_PAGE_SIZE ||
+            base >= AETHER_VM_DIRECT_MAP_LIMIT ||
+            pages * AETHER_VM_PAGE_SIZE > AETHER_VM_DIRECT_MAP_LIMIT - base)
+            return false;
+        uint64_t end = base + pages * AETHER_VM_PAGE_SIZE;
+        if (*type == EFI_RUNTIME_CODE) found_code = true;
+        else {
+            found_data = true;
+            if (end - base >= 136u && boot_info->efi_runtime_services >= base &&
+                boot_info->efi_runtime_services <= end - 136u)
+                table_in_data = true;
+        }
+    }
+    if (!found_code || !found_data || !table_in_data) return false;
+    for (uint64_t offset = 0; offset < boot_info->memory_map_size;
+         offset += boot_info->memory_descriptor_size) {
+        const uint32_t *type = (const uint32_t *)(const void *)(map + offset);
+        if (*type != EFI_RUNTIME_CODE && *type != EFI_RUNTIME_DATA) continue;
+        const uint64_t *fields = (const uint64_t *)(const void *)(map + offset + 8u);
+        uint64_t base = fields[0], pages = fields[2], attributes = fields[3];
+        if (!(attributes & runtime_attribute)) continue;
+        uint64_t permissions;
+        if (!efi_runtime_permissions(*type, attributes, &permissions)) return false;
+        if (!protect_identity_range(base, base + pages * AETHER_VM_PAGE_SIZE,
+                                    permissions)) return false;
+    }
+    return true;
+}
+
+bool aether_vm_efi_runtime_ready(void) {
+    return initialized && efi_runtime_ready;
 }
 
 static uint64_t *directory_entry(uint64_t virtual_address) {
@@ -241,6 +319,7 @@ bool aether_vm_init(const struct aether_boot_info *boot_info,
                     uint64_t kernel_start, uint64_t kernel_size,
                     const struct aether_vm_kernel_layout *layout) {
     initialized = false;
+    efi_runtime_ready = false;
     uint64_t stack_pointer;
     __asm__ volatile("mov %%rsp, %0" : "=r"(stack_pointer));
     uint64_t cr4;
@@ -304,6 +383,7 @@ bool aether_vm_init(const struct aether_boot_info *boot_info,
         (uintptr_t)kernel_region_pdpt | VM_PARENT_FLAGS;
 
     initialized = true;
+    efi_runtime_ready = prepare_efi_runtime(boot_info);
     if (!protect_identity_range(layout->text_start, layout->text_end, 0) ||
         !protect_identity_range(layout->rodata_start, layout->rodata_end, VM_NX) ||
         !protect_identity_range(layout->data_start, layout->data_end,

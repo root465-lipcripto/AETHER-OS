@@ -4,6 +4,7 @@
 #include "../userspace/rsa_verify.c"
 #include "../userspace/update_manifest.c"
 #include "../boot/boot_state.c"
+#include "../boot/trial_ack.h"
 
 static struct {
     uint64_t generation;
@@ -27,6 +28,74 @@ static efi_char16 slot_a[] = {'\\','A','E','T','H','E','R','\\','S','L','O','T',
 static efi_char16 slot_b[] = {'\\','A','E','T','H','E','R','\\','S','L','O','T','B','.','P','K','G',0};
 static efi_char16 state_0[] = {'\\','A','E','T','H','E','R','\\','B','O','O','T','0','.','C','T','L',0};
 static efi_char16 state_1[] = {'\\','A','E','T','H','E','R','\\','B','O','O','T','1','.','C','T','L',0};
+static efi_char16 trial_ack_name[] = {'A','e','t','h','e','r','T','r','i','a','l','A','c','k',0};
+static const struct efi_guid trial_ack_vendor = {
+    UINT32_C(0xd6fbaa6f), UINT16_C(0xc2e7), UINT16_C(0x4f43),
+    {0x9b, 0x24, 0x77, 0xb4, 0x17, 0xaa, 0x13, 0x01}
+};
+
+typedef efi_status (EFIAPI *efi_get_variable_fn)(efi_char16 *, struct efi_guid *,
+                                                   uint32_t *, efi_uintn *, void *);
+typedef efi_status (EFIAPI *efi_set_variable_fn)(efi_char16 *, struct efi_guid *,
+                                                   uint32_t, efi_uintn, const void *);
+
+struct efi_runtime_services_min {
+    struct efi_table_header header;
+    void *slots[14];
+};
+
+static void clear_trial_ack(struct efi_runtime_services_min *runtime) {
+    enum { EFI_VARIABLE_NON_VOLATILE = 1u, EFI_VARIABLE_BOOTSERVICE_ACCESS = 2u,
+           EFI_VARIABLE_RUNTIME_ACCESS = 4u };
+    efi_set_variable_fn set_variable = (efi_set_variable_fn)runtime->slots[8];
+    if (set_variable)
+        (void)set_variable(trial_ack_name, (struct efi_guid *)&trial_ack_vendor,
+                           EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS |
+                               EFI_VARIABLE_RUNTIME_ACCESS,
+                           0, 0);
+}
+
+static bool write_state(struct efi_system_table *st, efi_handle image, unsigned slot,
+                        const struct aether_boot_state *state);
+
+/* A matching kernel health record confirms one trial only after the next
+   loader has read it and durably committed the updated A/B state. */
+static bool consume_trial_ack(struct efi_system_table *st, efi_handle image,
+                              struct aether_boot_state *state, int *current) {
+    if (!st || !st->runtime_services || !state || !current || *current < 0 ||
+        state->trial_slot == AETHER_BOOT_NO_TRIAL) return false;
+    struct efi_runtime_services_min *runtime = st->runtime_services;
+    if (runtime->header.signature != UINT64_C(0x56524553544e5552) ||
+        runtime->header.header_size < sizeof(*runtime)) return false;
+    efi_get_variable_fn get_variable = (efi_get_variable_fn)runtime->slots[6];
+    if (!get_variable) return false;
+    struct aether_trial_ack ack = {0};
+    uint32_t attributes = 0;
+    efi_uintn size = sizeof(ack);
+    efi_status status = get_variable(trial_ack_name,
+                                     (struct efi_guid *)&trial_ack_vendor,
+                                     &attributes, &size, &ack);
+    if (status & EFI_ERROR_BIT) return false;
+    bool matches = size == sizeof(ack) && aether_trial_ack_valid(&ack) &&
+                   attributes == (UINT32_C(1) | UINT32_C(2) | UINT32_C(4)) &&
+                   ack.generation == state->generation &&
+                   ack.sequence == state->trial_sequence &&
+                   ack.slot == state->trial_slot &&
+                   state->attempts < AETHER_BOOT_TRIAL_ATTEMPTS;
+    if (matches) {
+        struct aether_boot_state previous = *state;
+        unsigned target = 1u - (unsigned)*current;
+        if (aether_boot_state_confirm(state, ack.sequence) &&
+            write_state(st, image, target, state)) {
+            *current = (int)target;
+            clear_trial_ack(runtime);
+            debug_puts("AETHER signed trial health acknowledged; state confirmed\r\n");
+            return true;
+        }
+        *state = previous;
+    }
+    return false;
+}
 
 static void secure_free(struct efi_system_table *st, void *p) {
     if (p) {
@@ -141,6 +210,7 @@ static bool secure_kernel(struct efi_system_table *st, efi_handle image,
     read_state(st, image, 1, second);
     int current = aether_boot_state_select(first, second, &state);
     if (current < 0) { debug_puts("AETHER boot state invalid\r\n"); return false; }
+    (void)consume_trial_ack(st, image, &state, &current);
     if (!load_slot(st, image, state.confirmed_slot, state.confirmed_sequence,
                    buffer, size, memory, offset)) {
         if (load_trial(st, image, current, &state, buffer, size, memory, offset) > 0) {

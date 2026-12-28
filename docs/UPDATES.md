@@ -89,8 +89,8 @@ disk. Do not activate staged packages using the current shell.
 
 The optional [signed UEFI boot slots](BOOT_SLOTS.md) verify a confirmed
 kernel and a trial kernel, persist attempt counts in redundant records,
-and fall back to the confirmed slot when a trial fails. An operator
-currently confirms a healthy trial offline. AFS candidates are not
+acknowledge a healthy trial through UEFI Runtime Services, and commit that
+confirmation on the next boot. AFS candidates are not
 automatically installed into the ESP. With the guest stopped, an operator can
 explicitly promote a staged candidate using the offline `boot_slots.py
 stage-afs` command documented in [BOOT_SLOTS.md](BOOT_SLOTS.md). It reads and
@@ -98,8 +98,8 @@ validates the AFS image and candidate chunks, then verifies the signed kernel
 package before changing the inactive ESP slot. It does not run in the guest or
 update a mounted/running system.
 
-Signed BIOS loading, automatic health acknowledgement, trusted monotonic
-rollback state, key rotation and revocation remain open. The default
+Signed BIOS loading, trusted monotonic rollback state, key rotation and
+revocation remain open. The default
 development loaders do not enforce signed boot.
 
 ## Verification

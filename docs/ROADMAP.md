@@ -311,9 +311,22 @@ trial attempts before handoff and returns to the confirmed slot on failure
 or exhaustion. Host tooling stages and manually confirms a trial. OVMF
 tests cover read-only media, corrupt packages, damaged records and fallback.
 
-Signed BIOS loading, automatic kernel health acknowledgement, protected
-rollback state and firmware authentication of the loader remain open.
+Signed BIOS loading, protected rollback state and firmware authentication of
+the loader remain open.
 See [Signed UEFI boot slots](BOOT_SLOTS.md).
+
+## 2026-12-28 — Automatic signed-trial health acknowledgement
+
+The UEFI trial kernel now writes a persistent health record through
+`SetVariable` after boot initialization and self-tests complete. The next
+loader validates the record against the trial generation, slot and sequence,
+then durably confirms the slot before removing the variable. OVMF/QEMU testing
+covered the trial boot, Runtime Services mapping, variable persistence across
+restart, and automatic promotion to the confirmed slot. Runtime Services must
+fit the current 0–4 GiB identity map; unavailable or failed variable writes
+leave the trial subject to its regular attempt limit and fallback. The record
+and disk state do not provide authenticated anti-rollback against a malicious
+kernel or firmware.
 
 The UEFI loader now allows a valid signed trial to recover from a damaged
 confirmed package after persisting the reduced attempt count. On 2026-12-27,

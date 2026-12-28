@@ -88,19 +88,24 @@ before either boot record or slot is changed. Keep the guest stopped and use
 disposable images until the full process has been validated for the target.
 
 The tool verifies the package and kernel header, writes the inactive slot,
-checks its readback, then publishes the alternate record. Boot the image
-and independently check the running system's health. After a successful
-trial, stop the system and explicitly confirm its sequence on the same ESP.
+checks its readback, then publishes the alternate record. Boot the image.
+After the trial kernel completes its boot initialization and self-tests, it
+writes a generation-, slot- and sequence-bound health record through UEFI
+Runtime Services. On the next boot, the loader validates that record, commits
+the trial as confirmed to the alternate control record, verifies the readback,
+and removes the EFI variable. The host `confirm` command remains available for
+offline operator confirmation.
 
 ```sh
 python3 tools/boot_slots.py --directory /mnt/esp/AETHER \
   confirm --public-key "$PUBLIC" --sequence 2 --healthy
 ```
 
-Confirmation requires a matching trial whose attempt count has already
-decreased. The operator supplies the health decision. Automatic kernel
-health acknowledgement and installation from the AFS staging area remain
-unimplemented. Never modify the ESP while the guest is running.
+Never modify the ESP while the guest is running. Automatic acknowledgement
+requires the firmware's Runtime Services code and data to fit in AETHER's
+current identity-mapped 0–4 GiB range. If the kernel cannot validate that
+mapping or `SetVariable` fails, the trial remains unconfirmed and its normal
+attempt limit and fallback apply.
 
 ## Trust and remaining work
 
@@ -112,11 +117,12 @@ records detect accidental damage and torn writes. They do not authenticate
 state or prevent deliberate disk replay. A trusted monotonic store is needed
 for adversarial rollback protection.
 
-BIOS still boots its embedded development kernel. Signed BIOS loading,
-automatic health acknowledgement, key rotation and revocation, and recovery
-media for two invalid records remain open. The trial fallback is still
-dependent on unauthenticated, replayable disk state and is not a trusted
-rollback defense.
+The health variable and the on-disk boot records are not authenticated against
+a malicious kernel or firmware. Firmware enforcement of the loader and a
+trusted monotonic store are still needed for adversarial rollback protection.
+BIOS still boots its embedded development kernel. Signed BIOS loading, key
+rotation and revocation, and recovery media for two invalid records remain
+open.
 
 ## Verification
 

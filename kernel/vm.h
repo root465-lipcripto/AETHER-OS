@@ -49,6 +49,7 @@ struct aether_vm_space {
 bool aether_vm_init(const struct aether_boot_info *boot_info,
                     uint64_t kernel_start, uint64_t kernel_size,
                     const struct aether_vm_kernel_layout *kernel_layout);
+bool aether_vm_efi_runtime_ready(void);
 bool aether_vm_selftest(void);
 bool aether_vm_space_selftest(void);
 bool aether_vm_kernel_region_selftest(void);

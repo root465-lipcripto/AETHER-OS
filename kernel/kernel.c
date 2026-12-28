@@ -30,6 +30,7 @@
 #include "cpu.h"
 #include "tls.h"
 #include "rtc.h"
+#include "efi_runtime.h"
 
 #define VGA_WIDTH 80u
 #define VGA_HEIGHT 25u
@@ -1535,6 +1536,14 @@ void kernel_main(struct aether_boot_info *boot_info) {
     write_at(13, 4, "Next: input, services, and system drivers.");
     if (aether_framebuffer_ready())
         serial_puts("AETHER GOP boot console rendered\n");
+    if (boot_info && boot_info->firmware_type == AETHER_FIRMWARE_UEFI &&
+        (boot_info->boot_trial_flags & AETHER_BOOT_TRIAL_ACTIVE)) {
+        if (aether_efi_trial_acknowledge(boot_info)) {
+            serial_puts("AETHER UEFI signed trial health acknowledgement stored\n");
+        } else {
+            serial_puts("AETHER UEFI signed trial health acknowledgement unavailable\n");
+        }
+    }
     for (;;) {
         __asm__ volatile("hlt");
     }
