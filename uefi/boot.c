@@ -348,6 +348,15 @@ __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_
     info->version = AETHER_BOOT_INFO_VERSION;
     info->size = sizeof(*info);
     info->firmware_type = AETHER_FIRMWARE_UEFI;
+    info->efi_runtime_services = (uint64_t)(uintptr_t)st->runtime_services;
+#ifdef AETHER_SECURE_BOOT
+    if (secure_boot_trial.flags & AETHER_BOOT_TRIAL_ACTIVE) {
+        info->boot_trial_generation = secure_boot_trial.generation;
+        info->boot_trial_sequence = secure_boot_trial.sequence;
+        info->boot_trial_slot = secure_boot_trial.slot;
+        info->boot_trial_flags = secure_boot_trial.flags;
+    }
+#endif
     info->kernel_address = kernel_address;
     info->kernel_file_size = kernel_file_size;
     info->kernel_memory_size = kernel_memory_size;

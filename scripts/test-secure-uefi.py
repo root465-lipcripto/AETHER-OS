@@ -3,6 +3,7 @@
 import os
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,7 +70,8 @@ def main():
         for name in (slots.SLOTS[0], *slots.RECORDS):
             copy_to(name)
 
-        def boot(expected, success=True, readonly=False):
+        def boot(expected, success=True, readonly=False, serial_expected=None,
+                 runtime_expected=False):
             variables = work / "vars.fd"
             shutil.copyfile(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"), variables)
             debug, serial = work / "debug.log", work / "serial.log"
@@ -93,10 +95,17 @@ def main():
                 try:
                     deadline = time.monotonic() + 60
                     marker = expected.encode()
+                    serial_marker = serial_expected.encode() if serial_expected else None
                     while time.monotonic() < deadline and proc.poll() is None:
                         d = debug.read_bytes() if debug.exists() else b""
                         s = serial.read_bytes() if serial.exists() else b""
-                        if marker in d and (not success or b"AETHER OS BOOT OK" in s):
+                        serial_ok = serial_marker is None or serial_marker in s
+                        runtime_match = re.search(
+                            rb"AETHER UEFI signed trial handoff .* runtime=0x([0-9a-f]{16})", s)
+                        runtime_ok = not runtime_expected or (
+                            runtime_match is not None and int(runtime_match.group(1), 16) != 0)
+                        if marker in d and (not success or b"AETHER OS BOOT OK" in s) and \
+                                serial_ok and runtime_ok:
                             return
                         time.sleep(0.1)
                     raise AssertionError(f"missing {expected}: exit={proc.poll()} debug={d[-2000:]!r} "
@@ -122,7 +131,9 @@ def main():
             copy_to(name)
         boot("AETHER trial state write failed; using confirmed slot", readonly=True)
         assert refresh().attempts == slots.ATTEMPTS
-        boot("AETHER signed trial boot")
+        boot("AETHER signed trial boot",
+             serial_expected="AETHER UEFI signed trial handoff slot=1 sequence=42",
+             runtime_expected=True)
         state = refresh()
         assert state.trial_sequence == 42 and state.attempts == 2
         subprocess.run(command + ["confirm", "--public-key", public, "--sequence", "42", "--healthy"],

@@ -4,10 +4,11 @@
 #include <stdint.h>
 
 #define AETHER_BOOT_INFO_MAGIC UINT64_C(0x4145544845524249)
-#define AETHER_BOOT_INFO_VERSION 6u
+#define AETHER_BOOT_INFO_VERSION 7u
 #define AETHER_BOOT_HAS_ESP 1u
 #define AETHER_BOOT_HAS_DISK 2u
 #define AETHER_BOOT_HAS_VBE 4u
+#define AETHER_BOOT_TRIAL_ACTIVE 1u
 #define AETHER_FIRMWARE_BIOS 1u
 #define AETHER_FIRMWARE_UEFI 2u
 
@@ -39,6 +40,13 @@ struct aether_boot_info {
     uint64_t boot_device_flags;
     uint8_t boot_esp_guid[16];
     uint8_t boot_disk_guid[16];
+    /* Physical UEFI Runtime Services table; SetVirtualAddressMap is not used. */
+    uint64_t efi_runtime_services;
+    /* Signed trial identity after the loader durably decremented its attempt. */
+    uint64_t boot_trial_generation;
+    uint64_t boot_trial_sequence;
+    uint32_t boot_trial_slot;
+    uint32_t boot_trial_flags;
 };
 
 #endif

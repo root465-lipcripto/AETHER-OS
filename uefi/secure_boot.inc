@@ -5,6 +5,13 @@
 #include "../userspace/update_manifest.c"
 #include "../boot/boot_state.c"
 
+static struct {
+    uint64_t generation;
+    uint64_t sequence;
+    uint32_t slot;
+    uint32_t flags;
+} secure_boot_trial = { .slot = 255u };
+
 /* GCC may lower aggregate initialization to memset even in freestanding mode. */
 void *memset(void *destination, int value, size_t length) {
     volatile uint8_t *p = destination;
@@ -137,6 +144,10 @@ static bool secure_kernel(struct efi_system_table *st, efi_handle image,
     if (!load_slot(st, image, state.confirmed_slot, state.confirmed_sequence,
                    buffer, size, memory, offset)) {
         if (load_trial(st, image, current, &state, buffer, size, memory, offset) > 0) {
+            secure_boot_trial.generation = state.generation;
+            secure_boot_trial.sequence = state.trial_sequence;
+            secure_boot_trial.slot = state.trial_slot;
+            secure_boot_trial.flags = AETHER_BOOT_TRIAL_ACTIVE;
             debug_puts("AETHER recovery trial boot; confirmed slot rejected\r\n");
             return true;
         }
@@ -151,6 +162,10 @@ static bool secure_kernel(struct efi_system_table *st, efi_handle image,
         if (trial_result > 0) {
             secure_free(st, *buffer);
             *buffer = trial; *size = trial_size; *memory = trial_memory; *offset = trial_offset;
+            secure_boot_trial.generation = state.generation;
+            secure_boot_trial.sequence = state.trial_sequence;
+            secure_boot_trial.slot = state.trial_slot;
+            secure_boot_trial.flags = AETHER_BOOT_TRIAL_ACTIVE;
             debug_puts("AETHER signed trial boot\r\n");
             return true;
         }

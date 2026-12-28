@@ -1157,6 +1157,23 @@ void kernel_main(struct aether_boot_info *boot_info) {
     } else {
         serial_puts("Boot info: unavailable\n");
     }
+    if (boot_info && boot_info->magic == AETHER_BOOT_INFO_MAGIC &&
+        boot_info->version == AETHER_BOOT_INFO_VERSION &&
+        boot_info->size >= sizeof(*boot_info) &&
+        boot_info->firmware_type == AETHER_FIRMWARE_UEFI &&
+        (boot_info->boot_trial_flags & AETHER_BOOT_TRIAL_ACTIVE) &&
+        boot_info->boot_trial_slot < 2u && boot_info->boot_trial_generation != 0 &&
+        boot_info->boot_trial_sequence != 0) {
+        serial_puts("AETHER UEFI signed trial handoff slot=");
+        serial_put_u64(boot_info->boot_trial_slot);
+        serial_puts(" sequence=");
+        serial_put_u64(boot_info->boot_trial_sequence);
+        serial_puts(" generation=");
+        serial_put_u64(boot_info->boot_trial_generation);
+        serial_puts(" runtime=0x");
+        serial_put_hex_u64(boot_info->efi_runtime_services);
+        serial_puts("\n");
+    }
     if (initialize_physical_memory(boot_info)) {
         /* UEFI chooses the physical load base; section lengths remain fixed
            by the linked image and are added to that runtime base. */
