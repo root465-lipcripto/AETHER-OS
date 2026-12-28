@@ -29,7 +29,7 @@ static bool valid_mask(const uint8_t mask[4]) {
             else saw_zero = true;
         }
     }
-    return bits != 0 && bits < 31;
+    return bits != 0;
 }
 
 enum aether_ipv4_route_status aether_ipv4_route_select(
