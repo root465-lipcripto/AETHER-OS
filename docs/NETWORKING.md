@@ -41,10 +41,12 @@ on-link neighbor or DHCP gateway, start ARP resolution when needed, and return
 a pending status for caller retry; exhausted resolution returns timeout.
 The IPC operations and big-endian layouts are defined in
 `userspace/include/ipv4_udp_protocol.h`; datagrams are limited to 40 payload
-bytes per request and receive queue entry. QEMU end-to-end coverage for the
-IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it checks on-link ARP
-resolution, DHCP lease renewal and a bidirectional UDP datagram under BIOS and
-UEFI. The runtime result still requires an installed QEMU binary.
+bytes per request and receive queue entry. `userspace/udp4_socket.h` exposes
+bind, send, receive and close helpers for Ring 3 applications. QEMU end-to-end
+coverage for the IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it
+checks on-link ARP resolution, DHCP lease renewal and a bidirectional UDP
+datagram under BIOS and UEFI. The runtime result still requires an installed
+QEMU binary.
 
 ## IPv6 control service
 

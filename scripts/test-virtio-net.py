@@ -1584,6 +1584,8 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                 libraries += ["dns_cache.c", "dns_cache_udp.c"]
             if source == "http_client.c":
                 libraries += ["http.c", "http_tcp.c"]
+            if source == "ipv4_udp_client.c":
+                libraries += ["udp4_socket.c"]
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
                             str(directory / name), name] + [str(ROOT / "userspace" / lib) for lib in libraries],
                            cwd=ROOT, check=True)
