@@ -344,3 +344,14 @@ also exercised. RFC 3168 extensions and full TCP conformance remain open.
 - [x] Add private line-oriented child input and EOF, with QEMU coverage.
 - [x] Add bounded pipelines and file redirection with streaming child I/O.
 - [x] Add a native arcade collection with three interactive games and a desktop launcher.
+
+## 2026-12-28 — AEX lifecycle and signed update regression
+
+Corrected the multi-child AEX fixture to use an actually unknown task-right
+bit and accept the documented READY, RUNNING, BLOCKED and EXITED status values
+when a child advances before its parent queries it. `make afs-mount-test` and
+`make test` passed. `make secure-uefi-test` passed the signed-slot confirmation,
+attempt persistence, fallback and torn-record checks under OVMF; `make
+update-qemu-test` passed signed-package verification and AFS staging/readback
+cases under BIOS and UEFI. These remain host/QEMU results; physical AMD boot,
+firmware Secure Boot and physical power-loss behavior remain unverified.

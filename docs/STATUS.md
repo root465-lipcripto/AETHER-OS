@@ -1,6 +1,6 @@
 # AETHER OS — session status
 
-Date: 2026-12-27
+Date: 2026-12-28
 
 ## Goal
 
@@ -112,6 +112,8 @@ Using the local QEMU 11.1.3 bundle, SeaBIOS and OVMF, `qemu64`, and 256 MiB gues
 - Current window-application continuation: `start-read FILE` launches an AEX with the AFS read right while existing `start FILE` remains default-deny. `userspace/file_manager_client.c` lists the AFS root, renders a keyboard-selectable window, reads the selected file, and proves writes remain denied. `make user-session-test`, `make test`, freestanding AEX build checks, and `make uefi-compositor-service-test` passed; OVMF/QEMU used the emulated EPYC-v4 CPU profile. These are emulator checks, not physical AMD hardware validation.
 - Current network milestone: the transitional/modern VirtIO-net driver exposes bounded raw frames to tasks with the network right. The Ring 3 control service now handles stable opaque IPv6 addresses, bounded DAD retry, neighbor discovery/resolution, router and prefix state, DHCPv6, DNS, UDP, and TCP. `make virtio-net-test`, `make neighbor-qemu-test`, `make udp-qemu-test`, `make dhcp6-qemu-test`, and `make dhcp6-info-qemu-test` passed on BIOS and UEFI QEMU. The desktop QEMU test also verifies random per-install IID secret provisioning, AFS readback, and exact-file delegation. Physical NICs and broader protocol conformance remain open.
 - `make secure-uefi-test` passed with OVMF/QEMU EPYC-v4: it exercised confirmed and trial packages, durable attempt decrements, read-only media, exhaustion, corrupt confirmed/trial images, recovery from a damaged confirmed slot, health confirmation and torn records. This is optional provisioned UEFI behavior; firmware Secure Boot, signed BIOS and physical power-loss behavior remain open.
+- On 2026-12-28, `make afs-mount-test` passed after correcting its AEX fixture: `0x10` is the valid `AFS_RENAME` right, so the invalid-mask check now uses `0x40`; child-status assertions accept READY, RUNNING, BLOCKED or EXITED as the scheduler may advance a child before the parent queries it. The suite verified multi-child wait/reap, scoped AFS access, writes across remount, journal recovery and corrupt-image rejection in BIOS QEMU.
+- On 2026-12-28, `make test`, `make secure-uefi-test`, and `make update-qemu-test` passed. The signed-slot run covered confirmed/trial selection, durable attempts, confirmation, fallback and torn records under OVMF. Update QEMU coverage included BIOS/UEFI verification, AFS staging and readback, invalid signatures and digests, rollback, truncation/trailing bytes, capability denial and size limits. These are QEMU/host results; physical AMD boot and power-loss testing remain unverified.
 - TCP now negotiates classic ECN, marks data ECT(0), echoes CE with ECE and responds with congestion-window reduction plus CWR. It also handles simultaneous open using the original SYN sequence. Host framing/stream tests passed, and `make tcp-qemu-test` verified CE/ECE/CWR and simultaneous open with an independent peer under BIOS and UEFI. `make browser-qemu-test https-browser-qemu-test` verifies the ordinary active handshake under UEFI. Full TCP/ECN conformance and physical NIC behavior remain open.
 - The generated GPT system disk booted the desktop in BIOS and UEFI over VirtIO-blk and NVMe. Tests covered AFS persistence/remount, unrelated disks, duplicate identity rejection and damaged GPT/kernel paths; full desktop controls passed from the GPT disk in both firmware modes. `verify_system_disk.py` accepted the 512-byte-sector image and wrote a whole-image/partition SHA-256 manifest under `build/`.
 - The UEFI-only 4 KiB-sector GPT desktop image booted from a 4 KiB NVMe namespace. Its QEMU test verified AFS writes/remounts and preservation of all bytes outside the AFS partition; the standalone image verifier accepted it with logical sector size 4096.
@@ -900,6 +902,8 @@ AFS file self-test passed through the batched path. The storage-write suite
 passed all 28 normal, delayed and error configurations across BIOS/UEFI,
 Legacy/Modern, and one/four CPUs; the 8,193-byte ring-3 read-back and persistence
 checks passed. `make virtio-prefetch-qemu-test` passed its BIOS/UEFI mode and
-fallback checks. The full `afs-mount-test` still stalls later in its combined
-AEX scheduler test, after the AFS read marker; that stall also occurs with the
-previous single-block AFS read path and remains open. No physical disk was used.
+fallback checks. On 2026-12-28, the combined `afs-mount-test` also passed after
+fixing an AEX fixture's invalid-right mask and scheduler-sensitive child-state
+assertions. The suite verified AFS reads, scoped child operations, multi-child
+wait/reap, persistence after remount, journal recovery and corrupt-image
+rejection. No physical disk was used.
