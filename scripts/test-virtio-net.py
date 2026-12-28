@@ -731,10 +731,10 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     last_traffic_class = 0
     last_urgent_pointer = 0
 
-    def receive() -> tuple[int, int, int, int, int, bytes]:
+    def receive(timeout: float = 5) -> tuple[int, int, int, int, int, bytes]:
         nonlocal last_options, last_traffic_class, last_urgent_pointer
         while True:
-            frame = frame_read(connection, 5)
+            frame = frame_read(connection, timeout)
             if len(frame) >= 86 and frame[12:14] == b"\x86\xdd" and frame[20] == 58 and \
                     frame[54] == 135 and frame[62:78] == peer:
                 response = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
@@ -945,13 +945,29 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
                            f"seq={limited_second[2]} length={len(limited_second[5])} "
                            f"expected={initial_end + 50} staged={[(p[2], len(p[5])) for p in staged]}")
     send(8080, 40200, remote + 1, base + 50, 0x10,
-         sacks=[(sacked_start, initial_end + 100)], window=staged_length + 150)
+         sacks=[(sacked_start, initial_end + 100)], window=staged_length + 100)
     fast_retransmit = until(data=True)
     if fast_retransmit[:2] != (40200, 8080) or fast_retransmit[2] != base + 50 or \
             fast_retransmit[5] != staged[0][5]:
         raise RuntimeError("third duplicate ACK did not retransmit the missing first segment")
+    rto_retransmit = until(data=True)
+    if rto_retransmit[:2] != fast_retransmit[:2] or rto_retransmit[2] != fast_retransmit[2] or \
+            rto_retransmit[5] != fast_retransmit[5]:
+        raise RuntimeError(f"TCP recovery emitted another segment before the expected RTO: "
+                           f"first={(fast_retransmit[2], len(fast_retransmit[5]))}, "
+                           f"next={(rto_retransmit[2], len(rto_retransmit[5]))}")
+    # The timeout clears the SACK scoreboard but retains the recovery point.
+    # Fresh SACKs below that point must not start another recovery episode.
+    send(8080, 40200, remote + 1, base + 50, 0x10,
+         sacks=[(sacked_start, initial_end + 100)], window=staged_length + 100)
+    try:
+        unexpected = receive(0.15)
+    except TimeoutError:
+        pass
+    else:
+        raise RuntimeError(f"fresh SACK below the RTO RecoveryPoint triggered output: {unexpected[:5]}")
     covered = base + 150 + staged_length
-    send(8080, 40200, remote + 1, covered, 0x50, window=staged_length + 150)
+    send(8080, 40200, remote + 1, covered, 0x50, window=staged_length + 100)
     received = bytearray(1500)
     received[:covered - base] = b"\x01" * (covered - base)
     contiguous = covered - base
@@ -1452,7 +1468,8 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if tcp:
                 test_tcp_transport(connection, process, selector, serial)
                 wait_serial(process, selector, serial, b"AETHER TCP CLIENT PASS", 10)
-                print(f"IPv6 TCP, Limited Transmit, ECN, retransmission and close passed under QEMU {firmware.upper()}")
+                print(f"IPv6 TCP, Limited Transmit, RTO RecoveryPoint, ECN, "
+                      f"retransmission and close passed under QEMU {firmware.upper()}")
                 return
             if dns:
                 test_dns_transport(connection, process, selector, serial)

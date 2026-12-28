@@ -511,11 +511,11 @@ the receiver window and `cwnd + 2 MSS`, without changing `cwnd`. With SACK,
 the ACK must add new SACK information. Those bytes are excluded from the
 fast-recovery `ssthresh` calculation. Host tests cover the two sends, their
 window bound, queued duplicate ACKs, SACK gating, and partial ACK accounting.
-The independent BIOS/UEFI QEMU peer verifies both Limited Transmit sends and
-the third-duplicate-ACK retransmission. If an RTO interrupts SACK recovery,
-AETHER retains the recovery point and does not enter a new
-recovery phase until a cumulative ACK reaches it; the host test covers fresh
-SACK information arriving below that boundary. See
+The independent BIOS/UEFI QEMU peer verifies both Limited Transmit sends,
+third-duplicate-ACK retransmission, RTO retransmission of the same missing
+range, suppression after fresh SACK information below the retained recovery
+point, and release when cumulative ACK reaches the boundary. Host tests also
+cover that RecoveryPoint behavior. See
 [RFC 3042](https://www.rfc-editor.org/rfc/rfc3042.html) for Limited Transmit
 and [RFC 5681](https://www.rfc-editor.org/rfc/rfc5681.html) for its duplicate
 ACK and congestion-control requirements.

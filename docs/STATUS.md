@@ -862,8 +862,10 @@ for each of the first two duplicate ACKs, within the peer window and
 not change `cwnd`. Fast-recovery `ssthresh` excludes its sent bytes. Host tests
 cover SACK and non-SACK sends, queued ACKs and partial acknowledgements. The
 independent BIOS/UEFI QEMU peer verifies both Limited Transmit sends followed
-by retransmission on the third duplicate ACK. Other recovery-after-RTO
-details and broader conformance remain open. DSACK receive reporting has host
+by retransmission on the third duplicate ACK, an RTO retransmission of that
+same missing range, suppression after new SACK information below the retained
+RecoveryPoint, and release at the cumulative ACK boundary. Other recovery-after-
+RTO details and broader conformance remain open. DSACK receive reporting has host
 coverage, and the independent QEMU peer asserts both out-of-order and
 cumulatively acknowledged cases.
 
