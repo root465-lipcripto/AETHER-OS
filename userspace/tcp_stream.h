@@ -25,7 +25,7 @@ struct aether_tcp_sent {
 /* Bounded send queue, retransmission records, and receive reassembly. */
 struct aether_tcp_stream {
     enum aether_tcp_state state;
-    uint32_t snd_una, snd_nxt, rcv_nxt, flight_seq, snd_wl1, snd_wl2;
+    uint32_t snd_una, snd_nxt, rcv_nxt, flight_seq, snd_wl1, snd_wl2, urgent_mark;
     uint32_t rto, srtt, rttvar;
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint64_t data_timer, last_data_sent;
@@ -40,7 +40,7 @@ struct aether_tcp_stream {
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent, window_scaling;
     bool timestamps, have_ts_sent;
-    bool ecn, ecn_echo, ecn_reduced, cwr_pending;
+    bool ecn, ecn_echo, ecn_reduced, cwr_pending, urgent_valid;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];
     /* Indexed by absolute sequence number modulo the send-buffer capacity. */
     uint8_t sacked[(AETHER_TCP_TX_CAPACITY + 7u) / 8u];
@@ -53,6 +53,9 @@ void aether_tcp_listen(struct aether_tcp_stream *stream, uint32_t initial_sequen
 void aether_tcp_input(struct aether_tcp_stream *stream, const struct aether_tcp_segment *segment, uint64_t now);
 size_t aether_tcp_write(struct aether_tcp_stream *stream, const uint8_t *data, size_t length);
 size_t aether_tcp_read(struct aether_tcp_stream *stream, uint8_t *data, size_t capacity);
+/* Returns the receive urgent boundary as bytes from the first unread stream
+   byte. The distance may exceed buffered data while the marker is in flight. */
+bool aether_tcp_urgent_offset(const struct aether_tcp_stream *stream, uint16_t *offset);
 void aether_tcp_close(struct aether_tcp_stream *stream);
 /* Produces one segment. Call only when the network can transmit immediately.
    Addresses and ports are supplied by the caller after this function returns. */

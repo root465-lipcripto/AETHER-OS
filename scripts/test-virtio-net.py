@@ -732,10 +732,20 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
 
     def receive() -> tuple[int, int, int, int, int, bytes]:
         nonlocal last_options, last_traffic_class
-        frame = frame_read(connection, 5)
+        while True:
+            frame = frame_read(connection, 5)
+            if len(frame) >= 86 and frame[12:14] == b"\x86\xdd" and frame[20] == 58 and \
+                    frame[54] == 135 and frame[62:78] == peer:
+                response = bytes((136, 0, 0, 0, 0x60, 0, 0, 0)) + peer + bytes((2, 1)) + peer_mac
+                frame_write(connection, icmpv6_frame(peer, link_local, peer_mac, MAC, response, 255))
+                continue
+            break
         if len(frame) < 74 or frame[:6] != peer_mac or frame[6:12] != MAC or frame[20] != 6 or \
                 frame[22:38] != local or frame[38:54] != peer:
-            raise RuntimeError("invalid outbound TCP frame")
+            raise RuntimeError(f"invalid outbound TCP frame: length={len(frame)} eth_dst={frame[:6].hex()} "
+                               f"eth_src={frame[6:12].hex()} next={frame[20] if len(frame) > 20 else -1} "
+                               f"ip_src={frame[22:38].hex() if len(frame) >= 38 else ''} "
+                               f"ip_dst={frame[38:54].hex() if len(frame) >= 54 else ''}")
         tcp = frame[54:]
         last_traffic_class = ((frame[14] & 0x0f) << 4) | (frame[15] >> 4)
         header = (tcp[12] >> 4) * 4
@@ -761,7 +771,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     def send(src: int, dst: int, seq: int, ack: int, flags: int, data: bytes = b"", mss: int = 0,
              sack_permitted: bool = False, sacks: list[tuple[int, int]] | None = None,
              scale: int | None = None, window: int = 4096, timestamp: int | None = None,
-             traffic_class: int = 0) -> None:
+             traffic_class: int = 0, urgent_pointer: int = 0) -> None:
         nonlocal peer_timestamp
         options = struct.pack("!BBH", 2, 4, mss) if mss else b""
         if scale is not None:
@@ -777,7 +787,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
             options += b"".join(struct.pack("!II", left & 0xffffffff, right & 0xffffffff) for left, right in sacks)
         options += bytes((-len(options)) % 4)
         tcp = bytearray(struct.pack("!HHIIHHHH", src, dst, seq & 0xffffffff, ack & 0xffffffff,
-                                    ((20 + len(options)) // 4 << 12) | flags, window, 0, 0) + options + data)
+                                    ((20 + len(options)) // 4 << 12) | flags, window, 0, urgent_pointer) + options + data)
         struct.pack_into("!H", tcp, 16, checksum(peer + local + struct.pack("!I3xB", len(tcp), 6) + tcp))
         header = bytearray(40)
         header[0] = 0x60 | (traffic_class >> 4)
@@ -830,7 +840,7 @@ def test_tcp_transport(connection: socket.socket, process: subprocess.Popen[byte
     stale_ack = until(0x10)
     if stale_ack[3] != peer_seq + 1:
         raise RuntimeError("stale TCP timestamp passed PAWS")
-    send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x18, b"wo")
+    send(8080, 40000, peer_seq + 1, syn[2] + 6, 0x38, b"wo", urgent_pointer=3)
     fin = until(1)
     if fin[:4] != (40000, 8080, (syn[2] + 6) & 0xffffffff, peer_seq + 6):
         raise RuntimeError("invalid TCP FIN")

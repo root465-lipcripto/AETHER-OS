@@ -20,7 +20,7 @@ struct aether_tcp_sack { uint32_t left, right; };
 
 struct aether_tcp_segment {
     uint8_t source[16], destination[16];
-    uint16_t source_port, destination_port, window, mss;
+    uint16_t source_port, destination_port, window, mss, urgent_pointer;
     uint32_t sequence, acknowledgement;
     uint8_t flags, traffic_class;
     bool sack_permitted, window_scale_present, timestamp_present;

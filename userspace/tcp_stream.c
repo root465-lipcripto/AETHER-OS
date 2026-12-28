@@ -284,6 +284,14 @@ static void receive_fin(struct aether_tcp_stream *s, uint64_t now) {
 static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_segment *p,
                          int32_t offset, uint64_t now) {
     unsigned window = AETHER_TCP_RX_CAPACITY - s->rx_length;
+    if ((p->flags & AETHER_TCP_URG) && p->urgent_pointer && p->length) {
+        uint32_t mark = p->sequence + p->urgent_pointer;
+        int32_t distance = (int32_t)(mark - (s->rcv_nxt - s->rx_length));
+        if (distance >= 0 && (uint32_t)distance <= window &&
+            (!s->urgent_valid || (int32_t)(mark - s->urgent_mark) > 0)) {
+            s->urgent_mark = mark; s->urgent_valid = true;
+        }
+    }
     int64_t fin_offset = (int64_t)offset + (int64_t)p->length;
     if ((p->flags & AETHER_TCP_FIN) && !s->fin_pending && fin_offset >= 0 &&
         (uint64_t)fin_offset < window) {
@@ -318,8 +326,7 @@ static void receive_data(struct aether_tcp_stream *s, const struct aether_tcp_se
     s->ack_pending = true;
 }
 void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segment *p, uint64_t now) {
-    if (!s || !p || s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED ||
-        (p->flags & AETHER_TCP_URG)) return;
+    if (!s || !p || s->state == AETHER_TCP_CLOSED || s->state == AETHER_TCP_FAILED) return;
     if (s->state == AETHER_TCP_LISTEN) {
         if ((p->flags & (AETHER_TCP_SYN | AETHER_TCP_ACK | AETHER_TCP_RST | AETHER_TCP_FIN)) != AETHER_TCP_SYN ||
             p->length) return;
@@ -473,6 +480,14 @@ size_t aether_tcp_read(struct aether_tcp_stream *s, uint8_t *data, size_t capaci
     if (!s->rx_length) s->rx_start = 0;
     if (count) s->ack_pending = true;
     return count;
+}
+bool aether_tcp_urgent_offset(const struct aether_tcp_stream *s, uint16_t *offset) {
+    if (!s || !offset || !s->urgent_valid) return false;
+    uint32_t first_unread = s->rcv_nxt - s->rx_length;
+    int32_t distance = (int32_t)(s->urgent_mark - first_unread);
+    if (distance < 0 || (uint32_t)distance > AETHER_TCP_RX_CAPACITY) return false;
+    *offset = (uint16_t)distance;
+    return true;
 }
 void aether_tcp_close(struct aether_tcp_stream *s) {
     if (!s) return;

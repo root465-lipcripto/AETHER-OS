@@ -804,3 +804,16 @@ and close. Expanded cases verify SYN and FIN sequence-space accounting when
 payload is present and verify that incoming RSTs do not trigger reset loops.
 URG handling, path-MTU discovery and full TCP conformance remain open. No
 physical NIC was used.
+
+## 2026-12-28 — TCP receive urgent markers
+
+The IPv6 TCP codec now retains the 16-bit urgent pointer and the stream tracks
+the marker as an absolute sequence boundary. The TCP service exposes a bounded
+query returning the marker offset from the first unread byte, including when
+the boundary is ahead of currently contiguous data. A ring-3 client and an
+independent peer verify out-of-order urgent data, offset movement as bytes are
+read, and marker clearance after the read cursor passes it. Host codec and
+stream tests and `make tcp-qemu-test` passed under BIOS and UEFI. The API is
+poll-based; asynchronous urgent notifications and transmit-side urgent data
+remain unimplemented. Full TCP conformance and physical NIC behavior remain
+open.

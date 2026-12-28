@@ -46,7 +46,7 @@ size_t aether_tcp_frame(const uint8_t mac[6], const uint8_t peer[6],
     put16(tcp, s->source_port); put16(tcp + 2, s->destination_port);
     put32(tcp + 4, s->sequence); put32(tcp + 8, s->acknowledgement);
     tcp[12] = (uint8_t)((header / 4) << 4); tcp[13] = s->flags;
-    put16(tcp + 14, s->window);
+    put16(tcp + 14, s->window); put16(tcp + 18, (s->flags & AETHER_TCP_URG) ? s->urgent_pointer : 0);
     size_t at = 20;
     if ((s->flags & AETHER_TCP_SYN) && s->mss) {
         tcp[at++] = 2; tcp[at++] = 4; put16(tcp + at, s->mss); at += 2;
@@ -122,7 +122,7 @@ bool aether_tcp_parse(const uint8_t *frame, size_t length, const uint8_t mac[6],
     s->source_port = get16(tcp); s->destination_port = get16(tcp + 2);
     s->sequence = get32(tcp + 4); s->acknowledgement = get32(tcp + 8);
     s->flags = tcp[13]; s->traffic_class = ip.traffic_class;
-    s->window = get16(tcp + 14); s->mss = mss;
+    s->window = get16(tcp + 14); s->urgent_pointer = get16(tcp + 18); s->mss = mss;
     s->sack_permitted = sack_permitted; s->sack_count = sack_count;
     s->window_scale_present = window_scale_present; s->window_scale = window_scale;
     s->timestamp_present = timestamp_present; s->ts_value = ts_value; s->ts_echo = ts_echo;

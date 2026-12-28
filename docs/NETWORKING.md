@@ -518,9 +518,17 @@ data packet. It does not mark pure ACKs or handshake packets ECN-capable.
 The behavior follows the TCP mechanism in
 [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168); newer ECN extensions and a
 full conformance suite remain open. IPv6 fragment reassembly runs before TCP;
-path-MTU discovery is not implemented. The transport still drops URG-marked
-segments and does not report urgent-pointer advances to applications. An
-unmatched tuple now receives a sequence-correct stateless RST unless the
+path-MTU discovery is not implemented. Following
+[RFC 9293 section 3.8.5](https://datatracker.ietf.org/doc/html/rfc9293#section-3.8.5),
+the receive path parses URG pointers, tracks the sequence-space boundary across
+out-of-order data, and exposes the `AETHER_TCP_URGENT` query to report its
+offset from the first unread byte. Its five-byte result contains operation,
+status, pending flag and big-endian 16-bit offset; the offset can point ahead
+of contiguous buffered data but stays inside the bounded receive window.
+Applications can poll this boundary as they consume data. Asynchronous urgent
+notifications and sending urgent data are not implemented, so this is partial
+URG support.
+An unmatched tuple now receives a sequence-correct stateless RST unless the
 incoming segment is itself a reset. The service generates initial sequence
 numbers internally and returns `AETHER_TCP_NO_ENTROPY` if its key cannot be
 initialized. The implementation remains an early bounded transport.
@@ -529,14 +537,19 @@ initialized. The implementation remains an early bounded transport.
 checks state transitions, sequence wraparound, partial ACKs, zero windows,
 timeouts, simultaneous open and close. `make tcp-qemu-test` exercises active,
 passive and simultaneous-open connections with an independent IPv6 peer on
-BIOS and UEFI, including a retransmission after a deliberately withheld ACK. The bulk-transfer test
-drops a segment and checks retransmission after three duplicate ACKs.
+BIOS and UEFI, including a retransmission after a deliberately withheld ACK.
+The bulk-transfer test drops a segment and checks retransmission after three
+duplicate ACKs.
 It also negotiates SACK and ECN, injects a CE-marked data segment, checks the
 receiver's ECE response, observes CWR on the next data packet, checks the
 receiver's gap report and sends selective acknowledgements during bulk loss
 recovery. The independent peer also verifies the ACK and non-ACK stateless RST
 sequence rules, payload/SYN/FIN sequence-space accounting, and reset-loop
-suppression for segments sent to closed tuples under both firmware paths.
+suppression for segments sent to closed tuples under both firmware paths. Its
+urgent-data exchange checks that the application sees the marker three bytes
+past the first unread byte after out-of-order data is assembled and that the
+marker clears after the application reads past the boundary. Host tests also
+check offset movement as the read cursor advances.
 
 ## System randomness
 

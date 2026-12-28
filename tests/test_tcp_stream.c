@@ -51,6 +51,36 @@ static void test_reorder(void) {
     p = input(s.rcv_nxt - 2, 101, AETHER_TCP_ACK, "xxok"); aether_tcp_input(&s, &p, 6);
     assert(aether_tcp_read(&s, data, sizeof(data)) == 2 && !memcmp(data, "ok", 2));
 }
+static void test_urgent_pointer(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p = input(1002, 101, AETHER_TCP_ACK | AETHER_TCP_URG, "cd");
+    uint8_t data[8]; uint16_t offset = 0;
+    established(&s, 1000);
+    p.urgent_pointer = 2;
+    aether_tcp_input(&s, &p, 2);
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 4);
+    p = input(1000, 101, AETHER_TCP_ACK, "ab");
+    aether_tcp_input(&s, &p, 3);
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 4);
+    assert(aether_tcp_read(&s, data, 2) == 2 && !memcmp(data, "ab", 2));
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 2);
+    assert(aether_tcp_read(&s, data, 2) == 2 && !memcmp(data, "cd", 2));
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 0);
+    p = input(1004, 101, AETHER_TCP_ACK, "ef");
+    aether_tcp_input(&s, &p, 4);
+    assert(aether_tcp_read(&s, data, 1) == 1 && data[0] == 'e');
+    assert(!aether_tcp_urgent_offset(&s, &offset));
+    p = input(1006, 101, AETHER_TCP_ACK | AETHER_TCP_URG, "gh");
+    p.urgent_pointer = 2;
+    aether_tcp_input(&s, &p, 5);
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 3);
+    assert(aether_tcp_read(&s, data, sizeof(data)) == 3 && !memcmp(data, "fgh", 3));
+    assert(aether_tcp_urgent_offset(&s, &offset) && offset == 0);
+    p = input(1008, 101, AETHER_TCP_ACK, "i");
+    aether_tcp_input(&s, &p, 6);
+    assert(aether_tcp_read(&s, data, 1) == 1 && data[0] == 'i');
+    assert(!aether_tcp_urgent_offset(&s, &offset));
+}
 static void test_congestion(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -386,6 +416,7 @@ int main(void) {
     aether_tcp_expire(&s, 105 + AETHER_TCP_FIN_WAIT_2_TICKS);
     assert(s.state == AETHER_TCP_FAILED);
     test_reorder();
+    test_urgent_pointer();
     test_congestion();
     test_persist();
     test_sack();

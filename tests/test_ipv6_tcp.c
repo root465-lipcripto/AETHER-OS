@@ -68,7 +68,10 @@ int main(void) {
     s.timestamp_present = false;
     s.sack_count = 5;
     assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
-    s.sack_count = 1; s.flags = AETHER_TCP_SYN;
+    s.sack_count = 1; s.flags = AETHER_TCP_ACK | AETHER_TCP_URG; s.urgent_pointer = 3;
+    n = aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame));
+    assert(n && aether_tcp_parse(frame, n, mac, &out) && out.urgent_pointer == 3);
+    s.flags = AETHER_TCP_SYN;
     assert(!aether_tcp_frame(peer, mac, &s, 64, frame, sizeof(frame)));
     puts("IPv6 TCP framing, checksum and bounds tests passed");
     return 0;

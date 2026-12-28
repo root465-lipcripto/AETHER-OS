@@ -147,6 +147,13 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         put16(reply + 5, writable ? AETHER_TCP_TX_CAPACITY - s->tx_length : 0);
         return 7;
     }
+    if (op == AETHER_TCP_URGENT && size == 1) {
+        uint16_t offset = 0;
+        reply[1] = AETHER_TCP_OK;
+        reply[2] = aether_tcp_urgent_offset(s, &offset) ? 1u : 0u;
+        put16(reply + 3, offset);
+        return 5;
+    }
     if (op == AETHER_TCP_WRITE && size >= 2 && size <= 64) {
         size_t n = aether_tcp_write(s, m + 1, size - 1);
         reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
