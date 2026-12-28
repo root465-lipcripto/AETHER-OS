@@ -649,11 +649,11 @@ def test_dns_tcp_exchange(connection: socket.socket, local: bytes, peer: bytes,
         frame_write(connection, MAC + peer_mac + b"\x86\xdd" + header + tcp)
 
     seq, _, flags, data = receive()
-    if flags != 2 or data:
-        raise RuntimeError("missing DNS TCP SYN")
+    if flags not in (2, 0xc2) or data:
+        raise RuntimeError(f"invalid DNS TCP SYN; flags={flags:#x} data={data!r}")
     client = (seq + 1) & 0xffffffff
     server = 12000
-    send(server, client, 0x12)
+    send(server, client, 0x52 if flags == 0xc2 else 0x12)
     server += 1
     for _ in range(8):
         seq, ack, flags, data = receive()

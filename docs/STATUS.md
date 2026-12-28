@@ -829,9 +829,8 @@ clients also consume these events without mistaking them for command replies.
 The bounded polling query remains available. `make ipv6-tcp-test
 tcp-stream-test` passed, as did the urgent event receive/clear assertions in
 the independent TCP peer test under BIOS and UEFI QEMU with the EPYC-v4 model.
-HTTP GET integration also passed under both firmware modes. The DNS integration
-test was attempted twice and stopped in its BIOS run at the DNS-over-TCP
-fallback: its peer did not observe the expected SYN after the UDP truncation
-response, while the guest had already printed `AETHER DNS RESOLVE PASS`. DNS
-fallback is therefore not counted as verified in this run. No physical AMD
-hardware was tested.
+HTTP GET and DNS discovery, search, failover, UDP/TCP fallback and AAAA
+resolution passed under both firmware modes. The DNS peer now accepts the
+client's ECN-capable SYN and replies with ECE when ECN was offered. Its prior
+exact-SYN check incorrectly rejected the valid `SYN+ECE+CWR` flags. No physical
+AMD hardware was tested.
