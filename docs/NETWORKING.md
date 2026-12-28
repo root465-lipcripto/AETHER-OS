@@ -12,6 +12,18 @@ Parsing does not process option actions, authenticate packets, perform routing, 
 
 The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and the Hop-by-Hop processing considerations in [RFC 9673](https://www.rfc-editor.org/rfc/rfc9673/); ECN reassembly follows [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168/). `make ipv6-reassembly-test` covers out-of-order and overlapping pieces, limits, expiry, atomic fragments, pre-fragment extensions and ECN combinations. `make udp-qemu-test` verifies out-of-order IPv6 fragments deliver a checked UDP datagram to a ring-3 endpoint under BIOS and UEFI. Host parser tests cover malformed lengths, extension limits, fragment fields and opaque headers.
 
+## IPv4 DHCP client
+
+The standalone DHCPv4 client implements bounded BOOTP framing and the
+Discover/Offer/Request/Ack address exchange, retransmission backoff, T1 renewal,
+T2 rebinding and lease expiry. It validates the transaction ID, Ethernet
+client identity, cookie, option lengths, server identifier, contiguous subnet
+mask and ordered lease timers. Router and DNS parameters are retained when
+present. `make dhcp4-test` covers these cases and malformed input. The client
+is not yet wired into `ipv6-control`, IPv4 address conflict probes, routing or
+UDP endpoints; no DHCPv4 QEMU interoperability claim is made. DHCP message
+behavior follows [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
+
 ## IPv6 control service
 
 The `ipv6-control` AEX service handles Neighbor Discovery, router advertisements and solicitation, SLAAC address lifetimes, DHCPv6, neighbor resolution, DNS, UDP endpoints, and TCP streams. Its ICMPv6 handling validates checksums, destinations, hop limits for Neighbor Discovery, and option lengths. It derives link-local and per-prefix global addresses with RFC 7217 stable opaque identifiers from a persistent per-install secret and probes them with Duplicate Address Detection before use. Fragment reassembly is bounded and tested. A complete production Neighbor Discovery policy remains open. The service consumes the shared receive queue, so it must be the active network consumer.

@@ -187,6 +187,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
 - [x] Add an independently tested IPv4 UDP frame codec with IPv4 and UDP checksum handling, strict lengths, and fragment rejection; retain service integration as open work.
 - [x] Add a bounded Ethernet/IPv4 ARP codec for requests, replies and zero-sender address probes; retain service integration and conflict-defense state as open work.
+- [x] Add a bounded DHCPv4 client state machine for Discover/Offer/Request/Ack, lease renewal, rebinding and expiry with strict BOOTP/options validation; retain control-service integration and address conflict checks as open work.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
