@@ -834,3 +834,13 @@ resolution passed under both firmware modes. The DNS peer now accepts the
 client's ECN-capable SYN and replies with ECE when ECN was offered. Its prior
 exact-SYN check incorrectly rejected the valid `SYN+ECE+CWR` flags. No physical
 AMD hardware was tested.
+
+## 2026-12-28 — Host and firmware regression pass
+
+The complete `make test` suite passed, including host checks for the boot
+tools, AFS and AEX images, CPU and ACPI parsing, memory, network protocols,
+cryptography, desktop, terminal and arcade. `make qemu-test uefi-test` also
+passed with QEMU's EPYC-v4 CPU model: BIOS smoke and corruption checks, E820
+truncation, a larger BIOS kernel, UEFI smoke and GOP pixel checks, plus
+rejection of empty, truncated and altered UEFI kernel files. This remains
+emulator evidence; physical AMD validation was not performed.
