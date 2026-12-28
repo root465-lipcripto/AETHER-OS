@@ -42,12 +42,21 @@ def checksum(data: bytes) -> int:
     return (~total) & 0xffff
 
 
-def frame_read(connection: socket.socket, timeout: float) -> bytes:
-    connection.settimeout(timeout)
-    size = struct.unpack("!I", receive_exact(connection, 4))[0]
-    if size < 14 or size > 2048:
-        raise RuntimeError(f"invalid QEMU socket frame length: {size}")
-    return receive_exact(connection, size)
+def frame_read(connection: socket.socket, timeout: float, *, include_dhcp4: bool = False) -> bytes:
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("timed out waiting for a QEMU Ethernet frame")
+        connection.settimeout(remaining)
+        size = struct.unpack("!I", receive_exact(connection, 4))[0]
+        if size < 14 or size > 2048:
+            raise RuntimeError(f"invalid QEMU socket frame length: {size}")
+        frame = receive_exact(connection, size)
+        ipv4_dhcp = len(frame) >= 42 and frame[12:14] == b"\x08\x00" and \
+            frame[14] >> 4 == 4 and frame[23] == 17 and frame[34:38] == b"\x00\x44\x00\x43"
+        if (ipv4_dhcp if include_dhcp4 else not ipv4_dhcp):
+            return frame
 
 
 def receive_exact(connection: socket.socket, size: int) -> bytes:
@@ -118,6 +127,66 @@ def udp6_frame(source: bytes, destination: bytes, source_mac: bytes,
     struct.pack_into("!H", header, 4, len(datagram))
     header[8:24], header[24:40] = source, destination
     return destination_mac + source_mac + b"\x86\xdd" + header + datagram
+
+
+def ipv4_udp_frame(source: bytes, destination: bytes, source_mac: bytes,
+                   destination_mac: bytes, source_port: int, destination_port: int,
+                   payload: bytes) -> bytes:
+    datagram = bytearray(struct.pack("!HHHH", source_port, destination_port, 8 + len(payload), 0) + payload)
+    pseudo = source + destination + b"\0\x11" + struct.pack("!H", len(datagram))
+    value = checksum(pseudo + datagram) or 0xffff
+    struct.pack_into("!H", datagram, 6, value)
+    header = bytearray(20)
+    header[0], header[8], header[9] = 0x45, 64, 17
+    struct.pack_into("!HHH", header, 2, 20 + len(datagram), 1, 0x4000)
+    header[12:16], header[16:20] = source, destination
+    struct.pack_into("!H", header, 10, checksum(bytes(header)))
+    return destination_mac + source_mac + b"\x08\x00" + header + datagram
+
+
+def dhcp4_options(message: bytes) -> dict[int, list[bytes]]:
+    if len(message) < 240 or message[236:240] != bytes((99, 130, 83, 99)):
+        raise RuntimeError("invalid DHCPv4 BOOTP cookie or fixed header")
+    options: dict[int, list[bytes]] = {}
+    offset = 240
+    while offset < len(message):
+        code = message[offset]
+        offset += 1
+        if code == 0:
+            continue
+        if code == 255:
+            return options
+        if offset >= len(message):
+            raise RuntimeError("truncated DHCPv4 option length")
+        size = message[offset]
+        offset += 1
+        if size > len(message) - offset:
+            raise RuntimeError("truncated DHCPv4 option value")
+        options.setdefault(code, []).append(message[offset:offset + size])
+        offset += size
+    raise RuntimeError("DHCPv4 message omitted end option")
+
+
+def dhcp4_reply(message_type: int, xid: bytes, client_mac: bytes, address: bytes,
+                server: bytes, lease: int = 12, renew: int = 3, rebind: int = 8) -> bytes:
+    message = bytearray(300)
+    message[0:3] = bytes((2, 1, 6))
+    message[4:8] = xid
+    message[16:20] = address
+    message[28:34] = client_mac
+    message[236:240] = bytes((99, 130, 83, 99))
+    option_bytes = bytearray()
+    values = ((53, bytes((message_type,))), (54, server),
+              (1, bytes((255, 255, 255, 0))), (3, server),
+              (6, bytes((192, 0, 2, 53))),
+              (51, struct.pack("!I", lease)), (58, struct.pack("!I", renew)),
+              (59, struct.pack("!I", rebind)))
+    for code, value in values:
+        option_bytes.extend((code, len(value)))
+        option_bytes.extend(value)
+    option_bytes.append(255)
+    message[240:240 + len(option_bytes)] = option_bytes
+    return bytes(message)
 
 
 def ipv6_fragment_frame(source: bytes, destination: bytes, source_mac: bytes,
@@ -357,6 +426,63 @@ def test_dhcp6_exchange(connection: socket.socket) -> None:
     frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, foreign_reply, 1))
     frame_write(connection, udp6_frame(peer, local, peer_mac, MAC, 547, 546, reply, 1))
     check_dad_probe(connection, str(ipaddress.IPv6Address(address)))
+
+
+def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[bytes],
+                        selector: selectors.BaseSelector, serial: bytearray) -> None:
+    peer_mac = bytes.fromhex("020000000001")
+    server = bytes((192, 0, 2, 1))
+    address = bytes((192, 0, 2, 42))
+    broadcast = bytes((255, 255, 255, 255))
+
+    def read_request(timeout: float = 6) -> tuple[bytes, dict[int, list[bytes]]]:
+        frame = frame_read(connection, timeout, include_dhcp4=True)
+        if len(frame) < 14 + 20 + 8 + 300 or frame[:6] != b"\xff" * 6 or \
+                frame[6:12] != MAC or frame[12:14] != b"\x08\x00" or \
+                frame[14] != 0x45 or frame[23] != 17 or checksum(frame[14:34]) != 0:
+            raise RuntimeError(f"invalid IPv4 DHCP Ethernet/IP frame: {frame.hex()}")
+        if frame[26:30] != bytes(4) and frame[26:30] != address:
+            raise RuntimeError("DHCPv4 request used an unexpected source address")
+        ip_length = struct.unpack_from("!H", frame, 16)[0]
+        udp_length = struct.unpack_from("!H", frame, 38)[0]
+        if ip_length != 20 + udp_length or udp_length < 8 + 300 or \
+                struct.unpack_from("!HH", frame, 34) != (68, 67) or \
+                checksum(frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
+                         frame[34:34 + udp_length]) != 0:
+            raise RuntimeError("DHCPv4 UDP length, ports or checksum are invalid")
+        message = frame[42:34 + udp_length]
+        if len(message) != 300 or message[0:3] != bytes((1, 1, 6)) or \
+                message[28:34] != MAC:
+            raise RuntimeError("invalid DHCPv4 BOOTP request identity or size")
+        return message, dhcp4_options(message)
+
+    discover, options = read_request()
+    xid = discover[4:8]
+    if options.get(53) != [b"\x01"] or options.get(61) != [b"\x01" + MAC] or \
+            options.get(50) or options.get(54) or options.get(55) != [bytes((1, 3, 6, 51, 54, 58, 59))]:
+        raise RuntimeError("DHCPv4 Discover omitted client identity or parameter request list")
+
+    stale = bytearray(dhcp4_reply(2, (int.from_bytes(xid, "big") ^ 1).to_bytes(4, "big"),
+                                  MAC, address, server))
+    frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, bytes(stale)))
+    offer = dhcp4_reply(2, xid, MAC, address, server)
+    frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, offer))
+    request, options = read_request()
+    if request[4:8] != xid or options.get(53) != [b"\x03"] or \
+            options.get(50) != [address] or options.get(54) != [server]:
+        raise RuntimeError("DHCPv4 Request did not select the valid Offer")
+    ack = dhcp4_reply(5, xid, MAC, address, server)
+    frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, ack))
+    wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE ACK", 5)
+
+    renew, options = read_request(6)
+    renew_xid = renew[4:8]
+    if renew_xid == xid or renew[12:16] != address or renew[10:12] != bytes(2) or \
+            options.get(53) != [b"\x03"] or options.get(50) or options.get(54):
+        raise RuntimeError("DHCPv4 T1 renewal fields or transaction ID are invalid")
+    renewed_ack = dhcp4_reply(5, renew_xid, MAC, address, server)
+    frame_write(connection, ipv4_udp_frame(server, address, peer_mac, MAC, 67, 68, renewed_ack))
+    wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE RENEWED", 5)
 
 
 def receive_dhcp6(connection: socket.socket, expected_type: int) -> tuple[bytes, dict[int, list[bytes]]]:
@@ -1369,13 +1495,13 @@ def wait_serial(process: subprocess.Popen[bytes], selector: selectors.BaseSelect
                                            f"serial:\n{serial.decode(errors='replace')}")
 
 
-def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False) -> None:
+def run_guest(firmware: str, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False, dhcp4: bool = False) -> None:
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="virtio-net-", dir=ROOT / "build") as directory:
-        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http, dhcp, dhcp_info, dhcp_dnsmasq, dnsmasq_log, dnsmasq_server, dnsmasq_rebind, kea_config, kea_env, tcp_pmtu)
+        run_guest_in_directory(firmware, Path(directory), neighbors, udp, large, dns, tcp, random_test, http, dhcp, dhcp_info, dhcp_dnsmasq, dnsmasq_log, dnsmasq_server, dnsmasq_rebind, kea_config, kea_env, tcp_pmtu, dhcp4)
 
 
-def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False) -> None:
+def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = False, udp: bool = False, large: bool = False, dns: bool = False, tcp: bool = False, random_test: bool = False, http: bool = False, dhcp: bool = False, dhcp_info: bool = False, dhcp_dnsmasq: bool = False, dnsmasq_log: Path | None = None, dnsmasq_server: subprocess.Popen[bytes] | None = None, dnsmasq_rebind: bool = False, kea_config: Path | None = None, kea_env: dict[str, str] | None = None, tcp_pmtu: bool = False, dhcp4: bool = False) -> None:
     env = dict(os.environ)
     if not dhcp_dnsmasq:
         env["AETHER_TEST_VIRTIO_NET"] = "1"
@@ -1390,14 +1516,17 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     str(directory / "net-deny.aex"), "net-deny"], cwd=ROOT, check=True)
     subprocess.run([str(ROOT / "scripts/build-network-service.sh"),
                     str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
-    if neighbors or udp or random_test or dhcp or dhcp_info or tcp_pmtu:
-        init_source = "dhcp_init.c" if dhcp else "dhcp_info_init.c" if dhcp_info else "neighbor_init.c"
+    if neighbors or udp or random_test or dhcp or dhcp_info or tcp_pmtu or dhcp4:
+        init_source = "dhcp4_init.c" if dhcp4 else "dhcp_init.c" if dhcp else "dhcp_info_init.c" if dhcp_info else "neighbor_init.c"
         client_source = ("dhcp_client.c" if dhcp else "dhcp_info_client.c" if dhcp_info else "random_client.c" if random_test else
                          "tcp_pmtu_client.c" if tcp_pmtu else
                          "http_client.c" if http else "tcp_client.c" if tcp else
                          "dns_client.c" if dns else "udp_large_client.c" if large else
                          "udp_client.c" if udp else "neighbor_client.c")
-        for source, name in ((init_source, "init.aex"), (client_source, "neighbor-test.aex")):
+        sources = [(init_source, "init.aex")]
+        if not dhcp4:
+            sources.append((client_source, "neighbor-test.aex"))
+        for source, name in sources:
             libraries = []
             if source in ("dns_client.c", "random_client.c"):
                 libraries += ["dns.c", "dns_udp.c", "dns_tcp.c"]
@@ -1430,11 +1559,12 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
     secret_file.write_bytes(IID_SECRET)
     subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                     "ipv6-iid.key", str(secret_file)], cwd=ROOT, check=True)
-    if neighbors or udp or random_test or dhcp or dhcp_info:
+    if neighbors or udp or random_test or dhcp or dhcp_info or dhcp4:
         subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
                         "neighbor", str(directory / "ipv6-control.aex")], cwd=ROOT, check=True)
-        subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
-                        "neighbor-test", str(directory / "neighbor-test.aex")], cwd=ROOT, check=True)
+        if not dhcp4:
+            subprocess.run(["python3", str(ROOT / "tools/afs.py"), "put", str(afs_image),
+                            "neighbor-test", str(directory / "neighbor-test.aex")], cwd=ROOT, check=True)
     if firmware == "uefi":
         subprocess.run([str(ROOT / "scripts" / "build-uefi.sh")], cwd=ROOT,
                        env=env, check=True)
@@ -1608,6 +1738,13 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
                     raise RuntimeError(f"dnsmasq did not reply to DHCPv6 Rebind for the active lease:\n{log_text}")
                 wait_serial(process, selector, serial, b"AETHER DHCP LEASE REFRESH PASS", 20)
                 print(f"DHCPv6 IA_NA, DNS/search and same-server T2 Rebind interoperability passed under QEMU {firmware.upper()}")
+            return
+        if dhcp4:
+            assert connection is not None
+            check_dad_probe(connection)
+            wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
+            test_dhcp4_exchange(connection, process, selector, serial)
+            print(f"DHCPv4 DORA and T1 renewal over VirtIO-net passed under QEMU {firmware.upper()}")
             return
         if dhcp or dhcp_info:
             assert connection is not None
@@ -1892,6 +2029,7 @@ def main() -> int:
     parser.add_argument("--dns", action="store_true")
     parser.add_argument("--dhcp", action="store_true")
     parser.add_argument("--dhcp-info", action="store_true")
+    parser.add_argument("--dhcp4", action="store_true")
     parser.add_argument("--dhcp-server", choices=("peer", "dnsmasq", "dnsmasq-rebind", "kea"), default="peer")
     parser.add_argument("--tcp", action="store_true")
     parser.add_argument("--tcp-pmtu", action="store_true")
@@ -1912,7 +2050,7 @@ def main() -> int:
     for firmware in firmware_modes:
         run_guest(firmware, args.neighbors, args.udp or args.udp_large or args.dns or args.tcp or args.tcp_pmtu or args.http or args.dhcp or args.dhcp_info,
                   args.udp_large, args.dns, args.tcp, args.random, args.http, args.dhcp, args.dhcp_info,
-                  tcp_pmtu=args.tcp_pmtu)
+                  tcp_pmtu=args.tcp_pmtu, dhcp4=args.dhcp4)
     return 0
 
 

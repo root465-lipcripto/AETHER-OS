@@ -14,15 +14,18 @@ The wire format follows [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200/) and 
 
 ## IPv4 DHCP client
 
-The standalone DHCPv4 client implements bounded BOOTP framing and the
+The DHCPv4 client implements bounded BOOTP framing and the
 Discover/Offer/Request/Ack address exchange, retransmission backoff, T1 renewal,
 T2 rebinding and lease expiry. It validates the transaction ID, Ethernet
 client identity, cookie, option lengths, server identifier, contiguous subnet
 mask and ordered lease timers. Router and DNS parameters are retained when
-present. `make dhcp4-test` covers these cases and malformed input. The client
-is not yet wired into `ipv6-control`, IPv4 address conflict probes, routing or
-UDP endpoints; no DHCPv4 QEMU interoperability claim is made. DHCP message
-behavior follows [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
+present. `make dhcp4-test` covers these cases and malformed input. The
+`ipv6-control` network service sends and receives DHCPv4 over the IPv4 UDP
+codec and the raw VirtIO-net interface. IPv4 address conflict probes, normal
+IPv4 routing and UDP endpoints remain open; no DHCPv4 QEMU interoperability
+claim is made yet. `make dhcp4-qemu-test` scripts the Discover/Offer/Request/Ack
+exchange and T1 renewal in BIOS and UEFI QEMU. DHCP message behavior follows
+[RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
 
 ## IPv6 control service
 

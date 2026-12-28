@@ -267,6 +267,11 @@ dhcp4-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace userspace/dhcp4.c tests/test_dhcp4.c -o build/test-dhcp4
 	./build/test-dhcp4
+	python3 tests/test_dhcp4_qemu_harness.py
+
+.PHONY: dhcp4-qemu-test
+dhcp4-qemu-test:
+	python3 ./scripts/test-virtio-net.py --dhcp4 --firmware both
 
 ipv6-reassembly-test:
 	mkdir -p build

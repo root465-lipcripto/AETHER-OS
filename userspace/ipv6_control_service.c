@@ -7,8 +7,11 @@
 #include "ipv6_route.h"
 #include "ipv6_reassembly.h"
 #include "ipv6_udp.h"
+#include "ipv4_udp.h"
+#include "ipv4_arp.h"
 #include "udp_endpoint.h"
 #include "dhcp6.h"
+#include "dhcp4.h"
 #include "tcp_service.h"
 #include "include/tcp_protocol.h"
 #include "include/neighbor_protocol.h"
@@ -209,7 +212,14 @@ int aether_main(void) {
                                           .retrans_ms = 1000, .hop_limit = 64};
     struct aether_slaac slaac = {0};
     struct aether_dhcp6_client dhcp = {0};
+    struct aether_dhcp4_client dhcp4 = {0};
     uint8_t dhcp_message[512];
+    uint8_t dhcp4_message[AETHER_DHCP4_MESSAGE_MAX];
+    uint32_t dhcp4_xid = 0;
+    if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&dhcp4_xid, sizeof(dhcp4_xid)) != sizeof(dhcp4_xid))
+        dhcp4_xid = (uint32_t)aether_call0(AETHER_SYS_CLOCK_TICKS) ^ 0xa37e4d91u;
+    aether_dhcp4_start(&dhcp4, dhcp4_xid,
+                       (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS));
     unsigned router_probes = 0;
     uint64_t router_last = 0;
     struct aether_neighbor_cache cache = {0};
@@ -255,6 +265,28 @@ int aether_main(void) {
             for (size_t i = 0; i < dhcp_length; ++i) udp.payload[i] = dhcp_message[i];
             if (send_udp(&udp, mac, dhcp_multicast_mac, 1, outgoing, sizeof(outgoing)) != AETHER_UDP_OK)
                 return 1;
+        }
+        uint32_t next_dhcp4_xid = 0;
+        (void)aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&next_dhcp4_xid,
+                           sizeof(next_dhcp4_xid));
+        size_t dhcp4_length = aether_dhcp4_client_tick(&dhcp4, mac, now,
+            next_dhcp4_xid, dhcp4_message, sizeof(dhcp4_message));
+        if (dhcp4_length) {
+            static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+            static const uint8_t broadcast_ipv4[4] = {255, 255, 255, 255};
+            const uint8_t *source_ipv4 = (dhcp4.phase == AETHER_DHCP4_RENEWING ||
+                                          dhcp4.phase == AETHER_DHCP4_REBINDING)
+                ? dhcp4.config.address : (const uint8_t[4]){0};
+            const uint8_t *destination_ipv4 = dhcp4.phase == AETHER_DHCP4_RENEWING
+                ? dhcp4.config.server : broadcast_ipv4;
+            size_t frame_size = aether_ipv4_udp_frame(mac, broadcast_mac,
+                source_ipv4, destination_ipv4, 68, 67, 64,
+                dhcp4_message, dhcp4_length, outgoing, sizeof(outgoing));
+            if (!frame_size || aether_call2(AETHER_SYS_NET_FRAME_SEND,
+                    (uintptr_t)outgoing, frame_size) != (int64_t)frame_size) {
+                aether_write("AETHER DHCP4 SEND FAILED\n", 25);
+                return 1;
+            }
         }
         size_t tcp_frame = aether_tcp_service_tick(&routers, &slaac, &cache, mac, address,
                                                     now, outgoing, sizeof(outgoing));
@@ -475,6 +507,26 @@ int aether_main(void) {
         }
         const uint8_t *frame = incoming;
         size_t frame_length = (size_t)length;
+        struct aether_ipv4_udp_packet ipv4_udp_packet;
+        if (aether_ipv4_udp_parse(frame, frame_length, mac, &ipv4_udp_packet)) {
+            if (ipv4_udp_packet.source_port == 67 && ipv4_udp_packet.destination_port == 68 &&
+                dhcp4.phase != AETHER_DHCP4_IDLE) {
+                uint32_t next_xid = 0;
+                (void)aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&next_xid, sizeof(next_xid));
+                enum aether_dhcp4_phase previous_phase = dhcp4.phase;
+                bool accepted = aether_dhcp4_client_receive(&dhcp4, mac, ipv4_udp_packet.payload,
+                    ipv4_udp_packet.length, next_xid, now);
+                if (accepted && dhcp4.phase == AETHER_DHCP4_BOUND) {
+                    if (previous_phase == AETHER_DHCP4_REQUESTING)
+                        aether_write("AETHER DHCP4 LEASE ACK\n", 23);
+                    else
+                        aether_write("AETHER DHCP4 LEASE RENEWED\n", 27);
+                }
+            }
+            continue;
+        }
+        struct aether_arp_packet arp_packet;
+        if (aether_arp_parse(frame, frame_length, &arp_packet)) continue;
         size_t reassembled_length = 0;
         const uint8_t *reassembled = NULL;
         enum aether_ipv6_reassembly_result reassembly_result =
