@@ -1,5 +1,5 @@
 CRYPTO_SOURCES := userspace/sha256.c userspace/tls13_keys.c userspace/chacha20_poly1305.c userspace/tls13_record.c userspace/x25519.c
-.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv4-arp-test ipv4-acd-test ipv4-route-test ipv4-neighbor-test ipv4-udp-endpoint-test ipv4-udp-test dhcp4-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test tcp-pmtu-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test runtime-console-test uefi-compositor-service-test clean
+.PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv4-arp-test ipv4-acd-test ipv4-route-test ipv4-neighbor-test ipv4-udp-endpoint-test ipv4-udp-test ipv4-udp-qemu-test dhcp4-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test tcp-pmtu-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test runtime-console-test uefi-compositor-service-test clean
 
 build:
 	./scripts/build.sh
@@ -282,6 +282,9 @@ ipv4-udp-endpoint-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel -Iuserspace -Iuserspace/include kernel/net_packet.c kernel/ipv4_udp.c userspace/ipv4_udp_endpoint.c tests/test_ipv4_udp_endpoint.c -o build/test-ipv4-udp-endpoint
 	./build/test-ipv4-udp-endpoint
+
+ipv4-udp-qemu-test:
+	python3 ./scripts/test-virtio-net.py --ipv4-udp --firmware both
 
 dhcp4-test:
 	mkdir -p build
