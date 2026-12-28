@@ -82,7 +82,8 @@ def build_disk(esp, volume, output):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="bios-gpt-", dir=ROOT / "build") as temp:
+    temp_root = Path(os.environ.get("AETHER_TEST_TMPDIR", ROOT / "build"))
+    with tempfile.TemporaryDirectory(prefix="bios-gpt-", dir=temp_root) as temp:
         work = Path(temp)
         build = ROOT / "build"
         for device in ("virtio", "nvme"):

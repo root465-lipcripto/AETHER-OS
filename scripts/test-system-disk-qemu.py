@@ -98,7 +98,8 @@ def afs_extent(image, logical=512):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="system-test-", dir=ROOT / "build") as temp:
+    temp_root = Path(os.environ.get("AETHER_TEST_TMPDIR", ROOT / "build"))
+    with tempfile.TemporaryDirectory(prefix="system-test-", dir=temp_root) as temp:
         work = Path(temp)
         esp = ROOT / "build/AETHER-UEFI.img"
         desktop = ROOT / "build/AETHER-system.raw"

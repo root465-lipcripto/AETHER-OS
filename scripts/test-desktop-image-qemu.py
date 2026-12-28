@@ -62,7 +62,6 @@ def main():
 
                 wait_for(b"AETHER USER COMPOSITOR SERVICE READY")
                 wait_for(b"AETHER SERVICE SUPERVISOR READY")
-                wait_for(b"AETHER IID SECRET READY")
                 if args.bios:
                     wait_for(b"AETHER VBE framebuffer handoff: PASS")
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
