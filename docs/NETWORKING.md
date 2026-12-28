@@ -32,7 +32,12 @@ renewal in BIOS and UEFI QEMU. DHCP message behavior follows
 
 `kernel/ipv4_route.c` has a host-tested route selector for local delivery,
 on-link neighbors, an on-link DHCP gateway, and destinations without a route.
-The selector is not wired into application UDP yet.
+`kernel/ipv4_neighbor.c` adds a bounded eight-entry ARP neighbor cache with
+validated learning, 30-second reachability aging, and three one-second probes
+for pending resolutions. `ipv6-control` feeds validated ARP observations into
+the cache after DAD. There is not yet an IPv4 application endpoint that queues
+resolution requests or sends routed datagrams, so active neighbor resolution
+from user UDP remains open.
 
 ## IPv6 control service
 

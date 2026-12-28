@@ -10,6 +10,7 @@
 #include "ipv4_udp.h"
 #include "ipv4_arp.h"
 #include "ipv4_acd.h"
+#include "ipv4_neighbor.h"
 #include "udp_endpoint.h"
 #include "dhcp6.h"
 #include "dhcp4.h"
@@ -215,6 +216,7 @@ int aether_main(void) {
     struct aether_dhcp6_client dhcp = {0};
     struct aether_dhcp4_client dhcp4 = {0};
     struct aether_ipv4_acd ipv4_acd = {0};
+    struct aether_ipv4_neighbor_cache ipv4_neighbors = {0};
     uint8_t dhcp_message[512];
     uint8_t dhcp4_message[AETHER_DHCP4_MESSAGE_MAX];
     uint32_t dhcp4_xid = 0;
@@ -298,6 +300,15 @@ int aether_main(void) {
         }
         if (acd_frame && ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE)
             aether_write("AETHER DHCP4 LEASE ACK\n", 23);
+        if (ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE) {
+            size_t arp_probe = aether_ipv4_neighbor_poll(&ipv4_neighbors, now, mac,
+                ipv4_acd.address, outgoing, sizeof(outgoing));
+            if (arp_probe && aether_call2(AETHER_SYS_NET_FRAME_SEND,
+                    (uintptr_t)outgoing, arp_probe) != (int64_t)arp_probe) {
+                aether_write("AETHER IPV4 ARP SEND FAILED\n", sizeof("AETHER IPV4 ARP SEND FAILED\n") - 1);
+                return 1;
+            }
+        }
         size_t tcp_frame = aether_tcp_service_tick(&routers, &slaac, &cache, mac, address,
                                                     now, outgoing, sizeof(outgoing));
         /* Data and handshake segments are retried by the TCP timer on TX failure. */
@@ -538,6 +549,7 @@ int aether_main(void) {
         }
         struct aether_arp_packet arp_packet;
         if (aether_arp_parse(frame, frame_length, &arp_packet)) {
+            aether_ipv4_neighbor_learn(&ipv4_neighbors, &arp_packet, now);
             if (aether_ipv4_acd_receive(&ipv4_acd, mac, &arp_packet)) {
                 aether_write("AETHER DHCP4 ADDRESS CONFLICT\n", sizeof("AETHER DHCP4 ADDRESS CONFLICT\n") - 1);
                 aether_dhcp4_client_decline(&dhcp4, now);
