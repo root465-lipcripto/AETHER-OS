@@ -4,7 +4,7 @@ AETHER supports legacy and modern VirtIO-net PCI devices and a raw Ethernet inte
 
 ## Packet parsing
 
-The Ethernet parser recognizes the 14-byte Ethernet II header. VLAN tags are not decoded. The IPv4 parser checks header length, total length, and header checksum, and exposes fragment metadata without reassembly. The separate IPv4 UDP frame codec builds and validates unfragmented UDP over IPv4, including the optional IPv4 UDP checksum and Ethernet destination checks. It is not yet connected to the control service.
+The Ethernet parser recognizes the 14-byte Ethernet II header. VLAN tags are not decoded. The IPv4 parser checks header length, total length, and header checksum, and exposes fragment metadata without reassembly. The IPv4 ARP codec validates Ethernet/IPv4 address resolution packets and builds requests and replies; ARP probes with sender address `0.0.0.0` are accepted as described in [RFC 5227](https://www.rfc-editor.org/rfc/rfc5227). The frame layout follows [RFC 826](https://www.rfc-editor.org/rfc/rfc826). The separate IPv4 UDP frame codec builds and validates unfragmented UDP over IPv4, including the optional IPv4 UDP checksum and Ethernet destination checks. Neither codec is connected to the control service yet.
 
 The IPv6 parser follows the base header and structurally walks Hop-by-Hop Options, Destination Options, Routing, and Fragment headers in their wire order. It checks lengths, option boundaries, fragment alignment and size, and limits the chain to eight extension headers. It treats AH and ESP as opaque. It reports the upper layer as unavailable for incomplete fragments, routing headers with segments left, protected headers, and No Next Header. Ethernet padding beyond the IPv6 payload length is ignored. Jumbograms are unsupported.
 
@@ -289,7 +289,7 @@ on a cache miss. The queued limit fits a 1280-byte IPv6 packet with the base
 header and UDP header. The UDP parser accepts a UDP segment up to 1460 bytes
 including its 8-byte header, while the queued endpoint caps application
 payloads at 1232 bytes. Transport processing through extension headers,
-multicast membership, full socket semantics and service-level IPv4 UDP remain open. `make ipv4-udp-test` checks the standalone IPv4 UDP codec, including checksum, length, zero-checksum and fragmented-packet cases; it does not claim endpoint or QEMU integration. The
+multicast membership, full socket semantics and service-level IPv4 networking remain open. `make ipv4-arp-test` checks ARP framing, sender-MAC consistency, request/reply formats and zero-address probes. `make ipv4-udp-test` checks the standalone IPv4 UDP codec, including checksum, length, zero-checksum and fragmented-packet cases; neither target claims endpoint or QEMU integration. The
 frame codec can represent larger Ethernet payloads, but the queued interface
 does not expose them.
 
