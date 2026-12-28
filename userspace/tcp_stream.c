@@ -3,6 +3,7 @@
 #define INITIAL_RTO 100u
 #define MAX_RTO 6000u
 #define MAX_RETRIES 6u
+#define TCP_DUP_THRESH 3u
 static void copy(uint8_t *d, const uint8_t *s, size_t n) {
     for (size_t i = 0; i < n; ++i) d[i] = s[i];
 }
@@ -77,31 +78,47 @@ static void mark_sacked(struct aether_tcp_stream *s, uint32_t sequence, bool val
 static void clear_sacks(struct aether_tcp_stream *s) {
     for (size_t i = 0; i < sizeof(s->sacked); ++i) s->sacked[i] = 0;
 }
-static void receive_sacks(struct aether_tcp_stream *s, const struct aether_tcp_segment *p) {
+static bool receive_sacks(struct aether_tcp_stream *s, const struct aether_tcp_segment *p) {
     if (!s->peer_sack || !(p->flags & AETHER_TCP_ACK) || p->sack_count > AETHER_TCP_MAX_SACK ||
-        after(s->snd_una, p->acknowledgement) || after(p->acknowledgement, s->snd_nxt)) return;
+        after(s->snd_una, p->acknowledgement) || after(p->acknowledgement, s->snd_nxt)) return false;
     uint32_t ack_offset = p->acknowledgement - s->snd_una;
+    bool new_sack = false;
     for (unsigned i = 0; i < p->sack_count; ++i) {
         uint32_t left = p->sacks[i].left - s->snd_una, right = p->sacks[i].right - s->snd_una;
         if (left < ack_offset || right <= left || right > s->tx_offset) continue;
-        for (uint32_t j = left; j < right; ++j) mark_sacked(s, s->snd_una + j, true);
+        for (uint32_t j = left; j < right; ++j) {
+            uint32_t sequence = s->snd_una + j;
+            if (!is_sacked(s, sequence)) new_sack = true;
+            mark_sacked(s, sequence, true);
+        }
     }
+    return new_sack;
 }
-/* Locate a hole with more than two MSS of selectively acknowledged data
-   above it. Retransmitted records are skipped until the cumulative ACK moves. */
+/* RFC 6675 IsLost: enough SACKed bytes or DupThresh discontiguous SACK runs
+   above the first missing sequence. */
+static bool segment_sack_lost(const struct aether_tcp_stream *s,
+                              const struct aether_tcp_sent *seg) {
+    uint32_t start = seg->sequence - s->snd_una, end = start + seg->length;
+    if (end > s->tx_offset) return false;
+    bool hole = false, in_sack = false;
+    unsigned above = 0, runs = 0;
+    for (uint32_t j = start; j < end; ++j)
+        if (!is_sacked(s, s->snd_una + j)) { hole = true; break; }
+    if (!hole) return false;
+    for (uint32_t j = end; j < s->tx_offset; ++j) {
+        bool sacked = is_sacked(s, s->snd_una + j);
+        if (sacked) {
+            ++above;
+            if (!in_sack) ++runs;
+        }
+        in_sack = sacked;
+    }
+    return above > (TCP_DUP_THRESH - 1u) * s->peer_mss || runs >= TCP_DUP_THRESH;
+}
 static bool sack_lost(const struct aether_tcp_stream *s) {
     if (!s->peer_sack) return false;
-    for (unsigned i = 0; i < s->sent_count; ++i) {
-        const struct aether_tcp_sent *seg = &s->segments[i];
-        if (seg->retransmitted) continue;
-        uint32_t start = seg->sequence - s->snd_una, end = start + seg->length;
-        bool hole = false;
-        for (uint32_t j = start; j < end; ++j) if (!is_sacked(s, s->snd_una + j)) { hole = true; break; }
-        if (!hole) continue;
-        unsigned above = 0;
-        for (uint32_t j = end; j < s->tx_offset; ++j) if (is_sacked(s, s->snd_una + j)) ++above;
-        if (above > 2u * s->peer_mss) return true;
-    }
+    for (unsigned i = 0; i < s->sent_count; ++i)
+        if (!s->segments[i].retransmitted && segment_sack_lost(s, &s->segments[i])) return true;
     return false;
 }
 /* Prefer an unsacked range in a record not yet retransmitted. If a partial
@@ -203,7 +220,8 @@ static void acknowledge(struct aether_tcp_stream *s, uint32_t ack, uint64_t now)
 static void duplicate_ack(struct aether_tcp_stream *s) {
     if (!s->tx_offset || !s->sent_count) return;
     if (s->duplicate_acks < 255) ++s->duplicate_acks;
-    if (s->duplicate_acks == 3 && !s->fast_recovery) {
+    bool first_lost = s->peer_sack && segment_sack_lost(s, &s->segments[0]);
+    if (!s->fast_recovery && (s->duplicate_acks >= TCP_DUP_THRESH || first_lost)) {
         congestion_loss(s);
         s->cwnd = minimum(AETHER_TCP_TX_CAPACITY, s->ssthresh + 3u * s->peer_mss);
         s->recover = s->snd_nxt; s->fast_recovery = true; s->retransmit = true;
@@ -428,14 +446,18 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
             s->ts_recent = p->ts_value; s->ts_recent_at = now;
         }
     }
-    receive_sacks(s, p);
+    bool new_sack = receive_sacks(s, p);
+    bool counted_duplicate = false;
     bool window_update = !after(s->snd_una, p->acknowledgement) &&
         (after(p->sequence, s->snd_wl1) ||
          (p->sequence == s->snd_wl1 && !after(s->snd_wl2, p->acknowledgement)));
     if (window_update) {
         uint32_t window = (uint32_t)p->window << (s->window_scaling ? s->peer_window_scale : 0);
         if (p->window && p->acknowledgement == s->snd_una && !p->length && !(p->flags & AETHER_TCP_FIN) &&
-            window == s->peer_window) duplicate_ack(s);
+            window == s->peer_window) {
+            duplicate_ack(s);
+            counted_duplicate = true;
+        }
         if (s->peer_window && !window) {
             s->last_probe = now; s->probe_interval = s->rto;
         } else if (!s->peer_window && window) {
@@ -445,6 +467,7 @@ void aether_tcp_input(struct aether_tcp_stream *s, const struct aether_tcp_segme
     }
     bool advancing = after(p->acknowledgement, s->snd_una);
     acknowledge(s, p->acknowledgement, now);
+    if (new_sack && !counted_duplicate) duplicate_ack(s);
     if (ecn_signal) {
         s->ssthresh = maximum(s->tx_offset / 2u, 2u * s->peer_mss);
         if (s->ssthresh > AETHER_TCP_TX_CAPACITY) s->ssthresh = AETHER_TCP_TX_CAPACITY;

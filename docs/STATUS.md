@@ -835,6 +835,18 @@ client's ECN-capable SYN and replies with ECE when ECN was offered. Its prior
 exact-SYN check incorrectly rejected the valid `SYN+ECE+CWR` flags. No physical
 AMD hardware was tested.
 
+## 2026-12-28 — SACK-based early loss detection
+
+TCP now applies both RFC 6675 `IsLost` tests to the first outstanding hole:
+more than `(DupThresh - 1) * SMSS` SACKed bytes above it, or at least three
+discontiguous SACK ranges. It can begin fast recovery on SACK evidence before
+three duplicate ACKs arrive. Host coverage proves that two ranges do not
+trigger this path and three do. `make tcp-stream-test tcp-qemu-test` passed,
+including loss recovery in BIOS and UEFI QEMU with the EPYC-v4 profile.
+`make http-qemu-test dns-qemu-test` also passed under both firmware modes.
+The full RFC 6675 pipe algorithm and DSACK remain unimplemented; this is not a
+claim of complete SACK conformance.
+
 ## 2026-12-28 — Host and firmware regression pass
 
 The complete `make test` suite passed, including host checks for the boot

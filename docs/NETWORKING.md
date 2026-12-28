@@ -490,9 +490,11 @@ segments reserve 36 bytes for the largest padded SACK option to keep IPv6
 packets within 1280 bytes. See
 [RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018) and
 [RFC 6675](https://datatracker.ietf.org/doc/html/rfc6675). Loss detection
-uses a bounded byte scoreboard and a conservative threshold of more than
-two MSS of selectively acknowledged data above a hole. The implementation
-does not implement the complete RFC 6675 pipe algorithm or DSACK.
+uses a bounded byte scoreboard and the RFC 6675 loss threshold: more than
+`(DupThresh - 1) * SMSS` selectively acknowledged bytes or three discontiguous
+SACK ranges above a hole. SACK evidence can declare the first hole lost before
+three duplicate ACKs arrive. The implementation does not implement the
+complete RFC 6675 pipe algorithm or DSACK.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

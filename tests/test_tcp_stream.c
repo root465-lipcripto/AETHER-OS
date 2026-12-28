@@ -217,6 +217,35 @@ static void test_sack(void) {
     assert(aether_tcp_write(&s, large, sizeof(large)) == sizeof(large));
     assert(aether_tcp_poll(&s, 2, &out) && out.length == AETHER_TCP_IPV6_MSS - 36);
 }
+static void test_sack_discontiguous_loss(void) {
+    static struct aether_tcp_stream s;
+    struct aether_tcp_segment p = input(500, 100, AETHER_TCP_ACK, 0);
+    aether_tcp_listen(&s, 0);
+    s.state = AETHER_TCP_ESTABLISHED;
+    s.snd_una = 100; s.snd_nxt = 120; s.rcv_nxt = 500;
+    s.snd_wl1 = 500; s.snd_wl2 = 100;
+    s.peer_window = 2048; s.peer_mss = 100; s.peer_sack = true;
+    s.tx_length = s.tx_offset = 20; s.sent_count = 1;
+    s.segments[0] = (struct aether_tcp_sent){.sequence = 100, .length = 4};
+    p.sack_count = 2;
+    p.sacks[0] = (struct aether_tcp_sack){105, 106};
+    p.sacks[1] = (struct aether_tcp_sack){109, 110};
+    aether_tcp_input(&s, &p, 1);
+    assert(s.duplicate_acks == 1 && !s.fast_recovery && !s.retransmit);
+
+    aether_tcp_listen(&s, 0);
+    s.state = AETHER_TCP_ESTABLISHED;
+    s.snd_una = 100; s.snd_nxt = 120; s.rcv_nxt = 500;
+    s.snd_wl1 = 500; s.snd_wl2 = 100;
+    s.peer_window = 2048; s.peer_mss = 100; s.peer_sack = true;
+    s.tx_length = s.tx_offset = 20; s.sent_count = 1;
+    s.segments[0] = (struct aether_tcp_sent){.sequence = 100, .length = 4};
+    p.sack_count = 3;
+    p.sacks[2] = (struct aether_tcp_sack){113, 114};
+    p.window = 1024;
+    aether_tcp_input(&s, &p, 1);
+    assert(s.duplicate_acks == 1 && s.fast_recovery && s.retransmit);
+}
 static void test_window_scaling(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -442,6 +471,7 @@ int main(void) {
     test_congestion();
     test_persist();
     test_sack();
+    test_sack_discontiguous_loss();
     test_window_scaling();
     test_ecn();
     test_simultaneous_open();
