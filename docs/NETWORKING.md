@@ -505,11 +505,18 @@ as a single DSACK block. Recovery now computes RFC 6675 `pipe` from unsacked
 octets, `IsLost`, and `HighRxt`, and uses that estimate when accounting
 retransmissions and allowing new data. `NextSeg` selects proven lost ranges,
 then available new data, then fallback holes, with one rescue retransmission
-when recovery would otherwise stall. Limited Transmit and recovery after an
-RTO still need work, along with broader TCP conformance. If an RTO interrupts
+when recovery would otherwise stall. Limited Transmit sends at most one MSS
+of previously unsent data on each of the first two duplicate ACKs, bounded by
+the receiver window and `cwnd + 2 MSS`, without changing `cwnd`. With SACK,
+the ACK must add new SACK information. Those bytes are excluded from the
+fast-recovery `ssthresh` calculation. Host tests cover the two sends, their
+window bound and the resulting loss threshold. If an RTO interrupts
 SACK recovery, AETHER retains the recovery point and does not enter a new
 recovery phase until a cumulative ACK reaches it; the host test covers fresh
-SACK information arriving below that boundary.
+SACK information arriving below that boundary. See
+[RFC 3042](https://www.rfc-editor.org/rfc/rfc3042.html) for Limited Transmit
+and [RFC 5681](https://www.rfc-editor.org/rfc/rfc5681.html) for its duplicate
+ACK and congestion-control requirements.
 
 The handshake also offers the [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)
 Window Scale option. The local shift is zero because the receive buffer is

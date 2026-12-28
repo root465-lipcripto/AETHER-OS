@@ -315,6 +315,51 @@ static void test_sack_rto_recovery_barrier(void) {
     aether_tcp_input(&s, &p, timeout + 2);
     assert(!s.rto_recovery_pending && !s.fast_recovery && s.snd_una == 113);
 }
+static void test_limited_transmit(void) {
+    static struct aether_tcp_stream s;
+    static const uint8_t data[40] = {0};
+    struct aether_tcp_segment p, out;
+    established(&s, 1000);
+    s.cwnd = 16; s.peer_sack = true;
+    assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
+    for (unsigned i = 0; i < 4; ++i)
+        assert(aether_tcp_poll(&s, 2 + i, &out) && out.sequence == 101 + i * 4 && out.length == 4);
+    assert(s.tx_offset == 16 && s.cwnd == 16);
+
+    p = input(1000, 101, AETHER_TCP_ACK, 0); p.sack_count = 1;
+    p.sacks[0] = (struct aether_tcp_sack){105, 106};
+    aether_tcp_input(&s, &p, 6);
+    assert(s.duplicate_acks == 1 && s.limited_transmit_pending && !s.fast_recovery);
+    assert(aether_tcp_ready(&s, 6) && aether_tcp_poll(&s, 6, &out) &&
+           out.sequence == 117 && out.length == 4 && s.tx_offset == 20 &&
+           s.cwnd == 16 && s.limited_transmit_bytes == 4);
+
+    p.sacks[0] = (struct aether_tcp_sack){109, 110};
+    aether_tcp_input(&s, &p, 7);
+    assert(s.duplicate_acks == 2 && s.limited_transmit_pending && !s.fast_recovery);
+    assert(aether_tcp_poll(&s, 7, &out) && out.sequence == 121 && out.length == 4 &&
+           s.tx_offset == 24 && s.cwnd == 16 && s.limited_transmit_bytes == 8);
+
+    p.sacks[0] = (struct aether_tcp_sack){113, 114};
+    aether_tcp_input(&s, &p, 8);
+    assert(s.duplicate_acks == 3 && s.fast_recovery && !s.limited_transmit_pending &&
+           s.ssthresh == 8 && s.cwnd == 8 && s.limited_transmit_bytes == 8);
+
+    established(&s, 1000);
+    s.cwnd = 16; s.peer_sack = true;
+    assert(aether_tcp_write(&s, data, sizeof(data)) == sizeof(data));
+    for (unsigned i = 0; i < 4; ++i) assert(aether_tcp_poll(&s, 2 + i, &out));
+    p = input(1000, 101, AETHER_TCP_ACK, 0);
+    aether_tcp_input(&s, &p, 6);
+    assert(s.duplicate_acks == 1 && !s.limited_transmit_pending);
+    p.sack_count = 1; p.sacks[0] = (struct aether_tcp_sack){105, 106}; p.window = 18;
+    aether_tcp_input(&s, &p, 7);
+    assert(s.duplicate_acks == 2 && s.limited_transmit_pending && s.peer_window == 18);
+    assert(aether_tcp_poll(&s, 7, &out) && out.length == 2 && s.tx_offset == 18 && s.cwnd == 16);
+    p.acknowledgement = 105; p.sack_count = 0;
+    aether_tcp_input(&s, &p, 8);
+    assert(s.snd_una == 105 && s.tx_offset == 14 && s.limited_transmit_bytes == 2);
+}
 static void test_window_scaling(void) {
     static struct aether_tcp_stream s;
     struct aether_tcp_segment p, out;
@@ -543,6 +588,7 @@ int main(void) {
     test_sack_discontiguous_loss();
     test_sack_nextseg_fallback_and_rescue();
     test_sack_rto_recovery_barrier();
+    test_limited_transmit();
     test_window_scaling();
     test_ecn();
     test_simultaneous_open();

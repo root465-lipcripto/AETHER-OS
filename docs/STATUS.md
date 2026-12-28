@@ -856,7 +856,11 @@ multi-hole choice, fallback, rescue and pipe accounting. The independent QEMU
 peer exercises loss recovery under BIOS and UEFI. If RTO interrupts SACK
 recovery, the sender preserves its RecoveryPoint and suppresses another
 recovery phase until cumulative ACK reaches that boundary; a host test checks
-new SACKs below it and its release. Limited Transmit, other recovery-after-RTO
+new SACKs below it and its release. Limited Transmit sends at most one MSS
+for each of the first two duplicate ACKs, within the peer window and
+`cwnd + 2 MSS`; it requires new SACK information when SACK is active and does
+not change `cwnd`. Fast-recovery `ssthresh` excludes its sent bytes. Host tests
+cover both sends and the threshold calculation. Other recovery-after-RTO
 details and broader conformance remain open. DSACK receive reporting has host
 coverage, and the independent QEMU peer asserts both out-of-order and
 cumulatively acknowledged cases.

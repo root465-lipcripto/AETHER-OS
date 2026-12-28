@@ -20,7 +20,7 @@ struct aether_tcp_sent {
     uint32_t sequence;
     uint16_t length;
     uint64_t sent_at;
-    bool retransmitted;
+    bool retransmitted, limited_transmit;
 };
 /* Bounded send queue, retransmission records, and receive reassembly. */
 struct aether_tcp_stream {
@@ -31,6 +31,7 @@ struct aether_tcp_stream {
     uint64_t sent_at, time_wait_since, state_since, last_probe;
     uint64_t data_timer, last_data_sent;
     uint32_t cwnd, ssthresh, recover, avoidance_credit, probe_interval;
+    uint32_t limited_transmit_bytes;
     uint32_t recent_received, peer_window, dsack_left, dsack_right;
     uint32_t ts_offset, ts_recent, last_ts_sent, last_ack_sent;
     uint64_t ts_recent_at;
@@ -40,7 +41,7 @@ struct aether_tcp_stream {
     uint8_t flight_flags, retries, sent_count, duplicate_acks, data_retries, peer_window_scale;
     bool flight, sent, ack_pending, close_requested, have_rtt, fin_pending;
     bool fast_recovery, retransmit, have_sent_data, peer_sack, have_recent, window_scaling;
-    bool rto_recovery_pending;
+    bool rto_recovery_pending, limited_transmit_pending;
     bool timestamps, have_ts_sent, dsack_pending;
     bool ecn, ecn_echo, ecn_reduced, cwr_pending, urgent_valid, urgent_send_valid;
     struct aether_tcp_sent segments[AETHER_TCP_MAX_FLIGHT];
