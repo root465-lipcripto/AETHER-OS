@@ -499,8 +499,9 @@ IPv6 MTU from 1280 through 1500 bytes, defaulting to 1500 before Router
 Advertisement configuration. TCP advertises `MTU - 60` as its local MSS,
 capped at 1440 bytes; data segmentation reserves room for negotiated SACK and
 timestamp options so packets stay within that MTU. A path MTU learned from
-ICMPv6 Packet Too Big is not implemented, so this bound is not tracked per
-destination. See
+validated ICMPv6 Packet Too Big messages is cached in a bounded per-destination
+table for ten minutes; a lower PMTU updates active TCP streams and triggers
+prompt resegmentation. See
 [RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018) and
 [RFC 6675](https://datatracker.ietf.org/doc/html/rfc6675). Loss detection
 uses a bounded byte scoreboard and the RFC 6675 loss threshold: more than
@@ -556,8 +557,9 @@ mark with ECE, reduces the congestion window on ECE, and sets CWR on the next
 data packet. It does not mark pure ACKs or handshake packets ECN-capable.
 The behavior follows the TCP mechanism in
 [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168); newer ECN extensions and a
-full conformance suite remain open. IPv6 fragment reassembly runs before TCP;
-path-MTU discovery is not implemented. Following
+full conformance suite remain open. IPv6 fragment reassembly runs before TCP.
+Path-MTU feedback is covered by host parser/stream tests and the BIOS/UEFI
+`tcp-pmtu-qemu-test`; broader router interoperability remains open. Following
 [RFC 9293 section 3.8.5](https://datatracker.ietf.org/doc/html/rfc9293#section-3.8.5),
 the receive path parses URG pointers, tracks the sequence-space boundary across
 out-of-order data, and exposes the `AETHER_TCP_URGENT` query to report its
