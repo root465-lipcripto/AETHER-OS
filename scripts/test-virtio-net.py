@@ -473,7 +473,7 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
         raise RuntimeError("DHCPv4 Request did not select the valid Offer")
     ack = dhcp4_reply(5, xid, MAC, address, server)
     frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, ack))
-    wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE ACK", 5)
+    wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE ACK", 8)
 
     renew, options = read_request(6)
     renew_xid = renew[4:8]

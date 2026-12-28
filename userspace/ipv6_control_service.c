@@ -9,6 +9,7 @@
 #include "ipv6_udp.h"
 #include "ipv4_udp.h"
 #include "ipv4_arp.h"
+#include "ipv4_acd.h"
 #include "udp_endpoint.h"
 #include "dhcp6.h"
 #include "dhcp4.h"
@@ -213,6 +214,7 @@ int aether_main(void) {
     struct aether_slaac slaac = {0};
     struct aether_dhcp6_client dhcp = {0};
     struct aether_dhcp4_client dhcp4 = {0};
+    struct aether_ipv4_acd ipv4_acd = {0};
     uint8_t dhcp_message[512];
     uint8_t dhcp4_message[AETHER_DHCP4_MESSAGE_MAX];
     uint32_t dhcp4_xid = 0;
@@ -288,6 +290,14 @@ int aether_main(void) {
                 return 1;
             }
         }
+        size_t acd_frame = aether_ipv4_acd_tick(&ipv4_acd, mac, now, outgoing, sizeof(outgoing));
+        if (acd_frame && aether_call2(AETHER_SYS_NET_FRAME_SEND,
+                (uintptr_t)outgoing, acd_frame) != (int64_t)acd_frame) {
+            aether_write("AETHER DHCP4 ACD SEND FAILED\n", sizeof("AETHER DHCP4 ACD SEND FAILED\n") - 1);
+            return 1;
+        }
+        if (acd_frame && ipv4_acd.state == AETHER_IPV4_ACD_ACTIVE)
+            aether_write("AETHER DHCP4 LEASE ACK\n", 23);
         size_t tcp_frame = aether_tcp_service_tick(&routers, &slaac, &cache, mac, address,
                                                     now, outgoing, sizeof(outgoing));
         /* Data and handshake segments are retried by the TCP timer on TX failure. */
@@ -517,16 +527,21 @@ int aether_main(void) {
                 bool accepted = aether_dhcp4_client_receive(&dhcp4, mac, ipv4_udp_packet.payload,
                     ipv4_udp_packet.length, next_xid, now);
                 if (accepted && dhcp4.phase == AETHER_DHCP4_BOUND) {
-                    if (previous_phase == AETHER_DHCP4_REQUESTING)
-                        aether_write("AETHER DHCP4 LEASE ACK\n", 23);
-                    else
+                    if (previous_phase == AETHER_DHCP4_REQUESTING) {
+                        aether_ipv4_acd_start(&ipv4_acd, dhcp4.config.address, now);
+                    } else {
                         aether_write("AETHER DHCP4 LEASE RENEWED\n", 27);
+                    }
                 }
             }
             continue;
         }
         struct aether_arp_packet arp_packet;
-        if (aether_arp_parse(frame, frame_length, &arp_packet)) continue;
+        if (aether_arp_parse(frame, frame_length, &arp_packet)) {
+            if (aether_ipv4_acd_receive(&ipv4_acd, mac, &arp_packet))
+                aether_write("AETHER DHCP4 ADDRESS CONFLICT\n", sizeof("AETHER DHCP4 ADDRESS CONFLICT\n") - 1);
+            continue;
+        }
         size_t reassembled_length = 0;
         const uint8_t *reassembled = NULL;
         enum aether_ipv6_reassembly_result reassembly_result =

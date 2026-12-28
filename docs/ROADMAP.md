@@ -188,7 +188,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add an independently tested IPv4 UDP frame codec with IPv4 and UDP checksum handling, strict lengths, and fragment rejection; retain service integration as open work.
 - [x] Add a bounded Ethernet/IPv4 ARP codec for requests, replies and zero-sender address probes; retain service integration and conflict-defense state as open work.
 - [x] Add a bounded DHCPv4 client state machine for Discover/Offer/Request/Ack, lease renewal, rebinding and expiry with strict BOOTP/options validation; send and receive DHCPv4 through the Ring 3 network service while retaining address conflict checks and normal IPv4 transport as open work.
-- Add passing BIOS and UEFI QEMU coverage for DHCPv4 DORA, lease renewal/rebinding and ARP address conflict handling.
+- [x] Add bounded IPv4 address conflict detection: three zero-source ARP probes, a quiet interval, announcement, and conflict recognition during probing and active use; DHCPDECLINE, reacquisition and passing BIOS/UEFI QEMU coverage remain open.
+- Add passing BIOS and UEFI QEMU coverage for DHCPv4 DORA, lease renewal/rebinding and ARP conflict handling.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.
