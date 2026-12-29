@@ -46,7 +46,7 @@ bind, send, receive and close helpers for Ring 3 applications. QEMU end-to-end
 coverage for the IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it
 checks DHCP lease renewal, on-link ARP resolution and a bidirectional UDP
 datagram under BIOS and UEFI. Both the DHCPv4 and IPv4 UDP QEMU targets passed
-with QEMU 11.1.3 and its EPYC-v4 CPU profile. The DHCPv4 peer injects a valid
+with QEMU 11.1.4 and its EPYC-v4 CPU profile. The DHCPv4 peer injects a valid
 ARP claim during address probing, verifies DHCPDECLINE and reacquisition with a
 new address, then withholds T1 and checks broadcast T2 Rebind without a Server
 Identifier before ACKing from a second server. QEMU protocol coverage does not

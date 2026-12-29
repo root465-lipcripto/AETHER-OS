@@ -49,7 +49,9 @@ physical mouse was tested.
 under both BIOS and UEFI. The guest acquired a DHCPv4 lease, resolved the peer
 with ARP, then sent and received a UDP IPv4 datagram through the Ring 3 network
 service. `NETWORKING.md` now describes the ARP and UDP codecs as integrated
-with `ipv6-control`; VLAN-tagged Ethernet remains unsupported.
+with `ipv6-control`; VLAN-tagged Ethernet remains unsupported. A separate
+`make dhcp4-qemu-test` rerun also passed in BIOS and UEFI, checking conflict
+decline and reacquisition, T1 renewal, and T2 Rebind.
 
 ## 2026-12-29 — BIOS and UEFI system-disk regression
 
