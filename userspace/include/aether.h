@@ -93,6 +93,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_SYS_TASK_CHILDREN 63u
 #define AETHER_SYS_AFS_SPACE 64u
 #define AETHER_SYS_REBOOT 65u
+#define AETHER_SYS_POWEROFF 66u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u

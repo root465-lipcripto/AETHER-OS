@@ -1575,25 +1575,25 @@ taskbar behavior and window controls. The source system image was not
 regenerated during these runs. All evidence is emulated; bare-metal storage
 and firmware behavior remain unverified.
 
-## 2026-12-29 — ACPI reset register and delegated reboot
+## 2026-12-29 — ACPI power controls
 
-ACPI discovery now records the FADT Reset GAS when firmware exposes the
-supported 8-bit System I/O form. The reboot syscall is protected by a system
-control right: only the boot `init` process starts with it, and it can delegate
-or revoke the right using the existing task-rights API. The desktop terminal
-receives the right from init and exposes `reboot`; unsupported/missing FADT
-reset registers fall back to the legacy 8042 reset request. ACPI S5 power-off
-is not implemented yet.
+ACPI discovery records a supported FADT Reset GAS and the static `\_S5`
+package plus PM1 control ports. The reboot and poweroff syscalls require the
+system-control right. Only the boot `init` starts with it, and it can delegate
+or revoke it through task rights. The desktop terminal receives the right and
+provides `reboot` and `poweroff` commands.
 
-`make acpi-test` passed RSDT/XSDT, MADT, supported and unsupported FADT reset
-register, checksum, range and malformed-entry cases. `scripts/test-acpi-qemu.py`
-passed under SeaBIOS and OVMF with four virtual CPUs (the test body used by
-`make acpi-qemu-test`). SeaBIOS exposed no
-FADT reset register and selected the 8042 fallback; OVMF exposed I/O port
-`0x0cf9` with firmware reset value `0x0f`. The new `make reboot-qemu-test`
-passes end to end under BIOS and UEFI: it builds a temporary `init.aex` plus a
-separate child without the capability, boots both from a disposable 1 MiB AFS
-image, verifies the child receives `EACCES` while QEMU remains active, then
-issues `reboot` in init and observes QEMU exit on reset. The persistent desktop
-image is not used or modified. Physical firmware reset and ACPI S5 power-off
-remain unverified.
+The implementation supports the 8-bit System I/O reset register, legacy 8042
+reset fallback, and the 16-bit PM1 System I/O control registers. It does not
+interpret AML methods such as `_PTS` or HW-reduced sleep control registers.
+
+`make acpi-test` passed RSDT/XSDT, MADT, supported and unsupported reset GAS,
+static S5 encodings (with and without RootChar), and malformed FADT/DSDT cases.
+The ACPI QEMU test passed under SeaBIOS and OVMF with four virtual CPUs. Both
+firmwares exposed S5 types `0/0` and PM1a port `0x0604`; OVMF exposed reset port
+`0x0cf9` with value `0x0f`, while SeaBIOS selected the 8042 fallback.
+`make power-qemu-test` passed under BIOS and UEFI: a child lacking the control
+right received `EACCES` for reboot and poweroff, and separate authorized init
+runs caused QEMU reset and shutdown. Tests use a temporary 1 MiB AFS image and
+do not modify the persistent desktop image. Physical firmware behavior and AML
+method execution remain unverified.

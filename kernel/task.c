@@ -2023,6 +2023,16 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         aether_acpi_reboot();
+    case AETHER_SYSCALL_POWEROFF:
+        if (!current->system_control_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        if (!aether_acpi_topology() || !aether_acpi_topology()->shutdown_supported) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_ENODEV;
+            return frame;
+        }
+        aether_acpi_poweroff();
     case AETHER_SYSCALL_AFS_PATH_READ:
     case AETHER_SYSCALL_AFS_READ: {
         bool path_read = syscall_number == AETHER_SYSCALL_AFS_PATH_READ;

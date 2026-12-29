@@ -1500,6 +1500,24 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_puts("/");
                     serial_put_hex_width(acpi->reset_value, 2);
                 } else serial_puts(" RESET=8042-fallback");
+                if (acpi->shutdown_supported) {
+                    serial_puts(" S5=");
+                    serial_put_hex_width(acpi->s5_type_a, 2);
+                    serial_puts("/");
+                    serial_put_hex_width(acpi->s5_type_b, 2);
+                    serial_puts(" PM1=");
+                    serial_put_hex_width((uint32_t)acpi->pm1a_control_address, 4);
+                    serial_puts("/");
+                    serial_put_hex_width((uint32_t)acpi->pm1b_control_address, 4);
+                } else {
+                    serial_puts(" S5=unavailable DSDT=");
+                    serial_put_hex_width((uint32_t)(acpi->dsdt_address >> 32), 8);
+                    serial_put_hex_width((uint32_t)acpi->dsdt_address, 8);
+                    serial_puts(" PM1=");
+                    serial_put_hex_width((uint32_t)acpi->pm1a_control_address, 4);
+                    serial_puts("/");
+                    serial_put_hex_width((uint32_t)acpi->pm1b_control_address, 4);
+                }
                 serial_puts("\n");
             } else serial_puts("AETHER ACPI topology unavailable or invalid\n");
             aether_memory_enable_zeroing();

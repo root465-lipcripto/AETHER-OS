@@ -184,4 +184,7 @@ The terminal includes a `reboot` command. It requests the kernel reset through
 a system-control right delegated by the boot `init` process. Firmware reset
 registers are currently supported only for the ACPI 8-bit System I/O form; the
 kernel falls back to the legacy 8042 reset request when that register is not
-available. Full ACPI S5 power-off is not implemented yet.
+available. `poweroff` requests ACPI S5 through the same capability. The current
+implementation extracts the static `\_S5` package and supports the legacy
+16-bit PM1 System I/O control register. It does not interpret AML methods such
+as `_PTS` and does not support HW-reduced sleep registers.

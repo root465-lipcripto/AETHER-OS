@@ -309,7 +309,7 @@ static void execute(void) {
         output("help  version  pwd  df  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
                "echo [TEXT]  set NAME VALUE  unset NAME  env  source PATH\n"
-               "clear  run NAME [ARGS]  reboot  exit\n"
+               "clear  run NAME [ARGS]  reboot  poweroff  exit\n"
                "Pipes | and redirection < > >> for run, echo, cat.\n"
                "Up/Down history, PgUp/PgDn scroll, Ctrl+C stop.\n");
         return;
@@ -318,6 +318,12 @@ static void execute(void) {
     if (equal(cmd, "reboot")) {
         if (argc != 1) { output("Usage: reboot\n"); return; }
         int64_t result = aether_call0(AETHER_SYS_REBOOT);
+        if (result < 0) error_code(result);
+        return;
+    }
+    if (equal(cmd, "poweroff")) {
+        if (argc != 1) { output("Usage: poweroff\n"); return; }
+        int64_t result = aether_call0(AETHER_SYS_POWEROFF);
         if (result < 0) error_code(result);
         return;
     }

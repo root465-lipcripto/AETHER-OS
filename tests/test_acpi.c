@@ -24,7 +24,7 @@ static void table(uint8_t *p, const char *sig, uint32_t length) {
 static void fixture(void) {
     memset(memory, 0, sizeof(memory));
     uint8_t *r = memory + 0x100, *root = memory + 0x200, *m = memory + 0x300;
-    uint8_t *fadt = memory + 0x500;
+    uint8_t *fadt = memory + 0x500, *dsdt = memory + 0x600;
     memcpy(r, "RSD PTR ", 8); r[15] = 2; put32(r + 16, 0x400);
     put32(r + 20, 36); put64(r + 24, 0x200); sum(r, 20, 8); sum(r, 36, 32);
     put64(root + 36, 0x300); put64(root + 44, 0x500); table(root, "XSDT", 52);
@@ -37,9 +37,14 @@ static void fixture(void) {
     e[0] = 9; e[1] = 16; put32(e + 4, 0x123); put32(e + 8, 1); put32(e + 12, 5); e += 16;
     e[0] = 99; e[1] = 3; e += 3;
     table(m, "APIC", (uint32_t)(e - m));
-    table(fadt, "FACP", 129);
+    table(fadt, "FACP", 196);
     fadt[116] = 1; fadt[117] = 8; put64(fadt + 120, 0xcf9); fadt[128] = 6;
-    sum(fadt, 129, 9);
+    put32(fadt + 40, 0x600); put32(fadt + 64, 0x604); fadt[89] = 2;
+    static const uint8_t s5[] = {0x08, 0x5c, '_', 'S', '5', '_',
+                                 0x12, 0x06, 0x02, 0x0a, 0x05, 0x0a, 0x05};
+    memcpy(dsdt + 36, s5, sizeof(s5));
+    table(dsdt, "DSDT", 36u + sizeof(s5));
+    sum(fadt, 196, 9);
     put32(memory + 0x400 + 36, 0x300); put32(memory + 0x400 + 40, 0x500);
     table(memory + 0x400, "RSDT", 44);
 }
@@ -58,6 +63,26 @@ int main(void) {
            t.override_count == 1 && t.overrides[0].source == 9 && t.overrides[0].flags == 0xd);
     assert(t.reset_supported && t.reset_address_space == 1 && t.reset_width == 8 &&
            t.reset_offset == 0 && t.reset_address == 0xcf9 && t.reset_value == 6);
+    assert(t.shutdown_supported && t.pm1a_control_address == 0x604 &&
+           t.pm1b_control_address == 0 && t.pm1_control_length == 2 &&
+           t.s5_type_a == 5 && t.s5_type_b == 5);
+    fixture();
+    uint8_t *dsdt = memory + 0x600;
+    memmove(dsdt + 37, dsdt + 38, 11);
+    put32(dsdt + 4, 48);
+    sum(dsdt, 48, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) &&
+           t.shutdown_supported && t.s5_type_a == 5 && t.s5_type_b == 5);
+    fixture();
+    uint8_t *fadt = memory + 0x500;
+    put32(fadt + 40, 0x700); put64(fadt + 140, 0x600);
+    put32(fadt + 64, 0x700); put32(fadt + 68, 0x700);
+    fadt[172] = 1; fadt[173] = 16; put64(fadt + 176, 0x604);
+    fadt[184] = 1; fadt[185] = 16; put64(fadt + 188, 0x608);
+    sum(fadt, 196, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && t.shutdown_supported &&
+           t.dsdt_address == 0x600 && t.pm1a_control_address == 0x604 &&
+           t.pm1b_control_address == 0x608);
     /* ACPI 1.0 RSDT fallback. */
     memory[0x100 + 15] = 0; sum(memory + 0x100, 20, 8);
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t));
@@ -81,10 +106,16 @@ int main(void) {
     fixture(); put32(memory + 0x300 + 4, 65537);
     assert(!aether_acpi_discover(read_memory, 0, 0x100, &t));
     assert(!aether_acpi_discover(read_memory, 0, UINT64_MAX, &t));
-    fixture(); memory[0x500 + 116] = 0; sum(memory + 0x500, 129, 9);
+    fixture(); memory[0x500 + 116] = 0; sum(memory + 0x500, 196, 9);
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.reset_supported);
-    fixture(); memory[0x500 + 117] = 32; sum(memory + 0x500, 129, 9);
+    fixture(); memory[0x500 + 117] = 32; sum(memory + 0x500, 196, 9);
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.reset_supported);
-    puts("ACPI discovery, RSDT/XSDT, MADT, FADT reset register and malformed tables passed");
+    fixture(); memory[0x600 + 36 + 10] = 8; sum(memory + 0x600, 49, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
+    fixture(); memory[0x500 + 89] = 1; sum(memory + 0x500, 196, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
+    fixture(); put32(memory + 0x500 + 112, 1u << 20); sum(memory + 0x500, 196, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
+    puts("ACPI discovery, MADT, FADT reset and S5 control parsing passed");
     return 0;
 }

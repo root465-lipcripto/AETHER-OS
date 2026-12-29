@@ -40,7 +40,7 @@ def run(firmware, work):
                 if not chunk:
                     break
                 output.extend(chunk)
-                match = re.search(rb"AETHER ACPI MADT CPUs=(\d+) IOAPICs=(\d+) overrides=(\d+) LAPIC=([0-9a-fA-F]{16}) RESET=([0-9a-fA-F]{4}/[0-9a-fA-F]{2}|8042-fallback)", output)
+                match = re.search(rb"AETHER ACPI MADT CPUs=(\d+) IOAPICs=(\d+) overrides=(\d+) LAPIC=([0-9a-fA-F]{16}) RESET=([0-9a-fA-F]{4}/[0-9a-fA-F]{2}|8042-fallback) S5=([0-9a-fA-F]{2}/[0-9a-fA-F]{2}|unavailable)(?: PM1=([0-9a-fA-F]{4}/[0-9a-fA-F]{4})| DSDT=([0-9a-fA-F]{16}) PM1=([0-9a-fA-F]{4}/[0-9a-fA-F]{4}))?\r?\n", output)
                 if match:
                     cpus, ioapics, overrides = map(int, match.group(1, 2, 3))
                     assert cpus == 4 and ioapics >= 1 and overrides >= 1, match.group()
@@ -53,6 +53,13 @@ def run(firmware, work):
                         assert reset == "8042-fallback" or (
                             reset.lower().startswith("0cf9/") and
                             int(reset.split("/")[1], 16) != 0), match.group()
+                    s5 = match.group(6).decode()
+                    pm1 = match.group(7) or match.group(9)
+                    if firmware == "UEFI":
+                        assert s5 != "unavailable" and pm1, match.group()
+                    elif s5 != "unavailable":
+                        assert pm1, match.group()
+                        assert all(int(value, 16) <= 7 for value in s5.split("/")), match.group()
                     print(f"{firmware}: {match.group().decode()}")
                     return
                 if b"AETHER ACPI topology unavailable or invalid" in output:

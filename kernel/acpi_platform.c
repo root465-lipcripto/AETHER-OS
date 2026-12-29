@@ -100,6 +100,14 @@ static inline uint8_t acpi_inb(uint16_t port) {
     __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
     return value;
 }
+static inline void acpi_outw(uint16_t port, uint16_t value) {
+    __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+}
+static inline uint16_t acpi_inw(uint16_t port) {
+    uint16_t value;
+    __asm__ volatile("inw %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
 _Noreturn void aether_acpi_reboot(void) {
     if (available && discovered.reset_supported)
         acpi_outb((uint16_t)discovered.reset_address, discovered.reset_value);
@@ -108,6 +116,22 @@ _Noreturn void aether_acpi_reboot(void) {
         if ((acpi_inb(0x64u) & 2u) == 0) {
             acpi_outb(0x64u, 0xfeu);
             break;
+        }
+    }
+    for (;;) __asm__ volatile("cli; hlt" ::: "memory");
+}
+_Noreturn void aether_acpi_poweroff(void) {
+    if (available && discovered.shutdown_supported) {
+        const uint16_t sleep_mask = (uint16_t)((7u << 10) | (1u << 13));
+        uint16_t value = acpi_inw((uint16_t)discovered.pm1a_control_address);
+        value = (uint16_t)((value & ~sleep_mask) |
+                           ((uint16_t)discovered.s5_type_a << 10) | (1u << 13));
+        acpi_outw((uint16_t)discovered.pm1a_control_address, value);
+        if (discovered.pm1b_control_address) {
+            value = acpi_inw((uint16_t)discovered.pm1b_control_address);
+            value = (uint16_t)((value & ~sleep_mask) |
+                               ((uint16_t)discovered.s5_type_b << 10) | (1u << 13));
+            acpi_outw((uint16_t)discovered.pm1b_control_address, value);
         }
     }
     for (;;) __asm__ volatile("cli; hlt" ::: "memory");

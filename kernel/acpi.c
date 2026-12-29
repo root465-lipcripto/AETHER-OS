@@ -89,6 +89,142 @@ static bool fadt_reset(aether_acpi_read_fn read, void *ctx, uint64_t address,
     t->reset_supported = true;
     return true;
 }
+static bool aml_integer(const uint8_t *p, size_t length, size_t *cursor, uint64_t *value) {
+    if (*cursor >= length) return false;
+    uint8_t opcode = p[(*cursor)++];
+    if (opcode == 0x00 || opcode == 0x01 || opcode == 0xff) {
+        *value = opcode == 0x00 ? 0 : opcode == 0x01 ? 1 : UINT64_MAX;
+        return true;
+    }
+    size_t bytes = opcode == 0x0a ? 1 : opcode == 0x0b ? 2 :
+                   opcode == 0x0c ? 4 : opcode == 0x0e ? 8 : 0;
+    if (!bytes || bytes > length - *cursor) return false;
+    *value = 0;
+    for (size_t i = 0; i < bytes; ++i)
+        *value |= (uint64_t)p[*cursor + i] << (i * 8u);
+    *cursor += bytes;
+    return true;
+}
+static bool s5_package(aether_acpi_read_fn read, void *ctx, uint64_t address,
+                       uint32_t dsdt_length, uint32_t offset,
+                       uint8_t *type_a, uint8_t *type_b) {
+    uint8_t bytes[32];
+    if (offset > dsdt_length || dsdt_length - offset < 3u) return false;
+    size_t available = dsdt_length - offset;
+    if (available > sizeof(bytes)) available = sizeof(bytes);
+    if (!fetch(read, ctx, address, offset, bytes, available) || bytes[0] != 0x12)
+        return false;
+    uint8_t lead = bytes[1];
+    unsigned follow = lead >> 6;
+    if (follow > 3 || 2u + follow >= available) return false;
+    uint32_t package_length = follow ? lead & 0x0fu : lead & 0x3fu;
+    for (unsigned i = 0; i < follow; ++i)
+        package_length |= (uint32_t)bytes[2 + i] << (4u + 8u * i);
+    size_t cursor = 2u + follow;
+    if (package_length < cursor + 1u || bytes[cursor++] < 2) return false;
+    uint64_t a, b;
+    if (!aml_integer(bytes, available, &cursor, &a) ||
+        !aml_integer(bytes, available, &cursor, &b) ||
+        package_length < cursor - 1u || a > 7 || b > 7) return false;
+    *type_a = (uint8_t)a;
+    *type_b = (uint8_t)b;
+    return true;
+}
+static bool dsdt_s5(aether_acpi_read_fn read, void *ctx, uint64_t address,
+                    uint8_t *type_a, uint8_t *type_b) {
+    uint8_t h[TABLE_HEADER], chunk[263];
+    uint32_t length;
+    if (!header(read, ctx, address, h, &length) || !signature(h, "DSDT", 4) ||
+        length < TABLE_HEADER + 7u) return false;
+    static const uint8_t rooted_name[5] = {'_', 'S', '5', '_', 0};
+    uint32_t offset = TABLE_HEADER;
+    size_t carry = 0;
+    bool found = false;
+    while (offset < length) {
+        size_t take = length - offset;
+        if (take > 256) take = 256;
+        if (!fetch(read, ctx, address, offset, chunk + carry, take)) return false;
+        size_t available = carry + take;
+        uint32_t base = offset - (uint32_t)carry;
+        for (size_t i = 0; i + 6u <= available; ++i) {
+            if (chunk[i] != 0x08) continue;
+            size_t name_offset = chunk[i + 1] == 0x5c ? 2u : 1u;
+            size_t package_offset_in_chunk = i + name_offset + 4u;
+            if (package_offset_in_chunk >= available || chunk[package_offset_in_chunk] != 0x12)
+                continue;
+            bool match = true;
+            for (size_t j = 0; j < 4; ++j)
+                if (chunk[i + name_offset + j] != rooted_name[j]) { match = false; break; }
+            if (!match) continue;
+            uint8_t a, b;
+            uint32_t package_offset = base + (uint32_t)package_offset_in_chunk;
+            if (!s5_package(read, ctx, address, length, package_offset, &a, &b)) continue;
+            if (found) return false;
+            found = true;
+            *type_a = a;
+            *type_b = b;
+        }
+        carry = available < 6 ? available : 6;
+        for (size_t i = 0; i < carry; ++i) chunk[i] = chunk[available - carry + i];
+        offset += (uint32_t)take;
+    }
+    return found;
+}
+static bool pm_control_gas(aether_acpi_read_fn read, void *ctx, uint64_t fadt,
+                           uint32_t length, uint32_t gas_offset, uint16_t *port) {
+    uint8_t gas[12];
+    if (length < gas_offset + sizeof(gas) ||
+        !fetch(read, ctx, fadt, gas_offset, gas, sizeof(gas))) return false;
+    uint64_t address = u64(gas + 4);
+    if (!address) return false;
+    if (gas[0] != 1 || gas[1] != 16 || gas[2] != 0 || address > 0xfffeu)
+        return false;
+    *port = (uint16_t)address;
+    return true;
+}
+static void fadt_shutdown(aether_acpi_read_fn read, void *ctx, uint64_t address,
+                          uint32_t length, struct aether_acpi_topology *t) {
+    uint8_t fields[52];
+    if (length < 116 || !fetch(read, ctx, address, 64, fields, 52)) return;
+    uint32_t flags = u32(fields + 48);
+    if (flags & (1u << 20)) return; /* HW-reduced uses a different register model. */
+    uint8_t control_length = fields[25]; /* FADT offset 89. */
+    if (control_length < 2) return;
+    uint8_t legacy_dsdt[4];
+    if (!fetch(read, ctx, address, 40, legacy_dsdt, sizeof(legacy_dsdt))) return;
+    uint64_t dsdt = 0;
+    if (length >= 148) {
+        uint8_t extended_dsdt[8];
+        if (!fetch(read, ctx, address, 140, extended_dsdt, sizeof(extended_dsdt))) return;
+        dsdt = u64(extended_dsdt);
+    }
+    if (!dsdt) dsdt = u32(legacy_dsdt);
+    if (!dsdt) return;
+    t->dsdt_address = dsdt;
+
+    uint16_t pm1a = 0, pm1b = 0;
+    bool have_pm1a = length >= 184 &&
+        pm_control_gas(read, ctx, address, length, 172, &pm1a);
+    bool have_pm1b = length >= 196 &&
+        pm_control_gas(read, ctx, address, length, 184, &pm1b);
+    if (!have_pm1a) {
+        pm1a = (uint16_t)u32(fields);
+        have_pm1a = pm1a != 0 && pm1a <= 0xfffeu;
+    }
+    if (!have_pm1b) {
+        uint32_t legacy_pm1b = u32(fields + 4);
+        if (legacy_pm1b <= 0xfffeu) pm1b = (uint16_t)legacy_pm1b;
+    }
+    if (!have_pm1a) return;
+    t->pm1a_control_address = pm1a;
+    t->pm1b_control_address = pm1b;
+    t->pm1_control_length = control_length;
+    uint8_t s5a, s5b;
+    if (!dsdt_s5(read, ctx, dsdt, &s5a, &s5b)) return;
+    t->s5_type_a = s5a;
+    t->s5_type_b = s5b;
+    t->shutdown_supported = true;
+}
 bool aether_acpi_discover(aether_acpi_read_fn read, void *ctx, uint64_t rsdp,
                           struct aether_acpi_topology *result) {
     uint8_t r[36], h[TABLE_HEADER], entry[8];
@@ -118,7 +254,10 @@ bool aether_acpi_discover(aether_acpi_read_fn read, void *ctx, uint64_t rsdp,
         if (signature(h, "APIC", 4)) {
             if (have_madt || !madt(read, ctx, address, size, &t)) return false;
             have_madt = true;
-        } else if (!fadt_reset(read, ctx, address, size, &t)) return false;
+        } else {
+            if (!fadt_reset(read, ctx, address, size, &t)) return false;
+            fadt_shutdown(read, ctx, address, size, &t);
+        }
     }
     if (!have_madt) return false;
     *result = t;

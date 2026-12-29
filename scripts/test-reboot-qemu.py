@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise init's reboot syscall on disposable AFS disks under both firmwares."""
+"""Exercise delegated reboot and poweroff on disposable AFS disks."""
 from __future__ import annotations
 
 import json
@@ -53,9 +53,10 @@ def send_keys(stream, reply, text: str) -> None:
         raise RuntimeError("QMP rejected Return")
 
 
-def exercise(work: Path, firmware: str, disk: Path) -> None:
-    serial_path, qmp_path = work / f"{firmware}.serial", work / f"{firmware}.qmp"
-    log_path = work / f"{firmware}.qemu.log"
+def exercise(work: Path, firmware: str, operation: str, disk: Path) -> None:
+    label = f"{firmware}-{operation}"
+    serial_path, qmp_path = work / f"{label}.serial", work / f"{label}.qmp"
+    log_path = work / f"{label}.qemu.log"
     command = [QEMU, "-machine", "pc" if firmware == "BIOS" else "q35",
                "-cpu", os.environ.get("AETHER_QEMU_CPU", "qemu64"), "-m", "256M",
                "-display", "none", "-chardev",
@@ -123,11 +124,11 @@ def exercise(work: Path, firmware: str, disk: Path) -> None:
                 except TimeoutError:
                     pass
             if b"program exited successfully" not in output:
-                raise AssertionError(f"unprivileged reboot denial failed: {output[-3000:]!r}")
+                raise AssertionError(f"unprivileged power-control denial failed: {output[-3000:]!r}")
             if process.poll() is not None:
                 raise AssertionError("unprivileged child reset QEMU")
 
-            send_keys(stream, reply, "reboot")
+            send_keys(stream, reply, operation)
 
             deadline = time.monotonic() + 10
             while process.poll() is None and time.monotonic() < deadline:
@@ -143,7 +144,10 @@ def exercise(work: Path, firmware: str, disk: Path) -> None:
                 raise AssertionError(f"reboot did not reset/stop QEMU; serial tail={output[-3000:]!r}")
             if b"reboot unavailable" in output:
                 raise AssertionError(f"init lacked system-control access: {output[-3000:]!r}")
-            print(f"{firmware}: init reboot syscall caused QEMU reset/exit")
+            if operation == "reboot":
+                print(f"{label}: init reboot syscall caused QEMU reset/exit")
+            else:
+                print(f"{label}: init poweroff syscall caused QEMU shutdown/exit")
         finally:
             if serial is not None:
                 serial.close()
@@ -173,6 +177,7 @@ def main() -> int:
         denied_source.write_text(
             ".code64\n.section .text,\"ax\",@progbits\n.global _start\n"
             "_start:\n movq $65, %rax\n int $0x80\n cmpq $-13, %rax\n"
+            " jne fail\n movq $66, %rax\n int $0x80\n cmpq $-13, %rax\n"
             " jne fail\n xorq %rdi, %rdi\n movq $5, %rax\n int $0x80\n"
             "fail:\n movq $1, %rdi\n movq $5, %rax\n int $0x80\n ud2\n"
             ".section .data,\"aw\",@progbits\n.byte 0\n")
@@ -191,8 +196,9 @@ def main() -> int:
         afs.format_image(disk, 1024 * 1024)
         afs.put_file(disk, "init.aex", image)
         afs.put_file(disk, "deny.aex", denied_image)
-        exercise(work, "BIOS", disk)
-        exercise(work, "UEFI", disk)
+        for firmware in ("BIOS", "UEFI"):
+            for operation in ("reboot", "poweroff"):
+                exercise(work, firmware, operation, disk)
     return 0
 
 

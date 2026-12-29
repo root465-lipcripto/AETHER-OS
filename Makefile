@@ -422,7 +422,7 @@ tlb-qemu-test:
 clean:
 	rm -f build/*
 
-.PHONY: acpi-test acpi-qemu-test reboot-qemu-test xhci-test xhci-qemu-test
+.PHONY: acpi-test acpi-qemu-test reboot-qemu-test power-qemu-test xhci-test xhci-qemu-test
 .PHONY: cpu-test cpu-qemu-test
 .PHONY: host-kvm-test
 .PHONY: nvme-qemu-test
@@ -448,8 +448,10 @@ acpi-test:
 acpi-qemu-test: build uefi-build acpi-test
 	python3 scripts/test-acpi-qemu.py
 
-reboot-qemu-test: build uefi-build acpi-test
+power-qemu-test: build uefi-build acpi-test
 	python3 scripts/test-reboot-qemu.py
+
+reboot-qemu-test: power-qemu-test
 
 xhci-test:
 	mkdir -p build

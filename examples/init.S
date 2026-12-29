@@ -42,6 +42,11 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lreboot
+    movq $8, %rdx
+    movabsq $0x0000000100050000 + (cmd_poweroff - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lpoweroff
     movq $10, %rdx
     movabsq $0x0000000100050000 + (cmd_svc_status - data_start), %rsi
     call .Lmatches
@@ -484,6 +489,13 @@ _start:
     int $0x80
     movabsq $0x0000000100050000 + (reboot_error - data_start), %rdi
     movq $(reboot_error_end - reboot_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
+.Lpoweroff:
+    movq $66, %rax
+    int $0x80
+    movabsq $0x0000000100050000 + (poweroff_error - data_start), %rdi
+    movq $(poweroff_error_end - poweroff_error), %rsi
     call .Lwrite
     jmp .Lprompt
 .Llist:
@@ -1757,9 +1769,6 @@ prompt_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
 version_end:
-reboot_error:
-.ascii "reboot unavailable\n"
-reboot_error_end:
 unknown_msg:
 .ascii "unknown command\n"
 unknown_end:
@@ -1772,6 +1781,9 @@ cmd_version_end:
 cmd_reboot:
 .ascii "reboot"
 cmd_reboot_end:
+cmd_poweroff:
+.ascii "poweroff"
+cmd_poweroff_end:
 cmd_ls:
 .ascii "ls"
 cmd_ls_end:
@@ -1812,8 +1824,14 @@ list_buffer:
 .space 4096
 cat_buffer:
 .space 256
+reboot_error:
+.ascii "reboot unavailable\n"
+reboot_error_end:
+poweroff_error:
+.ascii "poweroff unavailable\n"
+poweroff_error_end:
 help_msg:
-.ascii "help version reboot ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
+.ascii "help version reboot poweroff ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "
