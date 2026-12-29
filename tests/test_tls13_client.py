@@ -181,8 +181,15 @@ class ClientTest(unittest.TestCase):
                 if not self.ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
                     return False
                 now = datetime.now(timezone.utc)
-                if not all(x.not_valid_before_utc <= now <= x.not_valid_after_utc for x in certs):
-                    return False
+                for certificate in certs:
+                    not_before = getattr(certificate, "not_valid_before_utc", None)
+                    not_after = getattr(certificate, "not_valid_after_utc", None)
+                    if not_before is None:
+                        not_before = certificate.not_valid_before.replace(tzinfo=timezone.utc)
+                    if not_after is None:
+                        not_after = certificate.not_valid_after.replace(tzinfo=timezone.utc)
+                    if not_before > now or now > not_after:
+                        return False
                 names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
                 if name.decode() not in names.get_values_for_type(x509.DNSName):
                     return False
