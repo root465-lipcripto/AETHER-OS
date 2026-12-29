@@ -20,6 +20,9 @@ def main():
     parser.add_argument("--system-disk", action="store_true",
                         help="boot the GPT system disk instead of separate development images")
     parser.add_argument("--bios", action="store_true", help="boot the system disk through BIOS")
+    parser.add_argument("--system-disk-image", type=Path,
+                        default=ROOT / "build/AETHER-system.raw",
+                        help="use this system disk image without rebuilding it")
     parser.add_argument("--afs-image", type=Path, default=ROOT / "build/AETHER-desktop.afs",
                         help="use this AFS image without rebuilding it")
     args = parser.parse_args()
@@ -41,7 +44,7 @@ def main():
             command += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
                         "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}"]
         if args.system_disk:
-            command += ["-drive", f"if=none,id=system,format=raw,snapshot=on,file={ROOT / 'build/AETHER-system.raw'}",
+            command += ["-drive", f"if=none,id=system,format=raw,snapshot=on,file={args.system_disk_image}",
                         "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
         else:
             command += ["-drive", f"format=raw,snapshot=on,file={ROOT / 'build/AETHER-UEFI.img'},if=ide",

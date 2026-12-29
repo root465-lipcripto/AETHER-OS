@@ -4,13 +4,13 @@ Date: 2026-12-29
 
 ## 2026-12-29 — System-wide process snapshot in UEFI desktop
 
-The complete desktop regression passed under OVMF/QEMU with an isolated AFS
-fixture. It verified the capability-gated `ps` snapshot, denial of the same
-operation from a child without `SYSTEM_TASKS`, terminal execution and output,
-icon hover, app launches, taskbar and window controls, and terminal ACPI
-poweroff. BIOS QEMU coverage for this process-snapshot scenario remains open;
-no physical AMD run is claimed. The persistent `build/AETHER-desktop.afs`
-image was not modified during this test.
+The complete desktop regression passed under OVMF/QEMU and BIOS QEMU with an
+isolated AFS fixture. It verified the capability-gated `ps` snapshot, denial
+of the same operation from a child without `SYSTEM_TASKS`, terminal execution
+and output, icon hover, app launches, taskbar and window controls, and terminal
+ACPI poweroff. The BIOS run booted a disposable GPT system disk assembled from
+the same fixture. No physical AMD run is claimed. The persistent
+`build/AETHER-desktop.afs` image was not modified during these tests.
 
 ## 2026-12-29 — Low-speed xHCI QEMU boundary checked
 

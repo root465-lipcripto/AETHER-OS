@@ -89,8 +89,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add blocking wait for a selected immediate child; wake the parent on that child's exit and return its exit value.
 - [x] Add immediate-child status queries, including zombie exit values, and block only the caller during console input waits.
 - [x] Add a bounded task-child snapshot API for parent-owned handles, states and exit values; cover sizing, invalid user buffers, zombie visibility and reap removal in BIOS/UEFI QEMU.
-- [x] Verify the capability-gated system-wide AEX snapshot and terminal `ps` in UEFI QEMU, including a child process being denied access without `SYSTEM_TASKS`.
-- [ ] Repeat the system-wide AEX snapshot and terminal `ps` denial checks in BIOS QEMU.
+- [x] Verify the capability-gated system-wide AEX snapshot and terminal `ps` in BIOS and UEFI QEMU, including a child process being denied access without `SYSTEM_TASKS`.
 - [x] Add blocking IPC receive with caller-only sleep and wakeup from an authorized sender.
 - [x] Add send-only IPC capabilities between direct siblings and receive-side sender-handle reporting for AEX services.
 - [x] Give AFS read, write, and execute rights to tasks explicitly and allow only subset delegation.
