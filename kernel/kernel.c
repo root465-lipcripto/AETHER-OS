@@ -224,6 +224,7 @@ static void report_xhci_controller(void) {
                     serial_put_u64(device.ep0_max_packet);
                     serial_puts(" vid="); serial_put_hex_width(device.vendor_id, 4);
                     serial_puts(" pid="); serial_put_hex_width(device.product_id, 4);
+                    serial_puts(" hid-stage="); serial_put_u64(device.hid_setup_stage);
                     serial_puts("\n");
                     if (device.has_boot_hid) {
                         serial_puts("AETHER XHCI BOOT HID interface=");

@@ -71,13 +71,16 @@ def run(firmware: str, work: Path) -> None:
                     descriptor = re.search(
                         rb"AETHER XHCI DEVICE DESCRIPTOR READ port=(\d+) slot=(\d+) "
                         rb"speed=(\d+) bytes=(8|18) ep0-max-packet=(8|64|512) "
-                        rb"vid=([0-9a-f]{4}) pid=([0-9a-f]{4})\r?\n", output)
+                        rb"vid=([0-9a-f]{4}) pid=([0-9a-f]{4}) hid-stage=(\d+)\r?\n", output)
                     if not descriptor:
                         raise AssertionError(
                             f"{firmware}: connected USB device was not addressed and "
                             f"described; output={output[-2400:]!r}")
-                    port, slot, speed, descriptor_bytes, packet, vendor, product = (
+                    port, slot, speed, descriptor_bytes, packet, vendor, product, hid_stage = (
                         descriptor.groups())
+                    assert int(hid_stage) == 4, (
+                        f"{firmware}: HID endpoint/configuration stage={hid_stage}; "
+                        f"output={output[-1600:]!r}")
                     assert 1 <= int(port) <= int(ports)
                     assert 1 <= int(slot) <= int(slots)
                     assert int(speed) in (1, 2, 3, 4)

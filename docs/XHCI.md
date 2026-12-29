@@ -2,10 +2,12 @@
 
 AETHER initializes a PCI xHCI controller with bounded DMA rings, addresses one
 connected device, reads its Device and Configuration Descriptors through
-Endpoint 0, and identifies a boot keyboard or mouse interrupt-IN endpoint.
+Endpoint 0, and identifies a boot keyboard or mouse interrupt-IN endpoint. For
+high-speed and SuperSpeed HID endpoints with a valid interval, it also configures
+the xHCI endpoint, sends `SET_CONFIGURATION`, and selects the HID boot protocol.
 When USB Legacy Support is advertised, the kernel requests the OS-owned
-semaphore and waits for BIOS ownership to clear. It does not yet configure the
-interface or consume HID reports.
+semaphore and waits for BIOS ownership to clear. HID interrupt reports are not
+yet queued or delivered to the input subsystem.
 
 ## PCI discovery and MMIO bounds
 
@@ -59,18 +61,21 @@ a second position on the same transfer ring and parses the descriptor stream
 to find the first alternate-setting-zero HID boot keyboard or mouse with an
 interrupt-IN endpoint. This descriptor scan validates every record length,
 the total descriptor extent, endpoint direction and transfer type, packet
-size, and polling interval. The addressed slot and DMA structures remain
-allocated; the driver does not issue `SET_CONFIGURATION` or `SET_PROTOCOL`,
-configure interrupt endpoints, or consume input reports.
+size, and polling interval. For high-speed or SuperSpeed endpoints with
+`bInterval` from 1 through 16, the driver adds the endpoint context with DCI
+`2 * endpoint number + 1`, submits `Configure Endpoint`, then sends
+`SET_CONFIGURATION` and HID `SET_PROTOCOL(boot)` over Endpoint 0. The current
+driver keeps a transfer ring and report buffer allocated but does not queue
+interrupt transfers or deliver reports to the input subsystem. Other
+speed/interval combinations remain unsupported.
 
 ## Current limits
 
 - Only one connected device is addressed. Multi-device slot tracking and
   disconnect/re-enumeration lifecycle are not implemented.
-- Endpoint 0 is the only configured endpoint. The driver identifies a boot
-  HID interrupt-IN endpoint but does not issue `SET_CONFIGURATION` or
-  `SET_PROTOCOL`, fetch HID report descriptors, arm interrupt transfers, or
-  parse reports.
+- Only the first boot HID endpoint is configured, and only for high-speed or
+  SuperSpeed endpoints with `bInterval` 1 through 16. The driver does not fetch
+  HID report descriptors, arm interrupt transfers, or parse reports.
 - Keyboard and mouse input still comes from the existing PS/2 path or COM1.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
@@ -82,14 +87,14 @@ configure interrupt endpoints, or consume input reports.
 `make xhci-qemu-test` boots BIOS and UEFI/OVMF QEMU with a `qemu-xhci`,
 `usb-kbd`, and `usb-mouse`. It checks the controller's PCI identity and BAR,
 the initialized DMA-ring marker, two connected root ports, successful root
-port reset, Address Device completion, Endpoint 0 Device and Configuration
-Descriptor transfers, and a parsed HID boot-keyboard interrupt-IN endpoint.
+port reset, Address Device and Configure Endpoint completions, Endpoint 0
+Device and Configuration Descriptor transfers, `SET_CONFIGURATION`, and HID
+`SET_PROTOCOL(boot)` for the parsed keyboard endpoint.
 The current QEMU result is port 5, slot 2, speed 3, descriptor `0627:0001`,
 and HID endpoint `0x81` with an 8-byte packet and interval 7 under both
 firmware paths. Host tests cover capability bounds, root-port status, HID
-descriptor bounds and endpoint validation. This verifies HID interface
-discovery in QEMU, not configured report delivery or physical AMD USB
-controller compatibility.
+descriptor bounds and endpoint validation. This verifies endpoint setup in
+QEMU, not report delivery or physical AMD USB controller compatibility.
 
 ## Specification references
 

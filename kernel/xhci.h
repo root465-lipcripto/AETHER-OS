@@ -48,6 +48,9 @@ struct aether_xhci_device {
     uint16_t vendor_id, product_id;
     uint8_t descriptor_bytes;
     bool has_boot_hid;
+    /* 0: no boot HID; 1: Configure Endpoint failed; 2: SET_CONFIGURATION
+       failed; 3: SET_PROTOCOL failed; 4: ready; 20+: transfer completion code. */
+    uint8_t hid_setup_stage;
     struct aether_xhci_hid_interface hid;
 };
 

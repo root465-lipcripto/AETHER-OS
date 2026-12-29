@@ -1092,8 +1092,10 @@ Configuration Descriptor after the initial Device Descriptor. The bounded
 descriptor walker finds alternate-setting-zero HID boot keyboard or mouse
 interfaces, requires a HID descriptor advertising a nonzero Report descriptor,
 and validates interrupt-IN endpoint address, transfer type, packet size, and
-interval. `make xhci-test` passed descriptor bounds and malformed-record cases.
-`make xhci-qemu-test` passed on BIOS and UEFI and found the QEMU boot keyboard
-at endpoint `0x81`, max packet 8, interval 7. The interface is discovered but
-not configured; `SET_CONFIGURATION`, report transfers, and keyboard/mouse
-input delivery remain unimplemented.
+interval. It adds the interrupt-IN context with `Configure Endpoint`, then
+completes `SET_CONFIGURATION` and HID `SET_PROTOCOL(boot)`. `make xhci-test`
+passed descriptor bounds and malformed-record cases. `make xhci-qemu-test`
+passed on BIOS and UEFI and configured the QEMU boot keyboard at endpoint
+`0x81`, max packet 8, interval 7. HID report polling, report parsing and input
+delivery remain unimplemented; physical AMD USB compatibility remains
+unverified.
