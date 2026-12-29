@@ -1,10 +1,11 @@
 # xHCI controller foundation
 
-AETHER now initializes and starts a PCI xHCI controller with a bounded DMA
-layout. If USB Legacy Support is advertised, the kernel requests the OS-owned
-semaphore and waits for BIOS ownership to clear. This is the first operational
-stage of the USB input path; it does not yet enumerate USB devices or deliver
-HID reports.
+AETHER initializes a PCI xHCI controller with bounded DMA rings, addresses one
+connected device, reads its Device and Configuration Descriptors through
+Endpoint 0, and identifies a boot keyboard or mouse interrupt-IN endpoint.
+When USB Legacy Support is advertised, the kernel requests the OS-owned
+semaphore and waits for BIOS ownership to clear. It does not yet configure the
+interface or consume HID reports.
 
 ## PCI discovery and MMIO bounds
 
@@ -50,19 +51,26 @@ Ring, using the context size reported by HCCPARAMS1. The Input Slot Context
 identifies the device speed and root port; the control Endpoint 0 Context uses
 the speed-specific initial packet size and a producer cycle state of one.
 `Address Device` installs the context and asks the xHC to assign the USB
-address. The driver then posts a three-TRB GET_DESCRIPTOR control transfer
+address. The driver then posts three-TRB GET_DESCRIPTOR control transfers
 (Setup, Data, Status) through Endpoint 0. It reads eight bytes initially for
-full-speed devices and requests the full 18-byte Device Descriptor for high-
-and SuperSpeed devices. The addressed slot and DMA structures remain allocated;
-the driver does not yet parse configuration or interface descriptors.
+full-speed devices and requests the full 18-byte Device Descriptor for low-,
+high-, and SuperSpeed devices. It requests the bounded Configuration Descriptor into
+a second position on the same transfer ring and parses the descriptor stream
+to find the first alternate-setting-zero HID boot keyboard or mouse with an
+interrupt-IN endpoint. This descriptor scan validates every record length,
+the total descriptor extent, endpoint direction and transfer type, packet
+size, and polling interval. The addressed slot and DMA structures remain
+allocated; the driver does not issue `SET_CONFIGURATION` or `SET_PROTOCOL`,
+configure interrupt endpoints, or consume input reports.
 
 ## Current limits
 
 - Only one connected device is addressed. Multi-device slot tracking and
   disconnect/re-enumeration lifecycle are not implemented.
-- Endpoint 0 is the only configured endpoint. Configuration and interface
-  descriptors, `SET_CONFIGURATION`, HID report descriptors, and report parsing
-  are not implemented.
+- Endpoint 0 is the only configured endpoint. The driver identifies a boot
+  HID interrupt-IN endpoint but does not issue `SET_CONFIGURATION` or
+  `SET_PROTOCOL`, fetch HID report descriptors, arm interrupt transfers, or
+  parse reports.
 - Keyboard and mouse input still comes from the existing PS/2 path or COM1.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
@@ -74,16 +82,19 @@ the driver does not yet parse configuration or interface descriptors.
 `make xhci-qemu-test` boots BIOS and UEFI/OVMF QEMU with a `qemu-xhci`,
 `usb-kbd`, and `usb-mouse`. It checks the controller's PCI identity and BAR,
 the initialized DMA-ring marker, two connected root ports, successful root
-port reset, Address Device completion, Endpoint 0 control transfer, and a
-well-formed Device Descriptor with nonzero VID and PID. The current QEMU
-result is port 5, slot 2, speed 3, descriptor `0627:0001`, and 18 bytes in
-both firmware paths. Host tests cover capability bounds and root-port status
-parsing. This verifies descriptor enumeration in QEMU, not HID input delivery
-or physical AMD USB-controller compatibility.
+port reset, Address Device completion, Endpoint 0 Device and Configuration
+Descriptor transfers, and a parsed HID boot-keyboard interrupt-IN endpoint.
+The current QEMU result is port 5, slot 2, speed 3, descriptor `0627:0001`,
+and HID endpoint `0x81` with an 8-byte packet and interval 7 under both
+firmware paths. Host tests cover capability bounds, root-port status, HID
+descriptor bounds and endpoint validation. This verifies HID interface
+discovery in QEMU, not configured report delivery or physical AMD USB
+controller compatibility.
 
 ## Specification references
 
 - [Intel xHCI specification, controller initialization and USB device
   enumeration](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf)
+- [USB-IF HID 1.11 class specification](https://www.usb.org/sites/default/files/documents/hid1_11.pdf)
 - [Linux xHCI register definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h)
 - [QEMU USB device emulation](https://www.qemu.org/docs/master/system/devices/usb.html)

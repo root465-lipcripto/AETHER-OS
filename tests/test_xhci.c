@@ -79,6 +79,62 @@ int main(void) {
     assert(!aether_xhci_parse_capabilities(bar, sizeof(bar), 0));
     assert(!aether_xhci_parse_capabilities(bar + 1, sizeof(bar) - 1u, &caps));
 
-    puts("xHCI capability bounds, root-port status and port-255 edge passed");
+    static const uint8_t boot_keyboard[] = {
+        9, 2, 34, 0, 1, 2, 0, 0x80, 50,
+        9, 4, 3, 0, 1, 3, 1, 1, 0,
+        9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0,
+        7, 5, 0x81, 3, 8, 0, 10,
+    };
+    struct aether_xhci_hid_interface hid;
+    assert(aether_xhci_find_boot_hid(boot_keyboard, sizeof(boot_keyboard), &hid));
+    assert(hid.configuration_value == 2 && hid.interface_number == 3 &&
+           hid.protocol == 1 && hid.endpoint_address == 0x81 &&
+           hid.max_packet_size == 8 && hid.interval == 10);
+    uint8_t boot_mouse[sizeof(boot_keyboard)];
+    memcpy(boot_mouse, boot_keyboard, sizeof(boot_mouse));
+    boot_mouse[16] = 2;
+    boot_mouse[29] = 0x82;
+    boot_mouse[31] = 3;
+    boot_mouse[33] = 4;
+    assert(aether_xhci_find_boot_hid(boot_mouse, sizeof(boot_mouse), &hid));
+    assert(hid.protocol == 2 && hid.endpoint_address == 0x82 &&
+           hid.max_packet_size == 3 && hid.interval == 4);
+    assert(!aether_xhci_find_boot_hid(boot_keyboard, sizeof(boot_keyboard) - 1u, &hid));
+    uint8_t malformed_hid[sizeof(boot_keyboard)];
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[2] = 35;
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[33] = 0;
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[29] = 1; /* OUT endpoints are not boot input endpoints. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[30] = 2; /* Bulk endpoints are not HID interrupt input. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[31] = 0;
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[31] = 3;
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[29] = 0x80; /* Endpoint zero is reserved for control. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[5] = 0;
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[18] = 5; /* HID descriptor is too short for its report entry. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[24] = 0x23; /* No Report descriptor is advertised. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+    memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));
+    malformed_hid[27] = 6; /* Endpoint record claims bytes past total length. */
+    assert(!aether_xhci_find_boot_hid(malformed_hid, sizeof(malformed_hid), &hid));
+
+    puts("xHCI capability bounds, root-port status, HID boot interfaces and port-255 edge passed");
     return 0;
 }

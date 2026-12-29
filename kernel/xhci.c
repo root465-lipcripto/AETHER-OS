@@ -59,6 +59,9 @@ struct xhci_device_slot {
     uint16_t ep0_max_packet;
     uint16_t vendor_id, product_id;
     uint64_t output_context, input_context, ep0_ring, descriptor_buffer;
+    uint16_t ep0_enqueue;
+    uint8_t ep0_cycle;
+    struct aether_xhci_hid_interface hid;
 };
 
 static struct {
@@ -267,6 +270,78 @@ static uint32_t root_port_offset(const struct aether_xhci_capabilities *caps,
     return caps->ports_offset + ((uint32_t)port - 1u) * 0x10u;
 }
 
+bool aether_xhci_find_boot_hid(const uint8_t *descriptor, uint16_t length,
+                               struct aether_xhci_hid_interface *interface) {
+    if (!descriptor || !interface || length < 9u || descriptor[0] < 9u ||
+        descriptor[1] != 2u) return false;
+    uint16_t total = (uint16_t)(descriptor[2] | (uint16_t)descriptor[3] << 8);
+    if (total < descriptor[0] || total > length || descriptor[4] == 0 ||
+        descriptor[5] == 0) return false;
+
+    uint8_t configuration_value = descriptor[5];
+    uint8_t class_code = 0, subclass = 0, protocol = 0, interface_number = 0;
+    uint8_t expected_endpoints = 0, found_endpoints = 0;
+    bool candidate = false, hid_descriptor_seen = false;
+    for (uint16_t offset = descriptor[0]; offset < total;) {
+        if ((uint32_t)total - offset < 2u) return false;
+        uint8_t size = descriptor[offset];
+        uint8_t type = descriptor[offset + 1u];
+        if (size < 2u || size > total - offset) return false;
+        if (type == 4u) {
+            if (size < 9u) return false;
+            /* Boot protocol interfaces require their default alternate setting. */
+            interface_number = descriptor[offset + 2u];
+            bool alternate_zero = descriptor[offset + 3u] == 0u;
+            expected_endpoints = descriptor[offset + 4u];
+            class_code = descriptor[offset + 5u];
+            subclass = descriptor[offset + 6u];
+            protocol = descriptor[offset + 7u];
+            candidate = alternate_zero && class_code == 3u && subclass == 1u &&
+                        (protocol == 1u || protocol == 2u) && expected_endpoints != 0;
+            found_endpoints = 0;
+            hid_descriptor_seen = false;
+        } else if (type == 0x21u && candidate) {
+            if (size < 9u) return false;
+            uint8_t subordinate = descriptor[offset + 5u];
+            if ((uint16_t)size < 6u + (uint16_t)subordinate * 3u) return false;
+            for (uint8_t entry = 0; entry < subordinate; ++entry) {
+                uint16_t item = (uint16_t)offset + 6u + (uint16_t)entry * 3u;
+                uint16_t report_length = (uint16_t)(descriptor[item + 1u] |
+                                                    (uint16_t)descriptor[item + 2u] << 8);
+                if (descriptor[item] == 0x22u && report_length != 0)
+                    hid_descriptor_seen = true;
+            }
+        } else if (type == 5u && candidate) {
+            if (size < 7u) return false;
+            ++found_endpoints;
+            uint8_t address = descriptor[offset + 2u];
+            uint8_t attributes = descriptor[offset + 3u] & 3u;
+            uint16_t packet = (uint16_t)(descriptor[offset + 4u] |
+                                         (uint16_t)descriptor[offset + 5u] << 8);
+            uint8_t interval = descriptor[offset + 6u];
+            packet &= 0x07ffu;
+            uint16_t boot_report_minimum = protocol == 1u ? 8u : 3u;
+            if (hid_descriptor_seen && (address & 0x80u) &&
+                (address & 0x70u) == 0u && (address & 0x0fu) != 0u &&
+                attributes == 3u && packet >= boot_report_minimum &&
+                packet <= 1024u && interval != 0) {
+                *interface = (struct aether_xhci_hid_interface) {
+                    .configuration_value = configuration_value,
+                    .interface_number = interface_number,
+                    .protocol = protocol,
+                    .endpoint_address = address,
+                    .max_packet_size = packet,
+                    .interval = interval,
+                };
+                return true;
+            }
+            if (found_endpoints >= expected_endpoints) candidate = false;
+        }
+        offset = (uint16_t)(offset + size);
+    }
+    return false;
+}
+
 static uint32_t portsc_writable_state(uint32_t value) {
     /* PORTSC change bits are RW1C. Never echo them while changing PR. */
     return value & (XHCI_PORTSC_POWER | XHCI_PORTSC_WAKE_MASK);
@@ -336,39 +411,50 @@ static bool valid_ep0_packet_size(uint8_t speed, uint8_t descriptor_value) {
     }
 }
 
-static bool fetch_device_descriptor(uint8_t slot_id, uint64_t ring_address,
-                                     uint64_t buffer_address, uint8_t speed,
-                                     uint8_t *actual_bytes) {
+static bool control_in(uint8_t slot_id, uint64_t ring_address,
+                       uint64_t buffer_address, uint64_t setup,
+                       uint16_t length, uint16_t *enqueue, uint8_t *cycle,
+                       uint16_t *actual_bytes) {
     struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)ring_address;
-    uint8_t *descriptor = (uint8_t *)(uintptr_t)buffer_address;
-    uint16_t length = speed == 1u ? 8u : 18u;
-    uint64_t setup = UINT64_C(0x80) | (UINT64_C(6) << 8) |
-                     (UINT64_C(0x0100) << 16) | ((uint64_t)length << 48);
-    ring[0] = (struct xhci_trb) {
+    if (!enqueue || !cycle || !actual_bytes || length == 0 || length > 4096u)
+        return false;
+    if (*enqueue > XHCI_RING_TRBS - 4u) {
+        *enqueue = 0;
+        *cycle ^= 1u;
+    }
+    uint16_t start = *enqueue;
+    uint32_t trb_cycle = *cycle;
+    ring[start] = (struct xhci_trb) {
         .parameter = setup,
         .status = 8u,
         .control = (XHCI_TRB_SETUP_STAGE << XHCI_TRB_TYPE_SHIFT) |
-                   XHCI_TRB_IDT | XHCI_TRB_CHAIN | (3u << 16) | 1u,
+                   XHCI_TRB_IDT | XHCI_TRB_CHAIN | (3u << 16) | trb_cycle,
     };
-    ring[1] = (struct xhci_trb) {
+    ring[start + 1u] = (struct xhci_trb) {
         .parameter = buffer_address,
         .status = length,
         .control = (XHCI_TRB_DATA_STAGE << XHCI_TRB_TYPE_SHIFT) |
-                   XHCI_TRB_DIRECTION_IN | XHCI_TRB_CHAIN | 1u,
+                   XHCI_TRB_DIRECTION_IN | XHCI_TRB_CHAIN | trb_cycle,
     };
-    ring[2] = (struct xhci_trb) {
-        .control = (XHCI_TRB_STATUS_STAGE << XHCI_TRB_TYPE_SHIFT) |
-                   XHCI_TRB_IOC | 1u,
+    ring[start + 2u] = (struct xhci_trb) {
+        .control = (XHCI_TRB_STATUS_STAGE << XHCI_TRB_TYPE_SHIFT) | XHCI_TRB_IOC |
+                   trb_cycle,
     };
     ring[XHCI_RING_TRBS - 1u] = (struct xhci_trb) {
         .parameter = ring_address,
-        .control = (XHCI_TRB_LINK << XHCI_TRB_TYPE_SHIFT) | (1u << 1) | 1u,
+        .control = (XHCI_TRB_LINK << XHCI_TRB_TYPE_SHIFT) | (1u << 1) | trb_cycle,
     };
+    *enqueue = (uint16_t)(start + 3u);
+    if (*enqueue == XHCI_RING_TRBS - 1u) {
+        *enqueue = 0;
+        *cycle ^= 1u;
+    }
     __asm__ volatile("mfence" ::: "memory");
     mmio_write32(controller.bar,
                  controller.doorbell_offset + (uint32_t)slot_id * 4u, 1u);
 
-    uint64_t expected = ring_address + 2u * sizeof(struct xhci_trb);
+    uint64_t expected = ring_address +
+                        (uint64_t)(start + 2u) * sizeof(struct xhci_trb);
     for (uint32_t attempt = 0; attempt < 10000000u; ++attempt) {
         struct aether_xhci_event event;
         if (!read_event_ring(&event)) {
@@ -382,14 +468,29 @@ static bool fetch_device_descriptor(uint8_t slot_id, uint64_t ring_address,
             uint32_t residual = event.status & 0x00ffffffu;
             if (((event.status >> 24) & 0xffu) != 1u || residual > length)
                 return false;
-            *actual_bytes = (uint8_t)(length - residual);
-            if (*actual_bytes != length || descriptor[0] < 18u || descriptor[1] != 1u ||
-                !valid_ep0_packet_size(speed, descriptor[7])) return false;
+            *actual_bytes = (uint16_t)(length - residual);
             return true;
         }
         if (!defer_event(&event)) return false;
     }
     return false;
+}
+
+static bool fetch_device_descriptor(uint8_t slot_id, uint64_t ring_address,
+                                    uint64_t buffer_address, uint8_t speed,
+                                    uint16_t *enqueue, uint8_t *cycle,
+                                    uint8_t *actual_bytes) {
+    uint8_t *descriptor = (uint8_t *)(uintptr_t)buffer_address;
+    uint16_t length = speed == 1u ? 8u : 18u;
+    uint16_t actual;
+    uint64_t setup = UINT64_C(0x80) | (UINT64_C(6) << 8) |
+                     (UINT64_C(0x0100) << 16) | ((uint64_t)length << 48);
+    if (!control_in(slot_id, ring_address, buffer_address, setup, length,
+                    enqueue, cycle, &actual) || actual != length ||
+        descriptor[0] < 18u || descriptor[1] != 1u ||
+        !valid_ep0_packet_size(speed, descriptor[7])) return false;
+    *actual_bytes = (uint8_t)actual;
+    return true;
 }
 
 bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
@@ -430,22 +531,38 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
     if (((output_slot[3] >> 27) & 0x1fu) != 2u) goto fail_slot;
 
     uint8_t descriptor_bytes;
+    uint16_t ep0_enqueue = 0;
+    uint8_t ep0_cycle = 1;
     if (!fetch_device_descriptor(slot_id, ep0_ring, descriptor_buffer, speed,
+                                 &ep0_enqueue, &ep0_cycle,
                                  &descriptor_bytes)) goto fail_slot;
     uint8_t *descriptor = (uint8_t *)(uintptr_t)descriptor_buffer;
+    uint16_t vendor_id = (uint16_t)(descriptor[8] | (uint16_t)descriptor[9] << 8);
+    uint16_t product_id = (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8);
+    uint64_t config_setup = UINT64_C(0x80) | (UINT64_C(6) << 8) |
+                            (UINT64_C(0x0200) << 16) | (UINT64_C(512) << 48);
+    uint16_t config_bytes = 0;
+    struct aether_xhci_hid_interface hid = {0};
+    bool has_boot_hid = control_in(slot_id, ep0_ring, descriptor_buffer,
+                                   config_setup, 512u, &ep0_enqueue, &ep0_cycle,
+                                   &config_bytes) &&
+                        aether_xhci_find_boot_hid(
+                            (const uint8_t *)(uintptr_t)descriptor_buffer, config_bytes,
+                                                  &hid);
     controller.device = (struct xhci_device_slot) {
         .active = true,
         .port = port,
         .speed = speed,
         .ep0_max_packet = packet_size,
-        .vendor_id = descriptor_bytes >= 12u ?
-                     (uint16_t)(descriptor[8] | (uint16_t)descriptor[9] << 8) : 0,
-        .product_id = descriptor_bytes >= 12u ?
-                      (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8) : 0,
+        .vendor_id = vendor_id,
+        .product_id = product_id,
         .output_context = output_context,
         .input_context = input_context,
         .ep0_ring = ep0_ring,
         .descriptor_buffer = descriptor_buffer,
+        .ep0_enqueue = ep0_enqueue,
+        .ep0_cycle = ep0_cycle,
+        .hid = hid,
     };
     *device = (struct aether_xhci_device) {
         .slot_id = slot_id,
@@ -455,6 +572,8 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
         .vendor_id = controller.device.vendor_id,
         .product_id = controller.device.product_id,
         .descriptor_bytes = descriptor_bytes,
+        .has_boot_hid = has_boot_hid,
+        .hid = controller.device.hid,
     };
     return true;
 

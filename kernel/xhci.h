@@ -33,11 +33,22 @@ struct aether_xhci_port_status {
     bool connected, enabled, overcurrent;
 };
 
+struct aether_xhci_hid_interface {
+    uint8_t configuration_value;
+    uint8_t interface_number;
+    uint8_t protocol; /* 1: boot keyboard, 2: boot mouse */
+    uint8_t endpoint_address;
+    uint16_t max_packet_size;
+    uint8_t interval;
+};
+
 struct aether_xhci_device {
     uint8_t slot_id, port, speed;
     uint16_t ep0_max_packet;
     uint16_t vendor_id, product_id;
     uint8_t descriptor_bytes;
+    bool has_boot_hid;
+    struct aether_xhci_hid_interface hid;
 };
 
 /* Parse read-only xHCI capability registers from a bounded mapped BAR. */
@@ -61,6 +72,11 @@ bool aether_xhci_disable_slot(uint8_t slot_id);
 bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
                                 uint8_t port,
                                 struct aether_xhci_device *device);
+
+/* Find the first alternate-setting-zero boot keyboard or mouse interrupt-IN
+   endpoint in one bounded USB configuration descriptor. */
+bool aether_xhci_find_boot_hid(const uint8_t *descriptor, uint16_t length,
+                               struct aether_xhci_hid_interface *interface);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

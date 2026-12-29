@@ -83,6 +83,21 @@ def run(firmware: str, work: Path) -> None:
                     assert int(speed) in (1, 2, 3, 4)
                     assert int(packet) in (8, 64, 512)
                     assert int(vendor, 16) != 0 and int(product, 16) != 0
+                    hid = re.search(
+                        rb"AETHER XHCI BOOT HID interface=(\d+) protocol=(1|2) "
+                        rb"endpoint=([0-9a-f]{2}) max-packet=(\d+) interval=(\d+) "
+                        rb"configuration=(\d+)\r?\n", output)
+                    if not hid:
+                        raise AssertionError(
+                            f"{firmware}: no valid boot-HID interface was selected; "
+                            f"output={output[-2400:]!r}")
+                    interface, protocol, endpoint, max_packet, interval, configuration = (
+                        hid.groups())
+                    assert 0 <= int(interface) <= 255
+                    assert int(protocol) in (1, 2)
+                    assert int(endpoint, 16) & 0x80
+                    assert 0 < int(max_packet) <= 1024 and int(interval) > 0
+                    assert int(configuration) > 0
                     assert b"AETHER OS BOOT OK" in output
                     print(f"{firmware}: xHCI v{version.decode()} slots={int(slots)} "
                           f"ports={int(ports)} interrupters={int(interrupters)} "
@@ -90,7 +105,9 @@ def run(firmware: str, work: Path) -> None:
                           f"connected-root-ports={int(summary.group(1))} "
                           f"USB port={int(port)} speed={int(speed)} "
                           f"descriptor-bytes={int(descriptor_bytes)} "
-                          f"VID:PID={vendor.decode()}:{product.decode()}")
+                          f"VID:PID={vendor.decode()}:{product.decode()} "
+                          f"HID protocol={int(protocol)} ep={endpoint.decode()} "
+                          f"max-packet={int(max_packet)} interval={int(interval)}")
                     return
                 if b"; controller left untouched" in output:
                     break

@@ -225,6 +225,21 @@ static void report_xhci_controller(void) {
                     serial_puts(" vid="); serial_put_hex_width(device.vendor_id, 4);
                     serial_puts(" pid="); serial_put_hex_width(device.product_id, 4);
                     serial_puts("\n");
+                    if (device.has_boot_hid) {
+                        serial_puts("AETHER XHCI BOOT HID interface=");
+                        serial_put_u64(device.hid.interface_number);
+                        serial_puts(" protocol=");
+                        serial_put_u64(device.hid.protocol);
+                        serial_puts(" endpoint=");
+                        serial_put_hex_width(device.hid.endpoint_address, 2);
+                        serial_puts(" max-packet=");
+                        serial_put_u64(device.hid.max_packet_size);
+                        serial_puts(" interval=");
+                        serial_put_u64(device.hid.interval);
+                        serial_puts(" configuration=");
+                        serial_put_u64(device.hid.configuration_value);
+                        serial_puts("\n");
+                    }
                 } else {
                     serial_puts("AETHER XHCI DEVICE ENUMERATION FAILED port=");
                     serial_put_u64(port); serial_puts("\n");
