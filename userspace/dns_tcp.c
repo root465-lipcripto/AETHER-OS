@@ -68,6 +68,10 @@ static enum aether_dns_status resolve_tcp(uint64_t service, const uint8_t server
     uint8_t packet[273];
     size_t length = aether_dns_query_aaaa(name, id, packet + 2, sizeof(packet) - 2);
     if (!length) return AETHER_DNS_INVALID;
+    /* EDNS advertises a UDP datagram size. TCP does not need the OPT record;
+       omit it here so fallback is independent of UDP EDNS negotiation. */
+    length -= 11;
+    packet[12] = packet[13] = 0; /* ARCOUNT. */
     packet[0] = (uint8_t)(length >> 8); packet[1] = (uint8_t)length;
     length += 2;
     struct tcp_dns t = {.service = service};

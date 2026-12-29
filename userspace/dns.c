@@ -61,15 +61,23 @@ static bool read_name(const uint8_t *p, size_t length, size_t *next, struct dns_
 }
 size_t aether_dns_query_aaaa(const char *text, uint16_t id, uint8_t *out, size_t capacity) {
     struct dns_name name;
-    if (!out || !from_text(text, &name) || capacity < 16 + name.length) return 0;
+    const size_t opt_size = 11;
+    if (!out || !from_text(text, &name) || capacity < 16 + name.length + opt_size) return 0;
     for (unsigned i = 0; i < 12; ++i) out[i] = 0;
     put16(out, id);
     put16(out + 2, 0x0100);
     put16(out + 4, 1);
+    put16(out + 10, 1);
     copy(out + 12, name.bytes, name.length);
     put16(out + 12 + name.length, 28);
     put16(out + 14 + name.length, 1);
-    return 16 + name.length;
+    size_t opt = 16 + name.length;
+    out[opt] = 0;
+    put16(out + opt + 1, 41);
+    put16(out + opt + 3, AETHER_DNS_EDNS_UDP_PAYLOAD);
+    out[opt + 5] = out[opt + 6] = out[opt + 7] = out[opt + 8] = 0;
+    put16(out + opt + 9, 0);
+    return opt + opt_size;
 }
 struct dns_record {
     struct dns_name owner;
@@ -110,11 +118,31 @@ enum aether_dns_status aether_dns_parse_aaaa(const uint8_t *p, size_t length,
     if (flags & 0x0200u) return AETHER_DNS_TRUNCATED;
     size_t answer_start = offset;
     unsigned count = get16(p + 6);
-    unsigned total = count + (unsigned)get16(p + 8) + get16(p + 10);
+    unsigned authority_count = get16(p + 8), additional_count = get16(p + 10);
+    unsigned total = count + authority_count + additional_count;
     struct dns_record record;
-    for (unsigned i = 0; i < total; ++i)
+    bool have_opt = false;
+    uint8_t extended_rcode = 0;
+    for (unsigned i = 0; i < total; ++i) {
         if (!read_record(p, length, &offset, &record)) return AETHER_DNS_INVALID;
+        bool in_additional = i >= count + authority_count;
+        if (record.type != 41) continue;
+        if (!in_additional || have_opt || record.owner.length != 1 || record.owner.bytes[0] != 0 ||
+            record.class_code < 512 || ((record.ttl >> 16) & 0xffu) != 0)
+            return AETHER_DNS_INVALID;
+        size_t option = record.data, end = record.data + record.size;
+        while (option < end) {
+            if (end - option < 4) return AETHER_DNS_INVALID;
+            size_t option_size = get16(p + option + 2);
+            option += 4;
+            if (option_size > end - option) return AETHER_DNS_INVALID;
+            option += option_size;
+        }
+        have_opt = true;
+        extended_rcode = (uint8_t)(record.ttl >> 24);
+    }
     if (offset != length) return AETHER_DNS_INVALID;
+    if (extended_rcode) return AETHER_DNS_SERVER_ERROR;
     if ((flags & 15u) == 3) return AETHER_DNS_NXDOMAIN;
     if (flags & 15u) return AETHER_DNS_SERVER_ERROR;
     uint32_t ttl = UINT32_MAX;

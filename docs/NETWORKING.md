@@ -363,8 +363,14 @@ The system helper samples a 16-bit transaction ID and a port in
 49152–65535, and retries up to eight bindings on collision. A search or
 server failover may reuse the selected pair. It reports
 `AETHER_DNS_NO_ENTROPY` when the random syscall fails and
-`AETHER_DNS_BUSY` when all binding attempts collide. A shared DNS cache,
-DNSSEC validation, EDNS, and IPv4 transport remain open. The explicit UDP API
+`AETHER_DNS_BUSY` when all binding attempts collide. Queries advertise an
+EDNS(0) UDP payload size of 1232 bytes. The parser accepts at most one OPT
+record in the additional section, validates its owner, version and option
+lengths, and accepts replies from servers that omit OPT. TCP fallback omits
+OPT because the advertised size applies to UDP. Host tests cover valid and
+malformed OPT records; `make dns-qemu-test` verifies EDNS queries and TCP
+fallback against an independent peer in BIOS and UEFI.
+DNSSEC validation and IPv4 transport remain open. The explicit UDP API
 reports a truncated reply to the caller.
 
 The [TCP fallback](../userspace/dns_tcp.c) retries a validated UDP response
@@ -620,9 +626,14 @@ incoming segment is itself a reset. The service generates initial sequence
 numbers internally and returns `AETHER_TCP_NO_ENTROPY` if its key cannot be
 initialized. The implementation remains an early bounded transport.
 
-`make ipv6-tcp-test` checks framing and checksums. `make tcp-stream-test`
-checks state transitions, sequence wraparound, partial ACKs, zero windows,
-timeouts, simultaneous open and close. `make tcp-qemu-test` exercises active,
+TCP IPC preserves fixed response sizes when a connection slot is already gone:
+status replies are seven bytes, urgent-status replies five, and write results
+four with `AETHER_TCP_NO_STREAM` and zero accepted bytes. Malformed write
+lengths also retain the four-byte result shape and report `AETHER_TCP_INVALID`.
+`make tcp-service-test` covers the missing-stream replies. `make ipv6-tcp-test`
+checks framing and checksums. `make tcp-stream-test` checks state transitions, sequence
+wraparound, partial ACKs, zero windows, timeouts, simultaneous open and close.
+`make tcp-qemu-test` exercises active,
 passive and simultaneous-open connections with an independent IPv6 peer on
 BIOS and UEFI, including a retransmission after a deliberately withheld ACK.
 The bulk-transfer test drops a segment and checks retransmission after three

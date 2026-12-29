@@ -180,7 +180,26 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         reply[1] = AETHER_TCP_OK;
         return 2;
     }
-    if (!slot) return 2;
+    if (!slot) {
+        if (op == AETHER_TCP_STATUS) {
+            reply[1] = AETHER_TCP_NO_STREAM;
+            reply[2] = AETHER_TCP_CLOSED;
+            put16(reply + 3, 0); put16(reply + 5, 0);
+            return 7;
+        }
+        if (op == AETHER_TCP_WRITE || op == AETHER_TCP_WRITE_URGENT) {
+            reply[1] = AETHER_TCP_NO_STREAM;
+            put16(reply + 2, 0);
+            return 4;
+        }
+        if (op == AETHER_TCP_URGENT) {
+            reply[1] = AETHER_TCP_NO_STREAM;
+            reply[2] = 0; put16(reply + 3, 0);
+            return 5;
+        }
+        if (op == AETHER_TCP_READ) reply[1] = AETHER_TCP_NO_STREAM;
+        return 2;
+    }
     struct aether_tcp_stream *s = &slot->stream;
     if (op == AETHER_TCP_ABORT && size == 1) {
         slot->used = false; reply[1] = AETHER_TCP_OK;
@@ -204,15 +223,17 @@ size_t aether_tcp_service_command(uint64_t owner, const uint8_t *m, size_t size,
         slot->urgent_event_pending = false;
         return 5;
     }
-    if (op == AETHER_TCP_WRITE && size >= 2 && size <= 64) {
-        size_t n = aether_tcp_write(s, m + 1, size - 1);
-        reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
+    if (op == AETHER_TCP_WRITE) {
+        size_t n = size >= 2 && size <= 64 ? aether_tcp_write(s, m + 1, size - 1) : 0;
+        if (size < 2 || size > 64) reply[1] = AETHER_TCP_INVALID;
+        else reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
         put16(reply + 2, (unsigned)n);
         return 4;
     }
-    if (op == AETHER_TCP_WRITE_URGENT && size >= 2 && size <= 64) {
-        size_t n = aether_tcp_write_urgent(s, m + 1, size - 1);
-        reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
+    if (op == AETHER_TCP_WRITE_URGENT) {
+        size_t n = size >= 2 && size <= 64 ? aether_tcp_write_urgent(s, m + 1, size - 1) : 0;
+        if (size < 2 || size > 64) reply[1] = AETHER_TCP_INVALID;
+        else reply[1] = n ? AETHER_TCP_OK : AETHER_TCP_BUSY;
         put16(reply + 2, (unsigned)n);
         return 4;
     }

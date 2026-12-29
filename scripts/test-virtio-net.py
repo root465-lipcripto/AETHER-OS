@@ -811,7 +811,8 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     peer = ipaddress.IPv6Address("2001:db8:1::1").packed
     link_local = stable_address("fe80::")
     peer_mac = bytes.fromhex("020000000001")
-    query_tail = bytes.fromhex("01000001000000000000") + b"\x07example\x04test\x00" + struct.pack("!HH", 28, 1)
+    query_tail = bytes.fromhex("01000001000000000001") + b"\x07example\x04test\x00" + \
+        struct.pack("!HH", 28, 1) + b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
     query = b""
     local_port = 0
     def receive_query(destination: bytes) -> None:
@@ -836,14 +837,16 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
     # The first advertised DNS server deliberately does not answer.
     receive_query(ipaddress.IPv6Address("2001:db8:1::2").packed)
     receive_query(peer)
-    response = bytearray(query)
+    response = bytearray(query[:-11])
     struct.pack_into("!H", response, 2, 0x8180)
     struct.pack_into("!H", response, 6, 2)
+    struct.pack_into("!H", response, 10, 1)
     alias_offset = len(response) + 12
     alias = b"\x05alias\xc0\x14"
     response += struct.pack("!HHHIH", 0xc00c, 5, 1, 60, len(alias)) + alias
     address = ipaddress.IPv6Address("2001:db8::42").packed
     response += struct.pack("!HHHIH", 0xc000 | alias_offset, 28, 1, 120, 16) + address
+    response += b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
     def send_response(data: bytes) -> None:
         udp = bytearray(struct.pack("!HHHH", 53, local_port, 8 + len(data), 0) + data)
         struct.pack_into("!H", udp, 6, checksum(peer + local + struct.pack("!I3xB", len(udp), 17) + udp) or 0xffff)
@@ -886,10 +889,11 @@ def test_dns_transport(connection: socket.socket, process: subprocess.Popen[byte
                 struct.unpack_from("!H", truncated_query, 62)[0] != ident or truncated_query[64:] != query[2:]:
             raise RuntimeError("invalid DNS fallback UDP query")
         local_port = port
-        truncated = bytearray(truncated_query[62:])
+        truncated = bytearray(truncated_query[62:-11])
         struct.pack_into("!H", truncated, 2, 0x8380)
+        struct.pack_into("!H", truncated, 10, 0)
         send_response(truncated)
-        test_dns_tcp_exchange(connection, local, peer, peer_mac, truncated_query[62:], port, mode)
+        test_dns_tcp_exchange(connection, local, peer, peer_mac, truncated_query[62:-11], port, mode)
 
 
 def test_dns_tcp_exchange(connection: socket.socket, local: bytes, peer: bytes,
@@ -931,11 +935,17 @@ def test_dns_tcp_exchange(connection: socket.socket, local: bytes, peer: bytes,
             break
     else:
         raise RuntimeError("missing DNS TCP query")
-    framed_query = struct.pack("!H", len(query)) + query
+    tcp_query = bytearray(query)
+    struct.pack_into("!H", tcp_query, 10, 0)  # The EDNS OPT record was removed.
+    framed_query = struct.pack("!H", len(tcp_query)) + tcp_query
     if seq != client or ack != server or data != framed_query:
-        raise RuntimeError("invalid length-prefixed DNS TCP query")
+        raise RuntimeError(
+            "invalid length-prefixed DNS TCP query: "
+            f"seq={seq:#x} expected={client:#x} ack={ack:#x} expected_ack={server:#x} "
+            f"data={data.hex()} expected={framed_query.hex()}"
+        )
     client = (client + len(data)) & 0xffffffff
-    response = bytearray(query)
+    response = bytearray(tcp_query)
     struct.pack_into("!H", response, 2, 0x8180)
     struct.pack_into("!H", response, 6, 1)
     response += struct.pack("!HHHIH", 0xc00c, 28, 1, 60, 16) + ipaddress.IPv6Address("2001:db8::42").packed

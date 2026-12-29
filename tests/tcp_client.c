@@ -106,8 +106,25 @@ int aether_main(void) {
     message[0] = AETHER_TCP_OPEN; put16(message + 1, 40000);
     for (unsigned i = 0; i < 16; ++i) message[3 + i] = route.destination[i];
     put16(message + 19, 8080);
-    if (!ok(21, AETHER_TCP_OPEN_RESULT) || !wait_state(AETHER_TCP_ESTABLISHED) ||
-        !write_text("hello", 5)) return 1;
+    if (!ok(21, AETHER_TCP_OPEN_RESULT)) {
+        aether_write("AETHER TCP CONNECT REQUEST FAILED\n", sizeof("AETHER TCP CONNECT REQUEST FAILED\n") - 1);
+        return 1;
+    }
+    if (!wait_state(AETHER_TCP_ESTABLISHED)) {
+        aether_write("AETHER TCP ESTABLISH FAILED\n", sizeof("AETHER TCP ESTABLISH FAILED\n") - 1);
+        return 1;
+    }
+    if (!write_text("hello", 5)) {
+        aether_write("AETHER TCP WRITE FAILED ", sizeof("AETHER TCP WRITE FAILED ") - 1);
+        if (reply[0] == AETHER_TCP_WRITE_RESULT && reply[1] == AETHER_TCP_NO_STREAM)
+            aether_write("NO TCP STREAM\n", sizeof("NO TCP STREAM\n") - 1);
+        else if (reply[0] == AETHER_TCP_WRITE_RESULT && reply[1] == AETHER_TCP_BUSY)
+            aether_write("STREAM BUSY\n", sizeof("STREAM BUSY\n") - 1);
+        else if (reply[0] == AETHER_TCP_WRITE_RESULT && reply[1] == AETHER_TCP_INVALID)
+            aether_write("WRITE REQUEST INVALID\n", sizeof("WRITE REQUEST INVALID\n") - 1);
+        else aether_write("INVALID REPLY\n", sizeof("INVALID REPLY\n") - 1);
+        return 1;
+    }
     uint64_t urgent_start = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
     do {
         if (urgent_offset(true, 3)) break;

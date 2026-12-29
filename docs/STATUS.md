@@ -175,9 +175,35 @@ or timeout. Host tests cover malformed names, compression, truncation,
 negative answers and alias loops. BIOS and UEFI QEMU tests use an independent
 peer to exercise mismatched replies, compressed answers and timeout.
 
-The caller can configure the server explicitly or use the RDNSS list. The caller supplies the port and transaction ID. Automatic
-discovery, cache, DNSSEC, EDNS, TCP fallback and entropy-backed selection
-remain open.
+At that milestone the caller configured the server, port and transaction ID;
+automatic discovery, cache, DNSSEC, EDNS, TCP fallback and entropy-backed
+selection were still open. Discovery, cache, TCP fallback and entropy-backed
+selection have since been implemented; DNSSEC and IPv4 DNS transport remain
+open.
+
+## 2026-12-29 — DNS EDNS(0) and TCP IPC verified
+
+DNS queries now advertise an EDNS(0) UDP payload of 1232 bytes. The parser
+validates OPT placement and ownership, rejects duplicate OPT records and
+unsupported EDNS versions, bounds every option TLV and reports extended
+response codes. Replies without OPT remain accepted. TCP fallback currently
+sends a query without OPT because EDNS's payload-size advertisement applies
+to UDP.
+
+`make test` passed, including host DNS parser tests for valid and malformed
+OPT records, plus the TCP service response-shape test. `make tcp-qemu-test`,
+`make ipv4-udp-qemu-test` and `make dns-qemu-test` passed with BIOS and UEFI
+firmware. DNS integration checks the EDNS query, strips OPT for TCP fallback,
+and covers a split length prefix, a response larger than UDP capacity, a
+transaction mismatch and a short response. The desktop image QEMU test also
+passed its UEFI hover, launch, taskbar and window checks.
+
+The QEMU tests exposed an IPC opcode collision: IPv4 UDP BIND and TCP WRITE
+both used opcode 41, so the shared IPv6 control service intercepted TCP writes
+as UDP commands. IPv4 UDP IPC now occupies opcodes 57–64, outside TCP's 35–55
+range. Fixed response lengths and the distinct `AETHER_TCP_NO_STREAM` status
+remain covered by `make tcp-service-test`. These results validate QEMU only;
+physical AMD hardware and physical network devices remain untested.
 
 ## 2026-12-16 — Router-advertised DNS
 

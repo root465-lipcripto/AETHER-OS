@@ -216,6 +216,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add system-selected DNS IDs and source ports using the hardware random syscall.
 - [x] Add an optional bounded positive DNS cache with TTL expiry and per-server keys.
 - [x] Retry truncated DNS replies over TCP with length framing and bounded message storage.
+- [x] Add EDNS(0) with a 1232-byte UDP payload limit, strict OPT validation and TCP fallback that omits OPT; verify queries and fallback with an independent DNS peer in BIOS and UEFI QEMU.
 - [x] Let the IPv6 service sleep for up to 100 ms between protocol work while MSI-X RX wakes it immediately; retain one-tick fallback on legacy or non-MSI-X devices.
 - [x] Derive TCP's local MSS from the validated IPv6 interface MTU, reserve room for negotiated TCP options, and re-segment retransmissions after MTU changes; verify 1280- and 1500-byte configurations on the host and through BIOS/UEFI QEMU peers.
 - [x] Validate ICMPv6 Packet Too Big quotes against active TCP tuples and outstanding sequence ranges, cache per-destination PMTU for a bounded lifetime, and promptly re-segment outstanding data; verify parser and stream behavior on the host and inject a captured-quote PTB during an active transfer under BIOS and UEFI QEMU.
