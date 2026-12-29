@@ -21,11 +21,13 @@ After disconnect observation, the timer poller now posts a nonblocking
 `Disable Slot` command and matches its completion by command TRB address and
 slot ID. A successful completion clears the DCBAA entry and returns the six
 device-owned DMA pages to the allocator; a failed completion leaves them
-owned. The BIOS QEMU multi-device test removes the mouse through QMP and waits
-for both the disconnect and slot-release serial markers. `make xhci-test` and
-`make xhci-multi-qemu-test` passed. Root-port reset, addressing and control
-transfers still block, so hotplug re-enumeration, UEFI HID delivery and
-physical USB remain open.
+owned. Deferred transfer and command events for the retired slot are discarded
+before its slot state is cleared. The BIOS QEMU multi-device test removes the
+mouse through QMP, waits for the disconnect and slot-release serial markers,
+then sends another keyboard keydown and keyup and observes both completions.
+`make xhci-test` and `make xhci-multi-qemu-test` passed. Root-port reset,
+addressing and control transfers still block, so hotplug re-enumeration, UEFI
+HID delivery and physical USB remain open.
 
 ## Goal
 

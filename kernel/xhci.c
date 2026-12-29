@@ -1052,6 +1052,22 @@ static bool take_disable_completion(struct xhci_device_slot *device,
     return false;
 }
 
+static void discard_slot_events(uint8_t slot_id) {
+    uint8_t scan = controller.pending_count;
+    while (scan-- != 0) {
+        struct aether_xhci_event event = controller.pending[controller.pending_head];
+        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
+                                            XHCI_PENDING_EVENTS);
+        --controller.pending_count;
+        uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
+        uint8_t event_slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
+        if (event_slot == slot_id && (type == XHCI_TRB_TRANSFER_EVENT ||
+                                      type == XHCI_TRB_COMMAND_COMPLETION_EVENT))
+            continue;
+        (void)defer_event(&event);
+    }
+}
+
 enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
                                                              uint8_t *port) {
     if (!controller.ready || !slot_id || !port)
@@ -1083,6 +1099,7 @@ enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
             if (!release_device_dma(device)) continue;
             *slot_id = (uint8_t)id;
             *port = device->port;
+            discard_slot_events((uint8_t)id);
             controller.devices[id] = (struct xhci_device_slot){0};
             return AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED;
         }

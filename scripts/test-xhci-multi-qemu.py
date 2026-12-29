@@ -49,6 +49,17 @@ def main() -> None:
             read_serial()
             raise AssertionError(f"missing serial marker {marker!r}: {bytes(output[-2200:])!r}")
 
+        def wait_serial_after(start: int, marker: bytes, timeout: float = 5.0) -> None:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and process.poll() is None:
+                read_serial()
+                if marker in output[start:]:
+                    return
+                time.sleep(0.05)
+            read_serial()
+            raise AssertionError(f"missing new serial marker {marker!r}: "
+                                 f"{bytes(output[-2200:])!r}")
+
         try:
             deadline = time.monotonic() + 15.0
             while not qmp_path.exists() and time.monotonic() < deadline:
@@ -106,9 +117,19 @@ def main() -> None:
                             timeout=5.0)
                 wait_serial(b"AETHER XHCI SLOT RELEASED port=6 slot=2 DMA reclaimed",
                             timeout=5.0)
+                start = len(output)
+                action("input-send-event", {"events": [
+                    {"type": "key", "data": {"down": True,
+                     "key": {"type": "qcode", "data": "b"}}}]})
+                wait_serial_after(start, b"AETHER XHCI HID transfer completion code=")
+                start = len(output)
+                action("input-send-event", {"events": [
+                    {"type": "key", "data": {"down": False,
+                     "key": {"type": "qcode", "data": "b"}}}]})
+                wait_serial_after(start, b"AETHER XHCI HID transfer completion code=")
                 print("BIOS: separate xHCI slots delivered keyboard and mouse input "
                       "simultaneously with i8042 disabled; QMP mouse removal completed "
-                      "Disable Slot and reclaimed its DMA pages")
+                      "Disable Slot, reclaimed its DMA pages, and keyboard input continued")
                 stream.close()
         finally:
             if process.poll() is None:

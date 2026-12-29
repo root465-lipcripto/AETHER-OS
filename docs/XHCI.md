@@ -129,8 +129,11 @@ QEMU. It then removes the mouse with QMP `device_del`, observes port 6 / slot
 2 disconnect notification, and waits for successful asynchronous `Disable
 Slot` completion and DMA reclamation. The command completion is matched by
 both slot ID and command-ring TRB address. If the command fails, DMA remains
-owned and allocated. Root-port reset and device enumeration still use bounded
-synchronous control paths and cannot yet run as hotplug work. The separate
+owned and allocated. After release, the test sends keyboard keydown and keyup
+again and observes both transfer completions while i8042 remains disabled.
+Deferred events for the retired slot are discarded before its state is reset.
+Root-port reset and device enumeration still use bounded synchronous control
+paths and cannot yet run as hotplug work. The separate
 BIOS/UEFI setup target could not finish its UEFI phase in the current
 environment because OVMF variable-store firmware is absent.
 
