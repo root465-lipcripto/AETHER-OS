@@ -503,9 +503,18 @@ int64_t aether_main(void) {
                 scroll_line=scroll_line>amount ? scroll_line-amount : 0; redraw=true;
             }
         } else if (event.type==AETHER_WINDOW_EVENT_MOUSE) {
+            int x=(int16_t)(event.code&0xffffu), y=(int16_t)(event.code>>16);
+            if (event.wheel_delta && height>20u && x>=8 && y>=34 &&
+                (unsigned)y<height-20u) {
+                unsigned amount=(unsigned)(event.wheel_delta>0 ? event.wheel_delta :
+                                           -event.wheel_delta)*3u;
+                if (event.wheel_delta>0)
+                    scroll_line=scroll_line>amount ? scroll_line-amount : 0;
+                else if (scroll_line<=UINT32_MAX-amount) scroll_line+=amount;
+                clamp_scroll(); redraw=true;
+            }
             bool down=(event.buttons&1u)!=0;
             if (down && !mouse_down) {
-                int x=(int16_t)(event.code&0xffffu), y=(int16_t)(event.code>>16);
                 if (x>=8 && y>=34 && (unsigned)y<height-20u) {
                     uint16_t control=aether_html_control_at(&page->layout,
                         (uint16_t)((x-8)/(int)CELL_W),scroll_line+(uint32_t)(y-34)/CELL_H);

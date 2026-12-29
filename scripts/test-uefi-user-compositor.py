@@ -369,6 +369,19 @@ def main() -> int:
                 raise AssertionError(
                     f"pixel ({x}, {y}) did not become {expected}")
 
+            def wait_frame_color(expected: tuple[int, int, int]) -> None:
+                deadline = time.monotonic() + 5
+                target = bytes(expected)
+                while time.monotonic() < deadline:
+                    frame = capture(screenshot)
+                    _, frame_offset = ppm_header(frame)
+                    pixels = frame[frame_offset:]
+                    if any(pixels[index:index + 3] == target
+                           for index in range(0, len(pixels), 3)):
+                        return
+                    time.sleep(0.05)
+                raise AssertionError(f"pixel color {expected} did not appear")
+
             wait_serial(b"AETHER AFS user session started", 25)
             if os.environ.get("AETHER_EXPECT_IOAPIC"):
                 require(b"AETHER external interrupts: I/O APIC" in output,
@@ -458,8 +471,11 @@ def main() -> int:
             wait_serial(b"AETHER USER WINDOW MOUSE LEFT RECEIVED", 5)
             pointer([{"type": "rel", "data": {"axis": "x", "value": 20}},
                      {"type": "rel", "data": {"axis": "y", "value": 15}}])
-            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5)
-            wait_pixel_value(360, 214, (40, 90, 156))
+            wait_serial(b"AETHER USER WINDOW MOUSE MOVE RECEIVED", 5, 2)
+            pointer([{"type": "btn", "data": {"down": True,
+                                                   "button": "wheel-up"}}])
+            wait_frame_color((1, 2, 3))
+            wait_pixel_value(360, 216, (40, 90, 156))
             wait_pixel_value(328, 203, (230, 241, 250))
             wait_pixel_value(325, 210, (66, 75, 87))
             wait_pixel_value(350, 238, (255, 0, 255))

@@ -247,6 +247,7 @@ def main() -> int:
                 return tuple(data[offset:offset + 3])
 
             wait_serial(b"AETHER AFS user session started", 25.0)
+            wait_serial(b"AETHER PS/2 mouse packet bytes=4", 3.0)
             for name in ("v", "e", "r", "s", "i", "o", "n", "ret"):
                 key(name)
             wait_serial(b"AETHER ABI v1", 6.0)
@@ -303,6 +304,8 @@ def main() -> int:
             pointer([{"type": "btn", "data": {"down": True, "button": "left"}}])
             wait_serial(b"AETHER OVERLAY MOUSE LEFT RECEIVED", 5.0)
             pointer([{"type": "btn", "data": {"down": False, "button": "left"}}])
+            pointer([{"type": "btn", "data": {"down": True, "button": "wheel-up"}}])
+            wait_serial(b"AETHER OVERLAY MOUSE WHEEL-UP RECEIVED", 5.0)
 
             key("z")
             serial.sendall(b"stop 2\n")
@@ -352,11 +355,11 @@ def main() -> int:
                     logfile.flush()
             require(output.lower().count(b"aether>") >= expected_help_lines + 3,
                     "shell did not return to the prompt after the scrolling output")
-            # The prompt is printed before the command that follows it. Wait
-            # for a final response so screendump cannot race the last help
-            # command while the caret is temporarily hidden.
+            # Wait until the response and its following prompt have both
+            # reached the framebuffer before checking the caret pixels.
             serial.sendall(b"version\n")
             wait_serial(b"AETHER ABI v1", 6.0, occurrences=2)
+            wait_serial(b"aether> ", 6.0, occurrences=expected_help_lines + 4)
             scroll_data = capture(scroll_screenshot)
             scroll_header, scroll_offset = ppm_header(scroll_data)
             scroll_width, scroll_height, scroll_maximum = map(int, scroll_header[1:])

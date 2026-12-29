@@ -604,6 +604,13 @@ int64_t aether_main(void) {
             }
             full_redraw = true;
         } else if (event.type == AETHER_WINDOW_EVENT_KEY) key(event.code);
+        else if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.wheel_delta) {
+            unsigned amount = (unsigned)(event.wheel_delta > 0 ? event.wheel_delta :
+                                         -event.wheel_delta) * 3u;
+            if (event.wheel_delta > 0) {
+                if (scroll <= UINT32_MAX - amount) scroll += amount;
+            } else scroll = scroll > amount ? scroll - amount : 0;
+        }
         if (!draw()) return 2;
     }
     if (terminal_job_active()) terminal_job_cancel();

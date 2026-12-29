@@ -83,8 +83,9 @@ struct aether_window_event {
     int16_t delta_y;
     int32_t x;       /* Clamped service-surface pointer position. */
     int32_t y;
-    uint8_t buttons; /* PS/2 left/right/middle bitmask for MOUSE. */
-    uint8_t reserved[3];
+    uint8_t buttons; /* PS/2 left/right/middle and supported side-button bits. */
+    int8_t wheel_delta; /* Positive is wheel-up for MOUSE events. */
+    uint8_t reserved[2];
 };
 
 _Static_assert(sizeof(struct aether_window_request) == 32u,

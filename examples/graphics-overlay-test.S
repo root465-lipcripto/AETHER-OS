@@ -85,11 +85,31 @@ _start:
     movabsq $0x0000000100050000 + (mouse_left - data_start), %rdi
     movq $(mouse_left_end - mouse_left), %rsi
     int $0x80
-    jmp .Lwindow_open
+    jmp .Lmouse_wheel_wait
 .Lmouse_button_yield:
     movq $2, %rax
     int $0x80
     jmp .Lmouse_button_wait
+
+.Lmouse_wheel_wait:
+    movq $21, %rax
+    movq %r13, %rdi
+    int $0x80
+    cmpq $-11, %rax
+    je .Lmouse_wheel_yield
+    cmpq $1, %rax
+    jne .Lfail
+    cmpb $1, 5(%r13)
+    jne .Lmouse_wheel_yield
+    movq $1, %rax
+    movabsq $0x0000000100050000 + (mouse_wheel - data_start), %rdi
+    movq $(mouse_wheel_end - mouse_wheel), %rsi
+    int $0x80
+    jmp .Lwindow_open
+.Lmouse_wheel_yield:
+    movq $2, %rax
+    int $0x80
+    jmp .Lmouse_wheel_wait
 
 .Lwindow_open:
     pause
@@ -120,6 +140,9 @@ mouse_move_end:
 mouse_left:
 .ascii "AETHER OVERLAY MOUSE LEFT RECEIVED\n"
 mouse_left_end:
+mouse_wheel:
+.ascii "AETHER OVERLAY MOUSE WHEEL-UP RECEIVED\n"
+mouse_wheel_end:
 failed:
 .ascii "AETHER OVERLAY GRAPHICS TEST FAILED\n"
 failed_end:

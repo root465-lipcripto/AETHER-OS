@@ -126,8 +126,11 @@ struct aether_mouse_event {
     int16_t delta_x;
     int16_t delta_y;
     uint8_t buttons;
-    uint8_t reserved[3];
+    int8_t wheel_delta; /* Positive is wheel-up; zero for non-wheel devices. */
+    uint8_t reserved[2];
 };
+_Static_assert(sizeof(struct aether_mouse_event) == 8u,
+               "mouse input syscall ABI size changed");
 #define AETHER_SYSCALL_MAX_WRITE 256u
 #define AETHER_SYSCALL_MAX_READ 128u
 #define AETHER_SYSCALL_MAX_AFS_LIST 4096u

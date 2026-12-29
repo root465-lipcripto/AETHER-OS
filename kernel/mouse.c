@@ -12,8 +12,9 @@ struct queued_mouse_event {
 
 static volatile struct queued_mouse_event events[MOUSE_EVENT_CAPACITY];
 static volatile uint16_t event_read, event_write;
-static uint8_t packet[3];
+static uint8_t packet[4];
 static uint8_t packet_length;
+static uint8_t packet_size = 3u;
 static uint64_t packet_owner;
 static volatile uint64_t packet_count;
 static uint8_t hid_buttons;
@@ -56,6 +57,19 @@ static bool mouse_command(uint8_t command) {
     return (status & 0xe1u) == 0x21u && response == 0xfau;
 }
 
+static bool mouse_sample_rate(uint8_t rate) {
+    return mouse_command(0xf3u) && mouse_command(rate);
+}
+
+static bool mouse_read_id(uint8_t *id) {
+    if (!id || !mouse_command(0xf2u) || !wait_output_full()) return false;
+    uint8_t status = inb(KBD_STATUS);
+    uint8_t response = inb(KBD_DATA);
+    if ((status & 0xe1u) != 0x21u) return false;
+    *id = response;
+    return true;
+}
+
 static bool read_controller_config(uint8_t *config) {
     if (!config || !controller_command(0x20u) || !wait_output_full()) return false;
     *config = inb(KBD_DATA);
@@ -71,6 +85,7 @@ bool aether_mouse_init(void) {
     event_read = 0;
     event_write = 0;
     packet_length = 0;
+    packet_size = 3u;
     packet_count = 0;
     initialized = false;
     if (inb(KBD_STATUS) == 0xffu) return false;
@@ -82,8 +97,17 @@ bool aether_mouse_init(void) {
     config = (uint8_t)((config | 0x02u) & (uint8_t)~0x20u);
     if (!write_controller_config(config)) return false;
 
-    /* Start the device in its default 3-byte PS/2 packet mode. */
-    if (!mouse_command(0xf5u) || !mouse_command(0xf4u)) return false;
+    if (!mouse_command(0xf5u)) return false;
+    /* Negotiate IntelliMouse wheel mode; unknown devices retain 3-byte mode. */
+    uint8_t id = 0;
+    if (mouse_sample_rate(200u) && mouse_sample_rate(100u) &&
+        mouse_sample_rate(80u) && mouse_read_id(&id) && (id == 3u || id == 4u)) {
+        packet_size = 4u;
+        if (id == 3u && mouse_sample_rate(200u) && mouse_sample_rate(200u) &&
+            mouse_sample_rate(80u) && mouse_read_id(&id) && id != 4u)
+            packet_size = 4u;
+    }
+    if (!mouse_command(0xf4u)) return false;
     initialized = true;
     return true;
 }
@@ -103,18 +127,29 @@ static void remove_event(uint16_t index) {
     event_write = index;
 }
 
-static bool enqueue_packet(uint64_t owner) {
+bool aether_mouse_handle_ps2_packet(uint64_t owner, const uint8_t *data,
+                                    uint8_t length) {
+    if (!data || (length != 3u && length != 4u) || (data[0] & 0x08u) == 0u ||
+        (data[0] & 0xc0u) != 0u) return false;
     uint16_t next = next_index(event_write);
     if (next == event_read) return false;
-    int16_t dx = (int8_t)packet[1];
-    int16_t dy = -(int16_t)(int8_t)packet[2];
+    int16_t dx = (int8_t)data[1];
+    int16_t dy = -(int16_t)(int8_t)data[2];
+    uint8_t buttons = (uint8_t)(data[0] & 0x07u);
+    int8_t wheel = 0;
+    if (length == 4u) {
+        uint8_t nibble = (uint8_t)(data[3] & 0x0fu);
+        /* PS/2 encodes wheel-up as -1; AETHER exposes up as positive. */
+        wheel = (int8_t)-((nibble & 0x08u) ? (nibble | 0xf0u) : nibble);
+        buttons |= (uint8_t)((data[3] & 0x30u) >> 1);
+    }
     events[event_write].owner = owner;
     events[event_write].event.delta_x = dx;
     events[event_write].event.delta_y = dy;
-    events[event_write].event.buttons = (uint8_t)(packet[0] & 0x07u);
+    events[event_write].event.buttons = buttons;
+    events[event_write].event.wheel_delta = wheel;
     events[event_write].event.reserved[0] = 0;
     events[event_write].event.reserved[1] = 0;
-    events[event_write].event.reserved[2] = 0;
     event_write = next;
     ++packet_count;
     return true;
@@ -133,10 +168,11 @@ bool aether_mouse_handle_irq(uint64_t input_owner) {
             packet_owner = input_owner;
         }
         packet[packet_length++] = value;
-        if (packet_length == sizeof(packet)) {
+        if (packet_length == packet_size) {
+            uint8_t length = packet_length;
             packet_length = 0;
-            if ((packet[0] & 0xc0u) == 0u)
-                received = enqueue_packet(packet_owner) || received;
+            received = aether_mouse_handle_ps2_packet(packet_owner, packet,
+                                                       length) || received;
         }
     }
     return received;
@@ -155,9 +191,9 @@ bool aether_mouse_handle_hid_report(uint64_t input_owner,
     events[event_write].event.delta_x = dx;
     events[event_write].event.delta_y = dy;
     events[event_write].event.buttons = buttons;
+    events[event_write].event.wheel_delta = 0;
     events[event_write].event.reserved[0] = 0;
     events[event_write].event.reserved[1] = 0;
-    events[event_write].event.reserved[2] = 0;
     event_write = next;
     hid_buttons = buttons;
     ++packet_count;
@@ -173,9 +209,9 @@ bool aether_mouse_try_read_event(uint64_t input_owner,
             event->delta_x = events[index].event.delta_x;
             event->delta_y = events[index].event.delta_y;
             event->buttons = events[index].event.buttons;
+            event->wheel_delta = events[index].event.wheel_delta;
             event->reserved[0] = 0;
             event->reserved[1] = 0;
-            event->reserved[2] = 0;
             remove_event(index);
             return true;
         }
@@ -193,3 +229,4 @@ void aether_mouse_discard_owner(uint64_t input_owner) {
 }
 
 uint64_t aether_mouse_packet_count(void) { return packet_count; }
+uint8_t aether_mouse_packet_size(void) { return packet_size; }

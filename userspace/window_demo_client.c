@@ -63,6 +63,10 @@ int64_t aether_main(void) {
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.delta_x > 0) {
             mouse_move_received = true;
         }
+        if (event.type == AETHER_WINDOW_EVENT_MOUSE && event.wheel_delta > 0) {
+            if (!aether_window_client_fill(&client, window, 40, 50, 1, 1,
+                                           UINT32_C(0xff010203), &reply)) return 11;
+        }
         if (event.type == AETHER_WINDOW_EVENT_MOUSE && (event.buttons & 1u) != 0) {
             if (mouse_move_received) {
                 aether_write("AETHER USER WINDOW MOUSE MOVE RECEIVED\n",

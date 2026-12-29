@@ -129,8 +129,10 @@ struct aether_mouse_event {
     int16_t delta_x;
     int16_t delta_y;
     uint8_t buttons;
-    uint8_t reserved[3];
+    int8_t wheel_delta; /* Positive is wheel-up; zero for non-wheel devices. */
+    uint8_t reserved[2];
 };
+_Static_assert(sizeof(struct aether_mouse_event) == 8u, "mouse input ABI size");
 
 static inline int64_t aether_syscall6(uint64_t number, uint64_t arg1,
                                       uint64_t arg2, uint64_t arg3,

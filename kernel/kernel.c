@@ -59,6 +59,9 @@
 
 static volatile uint16_t *const vga = (volatile uint16_t *)0xb8000;
 
+static void serial_puts(const char *s);
+static void serial_put_u64(uint64_t value);
+
 static inline void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
@@ -103,6 +106,11 @@ static enum aether_ioapic_result timer_init(void) {
     outb(0x80u, 0u);
     bool keyboard_ready = aether_keyboard_init();
     bool mouse_ready = aether_mouse_init();
+    if (mouse_ready) {
+        serial_puts("AETHER PS/2 mouse packet bytes=");
+        serial_put_u64(aether_mouse_packet_size());
+        serial_puts("\n");
+    }
     uint8_t master_mask = keyboard_ready ? 0xecu : 0xeeu;
     if (mouse_ready) master_mask &= (uint8_t)~0x04u;
     outb(0x21u, master_mask);

@@ -789,6 +789,7 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
         .x = pointer_x,
         .y = pointer_y,
         .buttons = mouse->buttons,
+        .wheel_delta = mouse->wheel_delta,
     };
     (void)queue_event(windows[target].owner, &event);
     if (left_released) {
