@@ -1244,18 +1244,24 @@ _start:
     call .Lwrite
     jmp .Lprompt
 .Lstatus:
-    movabsq $0x0000000100050000 + (child_count - data_start), %rdi
-    movl (%rdi), %r13d
+    movabsq $0x0000000100050000 + (child_snapshot - data_start), %rdi
+    movq $4, %rsi
+    movq $63, %rax
+    int $0x80
+    testq %rax, %rax
+    js .Lstatus_failed
+    movl %eax, %r13d
     testl %r13d, %r13d
     jz .Lstatus_empty
     xorl %r12d, %r12d
 .Lstatus_loop:
     cmpl %r13d, %r12d
     jae .Lprompt
-    movabsq $0x0000000100050000 + (child_handles - data_start), %rdi
-    movq (%rdi,%r12,8), %rdi
-    movq $12, %rax
-    int $0x80
+    movabsq $0x0000000100050000 + (child_snapshot - data_start), %rdi
+    movq %r12, %rax
+    imulq $24, %rax
+    addq %rax, %rdi
+    movl 8(%rdi), %eax
     cmpq $1, %rax
     je .Lstatus_ready
     cmpq $2, %rax
@@ -1842,6 +1848,9 @@ child_count:
 .balign 8
 child_handles:
 .quad 0, 0, 0, 0
+.balign 8
+child_snapshot:
+.zero 96
 .balign 8
 compositor_handle:
 .quad 0
