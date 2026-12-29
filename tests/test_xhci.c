@@ -99,6 +99,70 @@ int main(void) {
     assert(aether_xhci_find_boot_hid(boot_mouse, sizeof(boot_mouse), &hid));
     assert(hid.protocol == 2 && hid.endpoint_address == 0x82 &&
            hid.max_packet_size == 3 && hid.interval == 4);
+    uint8_t endpoint_dci = 0, endpoint_interval = 0;
+    hid = (struct aether_xhci_hid_interface) {
+        .protocol = 1, .endpoint_address = 0x81,
+        .max_packet_size = 8, .interval = 10,
+    };
+    assert(aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                &endpoint_interval));
+    assert(endpoint_dci == 3u && endpoint_interval == 6u);
+    hid.max_packet_size = 9;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.max_packet_size = 8;
+    hid.interval = 9;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.interval = 10;
+    for (uint8_t speed = 1; speed <= 4u; ++speed) {
+        hid.max_packet_size = speed == 1u ? 64u :
+                              speed == 2u ? 8u : 1024u;
+        assert(aether_xhci_hid_endpoint_parameters(speed, &hid, &endpoint_dci,
+                                                    &endpoint_interval));
+    }
+    hid.max_packet_size = 65;
+    assert(!aether_xhci_hid_endpoint_parameters(1u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.max_packet_size = 7;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid = (struct aether_xhci_hid_interface) {
+        .protocol = 2, .endpoint_address = 0x81,
+        .max_packet_size = 3, .interval = 10,
+    };
+    assert(aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                &endpoint_interval));
+    hid.max_packet_size = 2;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.max_packet_size = 8;
+    hid.interval = 9;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.protocol = 3;
+    hid.interval = 10;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.protocol = 2;
+    hid.max_packet_size = 1025;
+    assert(!aether_xhci_hid_endpoint_parameters(4u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.max_packet_size = 8;
+    hid.endpoint_address = 1;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.endpoint_address = 0x80;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.endpoint_address = 0x91;
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    hid.endpoint_address = 0x81;
+    assert(!aether_xhci_hid_endpoint_parameters(5u, &hid, &endpoint_dci,
+                                                 &endpoint_interval));
+    assert(!aether_xhci_hid_endpoint_parameters(2u, &hid, 0,
+                                                 &endpoint_interval));
     uint8_t interval_field = 0xffu;
     for (uint16_t interval = 1; interval <= 255u; ++interval) {
         uint16_t microframes = interval * 8u;

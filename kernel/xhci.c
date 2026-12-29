@@ -522,6 +522,28 @@ bool aether_xhci_encode_interrupt_interval(uint8_t speed, uint8_t b_interval,
     return false;
 }
 
+bool aether_xhci_hid_endpoint_parameters(
+    uint8_t speed, const struct aether_xhci_hid_interface *hid,
+    uint8_t *device_context_index, uint8_t *interval_field) {
+    if (!hid || !device_context_index || !interval_field ||
+        (hid->protocol != 1u && hid->protocol != 2u) ||
+        (hid->endpoint_address & 0x70u) != 0u ||
+        (hid->endpoint_address & 0x80u) == 0u) return false;
+    uint8_t endpoint_number = hid->endpoint_address & 0x0fu;
+    if (endpoint_number == 0u) return false;
+    uint16_t minimum = hid->protocol == 1u ? 8u : 3u;
+    uint16_t maximum;
+    if (speed == 1u) maximum = 64u;
+    else if (speed == 2u) maximum = 8u;
+    else if (speed == 3u || speed == 4u) maximum = 1024u;
+    else return false;
+    if (hid->max_packet_size < minimum || hid->max_packet_size > maximum ||
+        !aether_xhci_encode_interrupt_interval(speed, hid->interval,
+                                               interval_field)) return false;
+    *device_context_index = (uint8_t)(endpoint_number * 2u + 1u);
+    return *device_context_index <= 31u;
+}
+
 static uint32_t portsc_writable_state(uint32_t value) {
     /* PORTSC change bits are RW1C. Never echo them while changing PR. */
     return value & (XHCI_PORTSC_POWER | XHCI_PORTSC_WAKE_MASK);
@@ -793,15 +815,9 @@ static bool set_hid_boot_protocol(uint8_t slot_id, uint64_t ring_address,
 static bool prepare_boot_hid_endpoint_context(
     uint64_t input_address, uint64_t output_address, uint64_t ring_address,
     uint8_t speed, const struct aether_xhci_hid_interface *hid) {
-    uint8_t interval_field = 0;
-    if (!hid || !hid->endpoint_address ||
-        !aether_xhci_encode_interrupt_interval(speed, hid->interval,
-                                               &interval_field)) return false;
-    if ((speed == 1u && hid->max_packet_size > 64u) ||
-        (speed == 2u && hid->max_packet_size > 8u)) return false;
-    uint8_t endpoint_number = hid->endpoint_address & 0x0fu;
-    uint8_t dci = (uint8_t)(endpoint_number * 2u + 1u);
-    if (dci < 3u || dci > 31u) return false;
+    uint8_t interval_field = 0, dci = 0;
+    if (!aether_xhci_hid_endpoint_parameters(speed, hid, &dci,
+                                             &interval_field)) return false;
     uint8_t *input = (uint8_t *)(uintptr_t)input_address;
     uint32_t *control = (uint32_t *)(void *)input;
     uint32_t *slot = (uint32_t *)(void *)(input + controller.context_size);

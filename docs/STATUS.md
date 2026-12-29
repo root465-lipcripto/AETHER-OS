@@ -283,6 +283,19 @@ the boundary at 9/10 ms is asserted directly. `make xhci-test` and the full
 `make test` host suite passed. QEMU still does not provide a low-speed HID
 runtime case, so this change is validated at the encoder boundary only.
 
+## 2026-12-29 — Validate speed-specific xHCI HID endpoint parameters
+
+Endpoint-context preparation now uses a pure validator for the parsed boot-HID
+endpoint and negotiated root-port speed. It verifies an IN address with a
+nonzero endpoint number, a supported boot protocol, the minimum report size,
+the 8/64/1024-byte packet ceilings for low/full/high-or-SuperSpeed, and a valid
+speed-specific polling interval. It returns the Device Context Index and
+encoded interval consumed by the DMA context builder. Host tests cover all
+four speed IDs, low-speed packet and interval boundaries, full-speed packet
+overflow, and invalid endpoint addresses. `make xhci-test`, the BIOS image
+build, and the full `make test` host suite passed. No new low-/SuperSpeed QEMU
+runtime coverage is claimed.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

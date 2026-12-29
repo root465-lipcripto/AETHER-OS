@@ -110,6 +110,11 @@ bool aether_xhci_find_boot_hid(const uint8_t *descriptor, uint16_t length,
 /* Translate USB interrupt bInterval to the xHCI Endpoint Context field. */
 bool aether_xhci_encode_interrupt_interval(uint8_t speed, uint8_t b_interval,
                                            uint8_t *interval_field);
+/* Validate a parsed boot-HID endpoint for its negotiated xHCI speed and
+   return its Device Context Index and encoded polling interval. */
+bool aether_xhci_hid_endpoint_parameters(
+    uint8_t speed, const struct aether_xhci_hid_interface *hid,
+    uint8_t *device_context_index, uint8_t *interval_field);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

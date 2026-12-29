@@ -143,7 +143,12 @@ range from 10 through 255 ms, and high-/SuperSpeed intervals from 1 through 16.
 Invalid low-speed values below 10, invalid speed, zero and out-of-range values
 are rejected. This proves the interval-field encoder across valid and invalid
 input domains; it does not provide runtime coverage for every encoded field.
-The local QEMU 11.1.3 HID
+The pure endpoint-parameter validator also checks IN direction, reserved
+address bits, nonzero endpoint number, boot-report packet minimums, and the
+speed-specific packet maximum (8 bytes low speed, 64 full speed, and 1024
+high/SuperSpeed), then returns the DCI and encoded interval used for the input
+context. Host tests cover these speed boundaries and reject invalid endpoint
+addresses. The local QEMU 11.1.3 HID
 models accept USB 1.1 (`usb_version=1`)
 as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
 input evidence; the suite currently has no low-speed device case.
