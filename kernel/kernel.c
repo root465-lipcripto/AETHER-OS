@@ -265,7 +265,6 @@ static void report_xhci_controller(void) {
         serial_puts("AETHER XHCI INITIALIZED command-ring=256 event-ring=256 "
                     "polling slot-command-test=PASS\n");
         uint32_t connected = 0;
-        bool enumeration_attempted = false;
         for (uint16_t port = 1; port <= xhci.max_ports; ++port) {
             struct aether_xhci_port_status status;
             const volatile uint8_t *bar = (const volatile uint8_t *)xhci.mapped_address;
@@ -281,40 +280,37 @@ static void report_xhci_controller(void) {
             serial_puts(" speed="); serial_put_u64(status.speed);
             serial_puts(" overcurrent="); serial_put_u64(status.overcurrent);
             serial_puts("\n");
-            if (!enumeration_attempted) {
-                enumeration_attempted = true;
-                struct aether_xhci_device device;
-                if (aether_xhci_enumerate_port(&xhci, (uint8_t)port, &device)) {
-                    serial_puts("AETHER XHCI DEVICE DESCRIPTOR READ port=");
-                    serial_put_u64(device.port);
-                    serial_puts(" slot="); serial_put_u64(device.slot_id);
-                    serial_puts(" speed="); serial_put_u64(device.speed);
-                    serial_puts(" bytes="); serial_put_u64(device.descriptor_bytes);
-                    serial_puts(" ep0-max-packet=");
-                    serial_put_u64(device.ep0_max_packet);
-                    serial_puts(" vid="); serial_put_hex_width(device.vendor_id, 4);
-                    serial_puts(" pid="); serial_put_hex_width(device.product_id, 4);
-                    serial_puts(" hid-stage="); serial_put_u64(device.hid_setup_stage);
+            struct aether_xhci_device device;
+            if (aether_xhci_enumerate_port(&xhci, (uint8_t)port, &device)) {
+                serial_puts("AETHER XHCI DEVICE DESCRIPTOR READ port=");
+                serial_put_u64(device.port);
+                serial_puts(" slot="); serial_put_u64(device.slot_id);
+                serial_puts(" speed="); serial_put_u64(device.speed);
+                serial_puts(" bytes="); serial_put_u64(device.descriptor_bytes);
+                serial_puts(" ep0-max-packet=");
+                serial_put_u64(device.ep0_max_packet);
+                serial_puts(" vid="); serial_put_hex_width(device.vendor_id, 4);
+                serial_puts(" pid="); serial_put_hex_width(device.product_id, 4);
+                serial_puts(" hid-stage="); serial_put_u64(device.hid_setup_stage);
+                serial_puts("\n");
+                if (device.has_boot_hid) {
+                    serial_puts("AETHER XHCI BOOT HID interface=");
+                    serial_put_u64(device.hid.interface_number);
+                    serial_puts(" protocol=");
+                    serial_put_u64(device.hid.protocol);
+                    serial_puts(" endpoint=");
+                    serial_put_hex_width(device.hid.endpoint_address, 2);
+                    serial_puts(" max-packet=");
+                    serial_put_u64(device.hid.max_packet_size);
+                    serial_puts(" interval=");
+                    serial_put_u64(device.hid.interval);
+                    serial_puts(" configuration=");
+                    serial_put_u64(device.hid.configuration_value);
                     serial_puts("\n");
-                    if (device.has_boot_hid) {
-                        serial_puts("AETHER XHCI BOOT HID interface=");
-                        serial_put_u64(device.hid.interface_number);
-                        serial_puts(" protocol=");
-                        serial_put_u64(device.hid.protocol);
-                        serial_puts(" endpoint=");
-                        serial_put_hex_width(device.hid.endpoint_address, 2);
-                        serial_puts(" max-packet=");
-                        serial_put_u64(device.hid.max_packet_size);
-                        serial_puts(" interval=");
-                        serial_put_u64(device.hid.interval);
-                        serial_puts(" configuration=");
-                        serial_put_u64(device.hid.configuration_value);
-                        serial_puts("\n");
-                    }
-                } else {
-                    serial_puts("AETHER XHCI DEVICE ENUMERATION FAILED port=");
-                    serial_put_u64(port); serial_puts("\n");
                 }
+            } else {
+                serial_puts("AETHER XHCI DEVICE ENUMERATION FAILED port=");
+                serial_put_u64(port); serial_puts("\n");
             }
         }
         serial_puts("AETHER XHCI PORT SUMMARY connected=");

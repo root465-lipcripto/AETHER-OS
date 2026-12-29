@@ -1130,6 +1130,18 @@ before UEFI because `/usr/share/edk2/ovmf/OVMF_VARS.fd` is absent in this
 runtime. `make system-image-verify-test` passed. Physical AMD USB and UEFI HID
 delivery remain unverified.
 
+## 2026-12-29 — Multiple xHCI slots and shared event routing
+
+Controller state is now indexed by xHCI slot instead of a single global USB
+device. Boot enumerates every connected root port, configures each supported
+HID endpoint independently, and routes Transfer Events by slot and TRB pointer.
+The HID poller scans the bounded deferred-event queue so a command or stale
+event cannot starve another slot's report. `make xhci-multi-qemu-test` passed
+with keyboard and mouse connected simultaneously, separate HID slots, i8042
+disabled, and the desktop compositor ready; QMP input reached both HID input
+queues. Hotplug, disconnect, re-enumeration, UEFI report delivery, and physical
+USB remain unverified.
+
 ## 2026-12-29 — Pipeline variable expansion
 
 Terminal session variables are now expanded in parsed pipeline stage arguments

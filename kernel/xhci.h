@@ -77,8 +77,9 @@ uint64_t aether_xhci_hid_endpoint_dequeue(void);
 bool aether_xhci_enable_slot(uint8_t *slot_id);
 bool aether_xhci_disable_slot(uint8_t slot_id);
 
-/* Reset one connected root port, address its device, and fetch its USB device
-   descriptor over endpoint zero. The addressed slot remains available. */
+/* Reset one connected root port, address its device in an independent slot,
+   and fetch its USB device descriptor over endpoint zero. The slot remains
+   active alongside previously enumerated devices. */
 bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
                                 uint8_t port,
                                 struct aether_xhci_device *device);

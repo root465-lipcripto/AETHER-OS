@@ -1,13 +1,13 @@
 # xHCI controller foundation
 
-AETHER initializes a PCI xHCI controller with bounded DMA rings, addresses one
-connected device, reads its Device and Configuration Descriptors through
-Endpoint 0, and identifies a boot keyboard or mouse interrupt-IN endpoint. For
-high-speed and SuperSpeed HID endpoints with a valid interval, it configures
-the xHCI endpoint, sends `SET_CONFIGURATION`, and selects the HID boot
-protocol. BIOS QEMU now verifies keyboard report completion and delivery to the
-foreground input queue with the legacy i8042 controller disabled. Physical AMD
-USB controllers and USB mouse reports remain unverified.
+AETHER initializes a PCI xHCI controller with bounded controller rings and
+enumerates connected root-port devices into independent slots. For each
+device, it reads Device and Configuration Descriptors through Endpoint 0 and
+identifies a boot keyboard or mouse interrupt-IN endpoint. For high-speed and
+SuperSpeed HID endpoints with a valid interval, it configures the xHCI
+endpoint, sends `SET_CONFIGURATION`, and selects the HID boot protocol. BIOS
+QEMU verifies simultaneous keyboard and mouse report delivery with the legacy
+i8042 controller disabled. Physical AMD USB controllers remain unverified.
 
 ## PCI discovery and MMIO bounds
 
@@ -46,7 +46,7 @@ kernel supports serial `Enable Slot`, `Disable Slot`, and `Address Device`
 commands. Non-command events observed during a command wait are retained in a
 bounded software queue for later polling.
 
-For one connected root port, the kernel clears stale RW1C status changes,
+For each connected root port, the kernel clears stale RW1C status changes,
 issues a USB port reset, and polls for reset completion and an enabled port.
 It allocates an Output Device Context, Input Context, and Endpoint 0 Transfer
 Ring, using the context size reported by HCCPARAMS1. The Input Slot Context
@@ -65,11 +65,13 @@ size, and polling interval. For high-speed or SuperSpeed endpoints with
 `bInterval` from 1 through 16, the driver adds the endpoint context with DCI
 `2 * endpoint number + 1`, submits `Configure Endpoint`, then sends
 `SET_CONFIGURATION` and HID `SET_PROTOCOL(boot)` over Endpoint 0. The current
-driver keeps one transfer ring and report buffer, posts an interrupt-IN TRB,
-and re-arms it after successful or short-packet completion. The timer polls the
-event ring without blocking and hands completed boot-keyboard reports to the
-existing input queue. A host test covers key translation, modifiers,
-de-duplication and rollover.
+Each device keeps an Endpoint 0 ring and, when it has a supported boot HID
+interface, an independent HID ring and report buffer. The driver posts one
+interrupt-IN TRB and re-arms it after successful or short-packet completion.
+The timer polls the shared event ring without blocking, demultiplexes reports
+by slot and TRB address, and hands keyboard or mouse reports to the existing
+foreground input queues. Host tests cover keyboard translation and mouse
+movement, button transitions, ownership and bounded queue capacity.
 The dedicated BIOS QEMU test disables i8042, injects a key down and key up
 through QMP, observes two successful xHCI Transfer Events, and confirms that
 the key reached the guest input queue. Other speed/interval combinations
@@ -77,14 +79,17 @@ remain unsupported.
 
 ## Current limits
 
-- Only one connected device is addressed. Multi-device slot tracking and
-  disconnect/re-enumeration lifecycle are not implemented.
-- Only the first boot HID endpoint is configured, and only for high-speed or
-  SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
+- Connected devices are enumerated into independent xHCI slot state during
+  boot. Disconnect notification, slot teardown, and hotplug re-enumeration are
+  not implemented.
+- Only the first boot HID interface on each device is configured, and only for
+  high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
 - USB keyboard and mouse delivery is verified in QEMU only. Physical AMD USB
   controllers, full-speed devices, alternate HID protocols, and disconnect and
   re-enumeration remain untested.
+- Multi-device keyboard and mouse delivery has BIOS QEMU evidence. Concurrent
+  UEFI input delivery and simultaneous devices of the same type remain untested.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
 - The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
@@ -111,8 +116,11 @@ The test proves this path in the QEMU model only. `make xhci-mouse-qemu-test`
 uses `usb-mouse`, waits for the desktop compositor, and verifies relative X/Y
 motion plus left-button state through the same foreground input queue. Both
 keyboard and mouse tests passed in BIOS QEMU;
-the separate BIOS/UEFI setup target could not finish its UEFI phase in the
-current environment because OVMF variable-store firmware is absent.
+`make xhci-multi-qemu-test` attaches both devices at once, requires separate
+boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
+through their respective queues. The multi-device test also passed in BIOS
+QEMU. The separate BIOS/UEFI setup target could not finish its UEFI phase in
+the current environment because OVMF variable-store firmware is absent.
 
 ## Specification references
 

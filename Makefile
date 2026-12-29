@@ -550,6 +550,10 @@ xhci-hid-qemu-test: system-disk
 xhci-mouse-qemu-test: system-disk mouse-hid-test
 	python3 scripts/test-xhci-mouse-qemu.py
 
+.PHONY: xhci-multi-qemu-test
+xhci-multi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
+	python3 scripts/test-xhci-multi-qemu.py
+
 .PHONY: bios-system-disk-qemu-test
 bios-system-disk-qemu-test: system-disk
 	python3 scripts/test-bios-system-disk-qemu.py
