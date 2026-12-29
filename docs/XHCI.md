@@ -105,7 +105,13 @@ remain unsupported.
   protocols remain untested.
 - Multi-device keyboard and mouse delivery has BIOS and UEFI QEMU evidence.
   Simultaneous devices of the same type remain untested.
-- xHCI interrupts are not enabled; event-ring polling is the current mode.
+- The primary xHCI interrupter uses one MSI-X entry routed to the BSP xAPIC
+  after the IDT and local APIC are ready. The top half drains event TRBs into a
+  bounded 512-entry queue; the timer path retains responsibility for HID input
+  delivery and hotplug state transitions. If MSI-X setup is unavailable, the
+  timer path reads the event ring directly. QEMU keyboard and mouse tests
+  require both MSI-X activation and an observed interrupt. This is an
+  interrupt-assisted event path with timer-driven bottom-half processing.
 - The QEMU test does not establish support for physical AMD USB controllers.
 - The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
   ownership code is exercised only when that extended capability is present.
@@ -126,8 +132,9 @@ This verifies endpoint setup in QEMU, not report delivery or physical AMD USB
 controller compatibility. `make xhci-hid-qemu-test` separately boots the GPT
 system disk in BIOS QEMU with `pc,i8042=off` and `qemu-xhci` plus `usb-kbd`.
 It presses and releases `a` through QMP, requires successful transfer events
-for both reports, and checks that the kernel delivered a keyboard input event.
-The test proves this path in the QEMU model only. `make xhci-mouse-qemu-test`
+for both reports, checks that the kernel delivered a keyboard input event, and
+requires the MSI-X enable and handled-event markers. The test proves this path
+in the QEMU model only. `make xhci-mouse-qemu-test`
 uses `usb-mouse`, waits for the desktop compositor, and verifies relative X/Y
 motion plus left-button state through the same foreground input queue. Both
 keyboard and mouse tests passed in BIOS QEMU;
@@ -153,8 +160,8 @@ models accept USB 1.1 (`usb_version=1`)
 as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
 input evidence; the suite currently has no low-speed device case.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
-boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
-through their respective queues. The multi-device test passes in BIOS and UEFI
+boot-HID endpoints and distinct slots, then verifies an MSI-X event plus
+keyboard and mouse input through their respective queues. The multi-device test passes in BIOS and UEFI
 QEMU. It then removes the mouse with QMP `device_del`, observes port 6 / slot
 2 disconnect notification, and waits for successful asynchronous `Disable
 Slot` completion and DMA reclamation. The command completion is matched by
@@ -178,7 +185,10 @@ intervals supplied by the available QEMU HID models.
 same removal/recovery sequence with `usb_version=1` on the replacement mouse.
 Both require the root-port reset, returned slot, `Address Device`, descriptor
 and configuration transfers, HID-ready event, and the injected relative-motion
-and button report at speed ID 1.
+and button report at speed ID 1. `make xhci-poll-fallback-qemu-test` builds a
+PIC-only image and verifies keyboard input with MSI-X unavailable; the test
+requires the polling-fallback marker and confirms a QMP key report is delivered
+through the PIC timer path.
 
 ## Specification references
 

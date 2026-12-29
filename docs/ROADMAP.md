@@ -110,7 +110,8 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Deliver NVMe I/O completion through MSI-X and wake a blocked storage task; verify timer polling when MSI-X setup is unavailable in BIOS and UEFI QEMU. See [NVMe storage](NVME.md).
 - [x] Expose an AFS capacity snapshot through syscall 64, terminal `df`, and a Settings storage panel; use a dedicated global task right and verify block accounting, delegation, denial, refresh and pointer validation in host and QEMU tests.
 - [x] Add a reproducible host-KVM test that boots BIOS and UEFI images with the physical AMD host CPU profile, exercises QEMU's AMD TopologyExtensions leaf, and verifies four-CPU startup. See [Hardware testing](HARDWARE_TESTING.md); this does not replace bare-metal testing.
-- Extend queue and feature support and add interrupt-driven operation.
+- [x] Enable the xHCI primary event interrupter through MSI-X after BSP APIC setup, drain event TRBs into a bounded software queue in the top half, and keep timer-driven HID/hotplug state processing plus polling fallback. QEMU keyboard and mouse tests require a delivered MSI-X event.
+- Extend queue and feature support across additional device protocols and hardware.
 - [x] Expand contiguous VirtIO block DMA transfers to 32 sectors; verify zero-length and over-limit rejection, 32-sector read/write/read-back and host-visible persistence for legacy and modern interfaces, with BIOS/UEFI reset-recovery coverage across legacy, transitional and modern devices.
 - [x] Inventory an actual AMD development host and document its available NVMe, USB, networking, audio, and graphics devices before selecting driver targets. See [Hardware testing](HARDWARE_TESTING.md); native device support remains open.
 - [x] Discover PCI xHCI controllers and validate capability-register offsets and BAR bounds without starting the controller; verify the QEMU controller through BIOS and UEFI, including a UEFI BAR above 4 GiB.

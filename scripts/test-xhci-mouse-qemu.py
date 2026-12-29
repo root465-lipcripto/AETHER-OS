@@ -123,6 +123,8 @@ def main() -> None:
                     raise AssertionError(f"unexpected {speed}-speed HID interval: "
                                          f"{bytes(output[-1800:])!r}")
                 wait_serial(b"AETHER XHCI HID polling active ep-state=")
+                wait_serial(b"AETHER XHCI MSI-X event interrupts enabled",
+                            timeout=5.0)
                 wait_serial(b"AETHER USER COMPOSITOR SERVICE READY")
                 events = [
                     {"type": "rel", "data": {"axis": "x", "value": 12}},
@@ -130,6 +132,8 @@ def main() -> None:
                     {"type": "btn", "data": {"button": "left", "down": True}},
                 ]
                 action("input-send-event", {"events": events})
+                wait_serial(b"AETHER XHCI MSI-X event interrupt handled",
+                            timeout=2.0)
                 wait_serial(b"AETHER XHCI HID mouse input observed dx=12 dy=7 buttons=1",
                             timeout=5.0)
                 print(f"{firmware}: xHCI {speed}-speed USB mouse delivered relative "

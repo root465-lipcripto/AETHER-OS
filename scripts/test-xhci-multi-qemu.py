@@ -129,6 +129,8 @@ def main() -> None:
                     {"type": "btn", "data": {"button": "left", "down": True}},
                 ]
                 action("input-send-event", {"events": events})
+                wait_serial(b"AETHER XHCI MSI-X event interrupt handled",
+                            timeout=2.0)
                 wait_serial(b"AETHER XHCI HID keyboard input observed", timeout=5.0)
                 wait_serial(b"AETHER XHCI HID mouse input observed dx=12 dy=7 buttons=1",
                             timeout=5.0)

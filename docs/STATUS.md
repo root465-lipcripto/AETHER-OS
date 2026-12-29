@@ -307,6 +307,22 @@ replacement mouse also passed under both firmware paths. QEMU provides the
 runtime evidence here; low-speed and SuperSpeed input and physical AMD USB
 controllers remain unverified.
 
+## 2026-12-29 — xHCI primary event ring MSI-X
+
+After the kernel installs the BSP IDT and enables the local APIC, xHCI now
+programs one masked MSI-X table entry, enables the primary interrupter and
+routes its vector to the BSP. The interrupt top half drains DMA event TRBs into
+a bounded 512-entry kernel queue; the existing timer path consumes queued
+events and advances HID/hotplug state machines. If MSI-X setup is unavailable,
+the timer continues reading the hardware event ring directly. BIOS QEMU
+keyboard and mouse tests require MSI-X activation and a handled interrupt
+before accepting injected input. Full-speed keyboard and mouse tests plus
+multi-device and hotplug regressions passed in BIOS and UEFI QEMU. `make test`
+also passed. `make xhci-poll-fallback-qemu-test` built a PIC-only configuration
+and verified that a QMP-injected keyboard report reached the terminal through
+the PIC timer fallback when MSI-X was unavailable. This is QEMU evidence only;
+physical xHCI routing remains unverified.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

@@ -23,7 +23,7 @@
 #define XHCI_TRB_STATUS_STAGE 4u
 #define XHCI_TRB_TRANSFER_EVENT 32u
 #define XHCI_TRB_COMMAND_COMPLETION_EVENT 33u
-#define XHCI_PENDING_EVENTS 32u
+#define XHCI_PENDING_EVENTS 512u
 #define XHCI_SLOT_COUNT 256u
 #define XHCI_PORTSC_CONNECTED (1u << 0)
 #define XHCI_PORTSC_ENABLED (1u << 1)
@@ -101,18 +101,20 @@ struct xhci_hotplug_port {
 };
 
 static struct {
-    bool ready, quarantined, dma_configured;
+    bool ready, quarantined, dma_configured, interrupts_active;
     uintptr_t bar;
+    uint32_t operational_offset;
     uint32_t runtime_offset, doorbell_offset, ports_offset;
     uint8_t max_slots, max_ports, context_size;
     uint64_t pages[XHCI_MAX_OWNED_PAGES];
     uint32_t page_count;
     uint64_t dcbaa, command_ring, event_ring, erst, scratchpad_array;
     uint16_t event_dequeue, command_enqueue;
+    struct aether_pci_device pci_device;
     uint8_t event_cycle, command_cycle, command_link_cycle;
     struct xhci_device_slot devices[XHCI_SLOT_COUNT];
     struct aether_xhci_event pending[XHCI_PENDING_EVENTS];
-    uint8_t pending_head, pending_count;
+    uint16_t pending_head, pending_count;
     uint8_t last_transfer_code;
     uint8_t last_hid_completion;
     bool occupied_ports[XHCI_SLOT_COUNT];
@@ -264,10 +266,96 @@ static bool read_event_ring(struct aether_xhci_event *out) {
 
 static bool defer_event(const struct aether_xhci_event *event) {
     if (controller.pending_count == XHCI_PENDING_EVENTS) return false;
-    uint32_t index = (controller.pending_head + controller.pending_count) %
-                     XHCI_PENDING_EVENTS;
+    uint16_t index = (uint16_t)((controller.pending_head + controller.pending_count) %
+                                XHCI_PENDING_EVENTS);
     controller.pending[index] = *event;
     ++controller.pending_count;
+    return true;
+}
+
+static bool pci_config8(const struct aether_pci_device *device, uint16_t offset,
+                        uint8_t *value) {
+    uint32_t word;
+    if (!device || !value || offset > 255u ||
+        !aether_pci_read_config32(device, (uint8_t)(offset & ~3u), &word))
+        return false;
+    *value = (uint8_t)(word >> ((offset & 3u) * 8u));
+    return true;
+}
+
+bool aether_xhci_enable_interrupts(uint8_t destination, uint8_t vector) {
+    if (!controller.ready || controller.interrupts_active || destination == 0xffu ||
+        vector < 0x40u || vector >= 0xf0u) return false;
+    uint32_t status;
+    uint8_t capability;
+    if (!aether_pci_read_config32(&controller.pci_device, 4u, &status) ||
+        !(status & (1u << 20)) ||
+        !pci_config8(&controller.pci_device, 0x34u, &capability)) return false;
+    bool visited[64] = {0};
+    while (capability) {
+        uint8_t id, next;
+        if (capability < 0x40u || (capability & 3u) ||
+            visited[capability / 4u] ||
+            !pci_config8(&controller.pci_device, capability, &id) ||
+            !pci_config8(&controller.pci_device, (uint16_t)capability + 1u, &next))
+            return false;
+        visited[capability / 4u] = true;
+        if (id == 0x11u) {
+            uint32_t header, table;
+            if (capability > 0xf4u ||
+                !aether_pci_read_config32(&controller.pci_device, capability, &header) ||
+                !aether_pci_read_config32(&controller.pci_device,
+                                          (uint8_t)(capability + 4u), &table))
+                return false;
+            uint16_t control = (uint16_t)(header >> 16);
+            unsigned bir = table & 7u;
+            uint64_t base, size;
+            uint64_t offset = table & ~UINT32_C(7);
+            if (bir >= 6u || !aether_pci_memory_bar(&controller.pci_device, bir,
+                                                    &base, &size) ||
+                offset > size || size - offset < 16u || base > UINT64_MAX - offset)
+                return false;
+            uintptr_t entry;
+            if (!aether_vm_map_mmio(base + offset, 16u, &entry) ||
+                !aether_pci_write_config16(&controller.pci_device,
+                                           (uint8_t)(capability + 2u),
+                                           control | 0xc000u)) return false;
+            *(volatile uint32_t *)(entry + 12u) = 1u;
+            *(volatile uint32_t *)entry = 0xfee00000u | ((uint32_t)destination << 12);
+            *(volatile uint32_t *)(entry + 4u) = 0u;
+            *(volatile uint32_t *)(entry + 8u) = vector;
+            __asm__ volatile("mfence" ::: "memory");
+            *(volatile uint32_t *)(entry + 12u) = 0u;
+            (void)*(volatile uint32_t *)(entry + 12u);
+            uint16_t enabled_control = (uint16_t)((control | 0x8000u) & ~0x4000u);
+            if (!aether_pci_write_config16(&controller.pci_device,
+                                           (uint8_t)(capability + 2u),
+                                           enabled_control)) return false;
+            uint32_t interrupter = controller.runtime_offset + 0x20u;
+            mmio_write32(controller.bar, interrupter + 0x04u, 0u);
+            controller.interrupts_active = true;
+            mmio_write32(controller.bar, interrupter + 0x00u, 2u);
+            uint32_t command = mmio_read32(controller.bar,
+                                           controller.operational_offset);
+            mmio_write32(controller.bar, controller.operational_offset,
+                         command | (1u << 2));
+            return true;
+        }
+        capability = next;
+    }
+    return false;
+}
+
+bool aether_xhci_handle_interrupt(void) {
+    if (!controller.ready || !controller.interrupts_active) return false;
+    uint16_t copied = 0;
+    while (controller.pending_count < XHCI_PENDING_EVENTS) {
+        struct aether_xhci_event event;
+        if (!read_event_ring(&event)) break;
+        if (!defer_event(&event)) break;
+        ++copied;
+    }
+    if (copied == 0u) return false;
     return true;
 }
 
@@ -1034,6 +1122,8 @@ bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     if (controller.ready) return controller.bar == caps->mapped_address;
     if (controller.quarantined) return false;
     controller.bar = caps->mapped_address;
+    controller.operational_offset = caps->operational_offset;
+    controller.pci_device = caps->pci_device;
     controller.runtime_offset = caps->runtime_offset;
     controller.doorbell_offset = caps->doorbell_offset;
     controller.ports_offset = caps->ports_offset;
@@ -1157,8 +1247,8 @@ bool aether_xhci_poll_event(struct aether_xhci_event *out) {
     if (!controller.ready || !out) return false;
     if (controller.pending_count != 0) {
         *out = controller.pending[controller.pending_head];
-        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
-                                            XHCI_PENDING_EVENTS);
+        controller.pending_head = (uint16_t)((controller.pending_head + 1u) %
+                                             XHCI_PENDING_EVENTS);
         --controller.pending_count;
         return true;
     }
@@ -1192,11 +1282,11 @@ static bool slot_has_control_transfer(const struct aether_xhci_event *event) {
 }
 
 static bool poll_pending_hid_event(struct aether_xhci_event *out, uint8_t *slot_id) {
-    uint8_t scan = controller.pending_count;
+    uint16_t scan = controller.pending_count;
     while (scan-- != 0) {
         struct aether_xhci_event event = controller.pending[controller.pending_head];
-        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
-                                            XHCI_PENDING_EVENTS);
+        controller.pending_head = (uint16_t)((controller.pending_head + 1u) %
+                                             XHCI_PENDING_EVENTS);
         --controller.pending_count;
         if (hid_event_slot(&event, slot_id)) {
             *out = event;
@@ -1264,11 +1354,11 @@ static bool take_command_completion(uint64_t expected_trb, uint8_t expected_slot
                                     struct aether_xhci_event *completion,
                                     bool *event_ring_checked) {
     if (!completion) return false;
-    uint8_t scan = controller.pending_count;
+    uint16_t scan = controller.pending_count;
     while (scan-- != 0) {
         struct aether_xhci_event event = controller.pending[controller.pending_head];
-        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
-                                            XHCI_PENDING_EVENTS);
+        controller.pending_head = (uint16_t)((controller.pending_head + 1u) %
+                                             XHCI_PENDING_EVENTS);
         --controller.pending_count;
         uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
         uint8_t slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
@@ -1306,11 +1396,11 @@ static bool take_transfer_completion(uint8_t slot_id, uint64_t expected_trb,
                                      struct aether_xhci_event *completion,
                                      bool *event_ring_checked) {
     if (!completion || slot_id == 0) return false;
-    uint8_t scan = controller.pending_count;
+    uint16_t scan = controller.pending_count;
     while (scan-- != 0) {
         struct aether_xhci_event event = controller.pending[controller.pending_head];
-        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
-                                            XHCI_PENDING_EVENTS);
+        controller.pending_head = (uint16_t)((controller.pending_head + 1u) %
+                                             XHCI_PENDING_EVENTS);
         --controller.pending_count;
         uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
         uint8_t slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
@@ -1337,11 +1427,11 @@ static bool take_transfer_completion(uint8_t slot_id, uint64_t expected_trb,
 }
 
 static void discard_slot_events(uint8_t slot_id) {
-    uint8_t scan = controller.pending_count;
+    uint16_t scan = controller.pending_count;
     while (scan-- != 0) {
         struct aether_xhci_event event = controller.pending[controller.pending_head];
-        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
-                                            XHCI_PENDING_EVENTS);
+        controller.pending_head = (uint16_t)((controller.pending_head + 1u) %
+                                             XHCI_PENDING_EVENTS);
         --controller.pending_count;
         uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
         uint8_t event_slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);

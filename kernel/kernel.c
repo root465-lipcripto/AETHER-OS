@@ -493,6 +493,7 @@ extern uintptr_t aether_lapic_link_addresses[];
 extern uintptr_t aether_virtio_net_link_address[];
 extern uintptr_t aether_virtio_blk_link_address[];
 extern uintptr_t aether_nvme_link_address[];
+extern uintptr_t aether_xhci_link_address[];
 extern uint8_t _start[];
 extern uint8_t kernel_end[];
 extern uint8_t __kernel_text_start[];
@@ -616,6 +617,13 @@ void aether_install_exceptions(void) {
         .offset_low = (uint16_t)nvme_irq_address, .selector = 0x08u,
         .attributes = 0x8eu, .offset_middle = (uint16_t)(nvme_irq_address >> 16),
         .offset_high = (uint32_t)(nvme_irq_address >> 32)
+    };
+    uintptr_t xhci_irq_address = image_base +
+        (aether_xhci_link_address[0] - AETHER_KERNEL_LINK_BASE);
+    idt[AETHER_XHCI_VECTOR] = (struct aether_idt_gate){
+        .offset_low = (uint16_t)xhci_irq_address, .selector = 0x08u,
+        .attributes = 0x8eu, .offset_middle = (uint16_t)(xhci_irq_address >> 16),
+        .offset_high = (uint32_t)(xhci_irq_address >> 32)
     };
 
     uintptr_t syscall_address = image_base +
@@ -819,6 +827,16 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
             set_current_kernel_stack(aether_task_kernel_stack_top());
         return (uint64_t)(uintptr_t)next;
     }
+    if (frame->vector == AETHER_XHCI_VECTOR) {
+        static bool observed;
+        bool handled = aether_xhci_handle_interrupt();
+        aether_lapic_eoi();
+        if (handled && !observed) {
+            serial_puts("AETHER XHCI MSI-X event interrupt handled\n");
+            observed = true;
+        }
+        return (uint64_t)(uintptr_t)frame;
+    }
     if (frame->vector == 33u) {
         uint64_t input_owner = aether_task_graphics_input_owner();
         bool received = aether_keyboard_handle_irq(input_owner);
@@ -864,7 +882,10 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
             (void)dispatch_xhci_hid_input();
         aether_lapic_eoi();
     }
-    else if (frame->vector == 32u) outb(0x20u, 0x20u);
+    else if (frame->vector == 32u) {
+        if (aether_xhci_ready()) (void)dispatch_xhci_hid_input();
+        outb(0x20u, 0x20u);
+    }
     else return 0;
     struct aether_exception_frame *next = aether_task_timer_tick(frame);
     if (!next) return 0;
@@ -1504,6 +1525,14 @@ void kernel_main(struct aether_boot_info *boot_info) {
             const struct aether_acpi_topology *smp_topology = aether_acpi_topology();
             if (!AETHER_FORCE_PIC && smp_topology)
                 (void)aether_lapic_timer_init(smp_topology->lapic_address);
+            if (aether_xhci_ready()) {
+                if (aether_lapic_timer_active() &&
+                    aether_xhci_enable_interrupts(aether_lapic_id(),
+                                                  AETHER_XHCI_VECTOR))
+                    serial_puts("AETHER XHCI MSI-X event interrupts enabled\n");
+                else
+                    serial_puts("AETHER XHCI timer polling fallback active\n");
+            }
             if (!AETHER_FORCE_PIC && smp_topology && smp_topology->cpu_count > 1u &&
                 aether_lapic_timer_init(smp_topology->lapic_address)) {
                 struct aether_smp_result smp = aether_smp_start(boot_info, smp_topology);

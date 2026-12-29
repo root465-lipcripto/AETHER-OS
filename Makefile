@@ -542,9 +542,12 @@ system-disk-qemu-test: system-disk
 	python3 scripts/test-system-disk-qemu.py
 	python3 scripts/test-desktop-image-qemu.py --system-disk
 
-.PHONY: xhci-hid-qemu-test
+.PHONY: xhci-hid-qemu-test xhci-poll-fallback-qemu-test
 xhci-hid-qemu-test: system-disk
 	python3 scripts/test-xhci-hid-qemu.py
+
+xhci-poll-fallback-qemu-test:
+	AETHER_FORCE_PIC=1 AETHER_XHCI_IRQ_EXPECTED=0 $(MAKE) xhci-hid-qemu-test
 
 .PHONY: xhci-full-speed-keyboard-qemu-test
 xhci-full-speed-keyboard-qemu-test: system-disk keyboard-hid-test

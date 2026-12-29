@@ -139,6 +139,14 @@ aether_nvme_irq:
     jmp aether_irq_common
 .size aether_nvme_irq, .-aether_nvme_irq
 
+.global aether_xhci_irq
+.type aether_xhci_irq,@function
+aether_xhci_irq:
+    pushq $0
+    pushq $99
+    jmp aether_irq_common
+.size aether_xhci_irq, .-aether_xhci_irq
+
 .global aether_lapic_spurious_irq
 .type aether_lapic_spurious_irq,@function
 aether_lapic_spurious_irq:
@@ -474,3 +482,7 @@ aether_virtio_blk_link_address:
 .global aether_nvme_link_address
 aether_nvme_link_address:
     .quad aether_nvme_irq
+
+.global aether_xhci_link_address
+aether_xhci_link_address:
+    .quad aether_xhci_irq

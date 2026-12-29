@@ -81,6 +81,11 @@ enum aether_xhci_probe_result aether_xhci_probe(
    Event processing is polling based until an interrupt route is configured. */
 bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps);
 bool aether_xhci_ready(void);
+/* Enable primary-interrupter MSI-X after the BSP local APIC and IDT are ready.
+   A false result leaves the event ring in timer-polled fallback mode. */
+bool aether_xhci_enable_interrupts(uint8_t destination, uint8_t vector);
+/* Top half: copy available event TRBs into the bounded software queue. */
+bool aether_xhci_handle_interrupt(void);
 bool aether_xhci_poll_event(struct aether_xhci_event *out);
 /* Return one completed boot-HID interrupt-IN report without blocking. */
 bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,

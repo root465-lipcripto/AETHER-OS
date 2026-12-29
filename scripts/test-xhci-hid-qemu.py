@@ -17,6 +17,7 @@ def main() -> None:
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     cpu = os.environ.get("AETHER_QEMU_CPU", "EPYC-v4")
     firmware = os.environ.get("AETHER_XHCI_FIRMWARE", "BIOS").upper()
+    irq_expected = os.environ.get("AETHER_XHCI_IRQ_EXPECTED", "1") != "0"
     if firmware not in ("BIOS", "UEFI"):
         raise SystemExit("AETHER_XHCI_FIRMWARE must be BIOS or UEFI")
     speed = os.environ.get("AETHER_XHCI_KEYBOARD_SPEED", "high").lower()
@@ -111,6 +112,9 @@ def main() -> None:
                     action("input-send-event", {"events": [event]})
 
                 wait_serial(b"AETHER XHCI HID polling active ep-state=")
+                wait_serial(b"AETHER XHCI MSI-X event interrupts enabled" if irq_expected
+                            else b"AETHER XHCI timer polling fallback active",
+                            timeout=5.0)
                 descriptor = re.search(
                     rb"AETHER XHCI DEVICE DESCRIPTOR READ port=\d+ slot=\d+ "
                     rb"speed=(\d+) bytes=(?:8|18) ep0-max-packet=\d+ vid=[0-9a-f]+ "
@@ -126,6 +130,9 @@ def main() -> None:
                 # interrupt-IN TRB is pending, as in QEMU's xHCI qtest.
                 key_event("a", True)
                 wait_serial(b"AETHER XHCI HID transfer completion code=", timeout=5.0)
+                if irq_expected:
+                    wait_serial(b"AETHER XHCI MSI-X event interrupt handled",
+                                timeout=2.0)
                 wait_serial(b"AETHER XHCI HID keyboard input observed", timeout=2.0)
                 key_event("a", False)
                 wait_serial(b"AETHER XHCI HID transfer completion code=1 count=2",
