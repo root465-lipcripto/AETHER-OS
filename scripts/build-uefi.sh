@@ -25,6 +25,19 @@ fi
 
 # Build a PE32+ EFI application using GCC/binutils, without a foreign runtime.
 secure_flags=()
+test_flags=()
+if [[ -n "${AETHER_UEFI_TEST_INJECT:-}" ]]; then
+    if [[ ! "$AETHER_UEFI_TEST_INJECT" =~ ^[1-6]$ ]]; then
+        echo "AETHER_UEFI_TEST_INJECT must be between 1 and 6" >&2
+        exit 1
+    fi
+    if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" ]]; then
+        echo "UEFI fault injection cannot be combined with a provisioned secure-boot key" >&2
+        exit 1
+    fi
+    test_flags=(-DAETHER_UEFI_TEST_INJECT="$AETHER_UEFI_TEST_INJECT" -fno-tree-vectorize
+        -fno-jump-tables -fno-merge-constants)
+fi
 if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" ]]; then
     python3 "$ROOT/scripts/boot-key-header.py" "$AETHER_BOOT_PUBLIC_KEY" "$BUILD/boot-key.h"
     secure_flags=(-DAETHER_SECURE_BOOT=1 -fno-tree-vectorize -fno-jump-tables
@@ -35,8 +48,8 @@ gcc -m64 -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -fno-unwind-tables -fshort-wchar -fno-ident -mno-red-zone \
     -DAETHER_KERNEL_MEMORY_SIZE="${kernel_mem_size}u" \
     -DAETHER_KERNEL_HEADER_OFFSET="${kernel_header_offset}u" \
-    "${secure_flags[@]}" -I "$ROOT/uefi" -I "$ROOT/kernel" -c "$ROOT/uefi/boot.c" -o "$BUILD/uefi-boot.o"
-if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" ]]; then
+    "${secure_flags[@]}" "${test_flags[@]}" -I "$ROOT/uefi" -I "$ROOT/kernel" -c "$ROOT/uefi/boot.c" -o "$BUILD/uefi-boot.o"
+if [[ -n "${AETHER_BOOT_PUBLIC_KEY:-}" || -n "${AETHER_UEFI_TEST_INJECT:-}" ]]; then
     python3 "$ROOT/scripts/elf-to-efi-coff.py" "$BUILD/uefi-boot.o" "$BUILD/uefi-boot.obj"
 else
 objcopy -O pe-x86-64 "$BUILD/uefi-boot.o" "$BUILD/uefi-boot.obj"

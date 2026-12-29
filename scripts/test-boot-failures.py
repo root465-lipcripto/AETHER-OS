@@ -66,6 +66,40 @@ def observe(work, name, image, code, uefi=False, cpu=None):
                 process.wait()
 
 
+def observe_boot(work, name, image):
+    debug = work / (name + ".debug")
+    serial = work / (name + ".serial")
+    debug.touch()
+    variable = work / (name + ".vars")
+    variable.write_bytes(Path(VARS).read_bytes())
+    command = [QEMU, "-machine", "q35", "-cpu", CPU, "-m", "256M", "-display", "none",
+               "-serial", "stdio", "-monitor", "none", "-debugcon", f"file:{debug}",
+               "-global", "isa-debugcon.iobase=0xe9", "-no-reboot", "-no-shutdown",
+               "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={CODE}",
+               "-drive", f"if=pflash,unit=1,format=raw,file={variable}",
+               "-drive", f"if=ide,format=raw,file={image}"]
+    with serial.open("wb") as log:
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and process.poll() is None:
+                if b"AETHER OS BOOT OK" in serial.read_bytes():
+                    if b"AETHER TEST injected one stale map key" not in debug.read_bytes():
+                        raise AssertionError(f"{name}: injected ExitBootServices retry was not observed")
+                    print(f"{name}: injected stale map key retried and kernel booted", flush=True)
+                    return
+                time.sleep(0.05)
+            raise AssertionError(f"{name}: kernel did not boot; debug={debug.read_bytes()[-1000:]!r}, "
+                                 f"serial={serial.read_bytes()[-1000:]!r}")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def main():
     BUILD.mkdir(parents=True, exist_ok=True)
     subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True,
@@ -114,6 +148,27 @@ def main():
         observe(work, "uefi-empty", uefi_disk, 3, uefi=True)
         subprocess.run(["mdel", "-i", uefi_disk, "::/AETHER/KERNEL.BIN"], check=True)
         observe(work, "uefi-missing", uefi_disk, 8, uefi=True)
+
+        injected_build = work / "injected-build"
+        injected_image = work / "uefi-injected.img"
+        for mode, name, expected in (
+            (1, "uefi-allocate-pages", 5),
+            (2, "uefi-get-memory-map", 6),
+            (3, "uefi-allocate-pool", 5),
+            (5, "uefi-exit-repeated", 7),
+            (6, "uefi-boot-info-pages", 5),
+        ):
+            subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
+                           env=dict(os.environ, AETHER_BUILD_DIR=str(injected_build),
+                                    AETHER_UEFI_TEST_INJECT=str(mode)))
+            injected_image.write_bytes((injected_build / "AETHER-UEFI.img").read_bytes())
+            observe(work, name, injected_image, expected, uefi=True)
+
+        subprocess.run([ROOT / "scripts/build-uefi.sh"], check=True, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, AETHER_BUILD_DIR=str(injected_build),
+                                AETHER_UEFI_TEST_INJECT="4"))
+        injected_image.write_bytes((injected_build / "AETHER-UEFI.img").read_bytes())
+        observe_boot(work, "uefi-exit-retry", injected_image)
 
 
 if __name__ == "__main__":

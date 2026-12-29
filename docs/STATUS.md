@@ -995,3 +995,21 @@ the EPYC-v4 CPU model and exercises the desktop, launchers, Files, Settings,
 Editor, browser, games, terminal, AFS changes and close/taskbar controls.
 Pipeline variable expansion, script conditionals and loops remain open.
 These are host and emulator checks, not bare-metal AMD results.
+
+## 2026-12-29 — UEFI memory-service fault coverage
+
+The boot-failure test now builds disposable UEFI loaders with compile-time
+service wrappers. Under OVMF/QEMU, `make boot-failure-test` passed after
+injecting kernel-page allocation failure (`0x05`), file-info pool allocation
+failure (`0x05`), boot-info page allocation failure (`0x05`), first map-query
+failure (`0x06`), persistent `ExitBootServices` failure (`0x07`), and a single
+stale map key. The stale-key case refreshed the map and reached `AETHER OS
+BOOT OK`; persistent failure halted with the expected error before kernel
+entry. The pre-existing BIOS/UEFI header, checksum, disk, CPU, short, empty and
+missing-file cases passed in the same run. The test uses QEMU TCG and OVMF;
+real firmware behavior remains unverified.
+`make uefi-test` also passed with the uninstrumented loader, verifying GOP
+startup and empty, truncated and damaged-kernel rejection. After supplying the
+task-local signing utilities and Python modules, `make
+firmware-secureboot-qemu-test` passed: OVMF booted the provisioned signed
+loader and rejected an unsigned replacement with `Access Denied`.

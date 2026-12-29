@@ -106,6 +106,56 @@ static void debug_hex(efi_status status) {
     debug_puts("\r\n");
 }
 
+#ifdef AETHER_UEFI_TEST_INJECT
+/* Seed these in .data: the freestanding test-object converter rejects .bss
+   relocations. efi_main replaces the service address and resets the counters. */
+static uintptr_t test_real_services_address = 1u;
+static unsigned test_page_calls = 1u, test_map_calls = 1u, test_pool_calls = 1u, test_exit_calls = 1u;
+static efi_status EFIAPI test_allocate_pages(uint32_t type, uint32_t memory_type,
+                                              efi_uintn pages, uint64_t *address) {
+    ++test_page_calls;
+#if AETHER_UEFI_TEST_INJECT == 1
+    if (test_page_calls == 1u) { debug_puts("AETHER TEST injected AllocatePages failure\r\n"); return EFI_OUT_OF_RESOURCES; }
+#elif AETHER_UEFI_TEST_INJECT == 6
+    if (test_page_calls == 2u) { debug_puts("AETHER TEST injected boot-info allocation failure\r\n"); return EFI_OUT_OF_RESOURCES; }
+#endif
+    struct efi_boot_services *real = (struct efi_boot_services *)test_real_services_address;
+    efi_allocate_pages_fn call = (efi_allocate_pages_fn)real->slots[EFI_BS_ALLOCATE_PAGES];
+    return call(type, memory_type, pages, address);
+}
+static efi_status EFIAPI test_get_memory_map(efi_uintn *size, void *map, efi_uintn *key,
+                                             efi_uintn *descriptor_size, uint32_t *version) {
+    ++test_map_calls;
+#if AETHER_UEFI_TEST_INJECT == 2
+    if (test_map_calls == 1u) { debug_puts("AETHER TEST injected GetMemoryMap failure\r\n"); return EFI_OUT_OF_RESOURCES; }
+#endif
+    struct efi_boot_services *real = (struct efi_boot_services *)test_real_services_address;
+    efi_get_memory_map_fn call = (efi_get_memory_map_fn)real->slots[EFI_BS_GET_MEMORY_MAP];
+    return call(size, map, key, descriptor_size, version);
+}
+static efi_status EFIAPI test_allocate_pool(uint32_t type, efi_uintn size, void **buffer) {
+    ++test_pool_calls;
+#if AETHER_UEFI_TEST_INJECT == 3
+    if (test_pool_calls == 1u) { debug_puts("AETHER TEST injected AllocatePool failure\r\n"); return EFI_OUT_OF_RESOURCES; }
+#endif
+    struct efi_boot_services *real = (struct efi_boot_services *)test_real_services_address;
+    efi_allocate_pool_fn call = (efi_allocate_pool_fn)real->slots[EFI_BS_ALLOCATE_POOL];
+    return call(type, size, buffer);
+}
+static efi_status EFIAPI test_exit_boot_services(efi_handle image, efi_uintn key) {
+    ++test_exit_calls;
+#if AETHER_UEFI_TEST_INJECT == 4
+    if (test_exit_calls == 1u) { debug_puts("AETHER TEST injected one stale map key\r\n"); return EFI_INVALID_PARAMETER; }
+#elif AETHER_UEFI_TEST_INJECT == 5
+    debug_puts("AETHER TEST injected persistent ExitBootServices failure\r\n");
+    return EFI_INVALID_PARAMETER;
+#endif
+    struct efi_boot_services *real = (struct efi_boot_services *)test_real_services_address;
+    efi_exit_boot_services_fn call = (efi_exit_boot_services_fn)real->slots[EFI_BS_EXIT_BOOT_SERVICES];
+    return call(image, key);
+}
+#endif
+
 static efi_status output(struct efi_system_table *st, efi_char16 *message) {
     return st->console_out->output_string(st->console_out, message);
 }
@@ -298,6 +348,24 @@ static void capture_framebuffer(struct efi_boot_services *bs,
 }
 
 __attribute__((ms_abi)) efi_status efi_main(efi_handle image, struct efi_system_table *st) {
+#ifdef AETHER_UEFI_TEST_INJECT
+    struct efi_boot_services test_services;
+    struct efi_boot_services *real_services = (struct efi_boot_services *)st->boot_services;
+    test_real_services_address = (uintptr_t)real_services;
+    test_page_calls = test_map_calls = test_pool_calls = test_exit_calls = 0;
+    test_services.header.signature = real_services->header.signature;
+    test_services.header.revision = real_services->header.revision;
+    test_services.header.header_size = real_services->header.header_size;
+    test_services.header.crc32 = real_services->header.crc32;
+    test_services.header.reserved = real_services->header.reserved;
+    for (unsigned i = 0; i < ARRAY_COUNT(test_services.slots); ++i)
+        test_services.slots[i] = real_services->slots[i];
+    test_services.slots[EFI_BS_ALLOCATE_PAGES] = test_allocate_pages;
+    test_services.slots[EFI_BS_GET_MEMORY_MAP] = test_get_memory_map;
+    test_services.slots[EFI_BS_ALLOCATE_POOL] = test_allocate_pool;
+    test_services.slots[EFI_BS_EXIT_BOOT_SERVICES] = test_exit_boot_services;
+    st->boot_services = &test_services;
+#endif
     struct efi_boot_services *bs = (struct efi_boot_services *)st->boot_services;
     efi_get_memory_map_fn get_memory_map = (efi_get_memory_map_fn)bs->slots[EFI_BS_GET_MEMORY_MAP];
     efi_exit_boot_services_fn exit_boot_services = (efi_exit_boot_services_fn)bs->slots[EFI_BS_EXIT_BOOT_SERVICES];

@@ -28,6 +28,14 @@ Kernel exceptions use their own diagnostic output.
 Run `make boot-failure-test` to check BIOS disk and CPU failures, then corrupt
 each kernel-header field and the checksum under both BIOS and UEFI. UEFI also
 checks a header cut one byte short, an empty kernel file, and a missing kernel
-file. The test reuses disposable images to bound disk use and verifies that the
-kernel did not start. Allocation, memory-map and ExitBootServices failures
-have no injected QEMU coverage yet.
+file. Test-only loader builds inject `AllocatePages`, `AllocatePool`, and
+`GetMemoryMap` failures and verify the stable allocation or memory-map code.
+They also force persistent `ExitBootServices` failure and verify code `0x07`,
+then force one stale map-key result and require a refreshed-map retry to reach
+the kernel's normal boot marker. Injection wrappers are excluded from normal
+and provisioned Secure Boot builds. The test uses disposable images to bound
+disk use and checks that expected failure cases do not enter the kernel.
+The regular `make uefi-test` path separately confirms that a non-instrumented
+loader still boots and rejects malformed kernel files. The firmware Secure
+Boot test confirms that the provisioned loader remains signed and enforced
+by OVMF.

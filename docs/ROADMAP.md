@@ -30,7 +30,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
 - [x] Keep the BIOS image for compatibility and BIOS-only regression testing.
 
-**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. `make boot-failure-test` now mutates each kernel-header field and the checksum under BIOS and UEFI, checks the short-header, empty-file and missing-file cases, and verifies stable failure codes before kernel entry. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean normal boots and firmware allocation, memory-map and ExitBootServices failure injection remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
+**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. `make boot-failure-test` mutates every kernel-header field and checksum under BIOS and UEFI, checks short, empty and missing files, and injects UEFI page/pool allocation, `GetMemoryMap`, and `ExitBootServices` failures. It verifies stable error codes, rejects persistent exit failure before kernel entry, and forces one stale memory-map key before a successful retry into the kernel. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean normal boots and physical firmware behavior remain open. `make uefi-test` validates the regular loader, and `make firmware-secureboot-qemu-test` verifies OVMF accepts the provisioned signed loader and rejects its unsigned counterpart. BIOS QEMU also rejects an altered embedded kernel before the jump.
 
 ## Milestone 2 — CPU foundation
 
@@ -398,6 +398,18 @@ and report an error if a command leaves a child or pipeline active. Host tests
 cover variable bounds and malformed references; the desktop QEMU test exercises
 variable expansion and a script from the development volume. Pipeline-variable
 expansion and control flow remain open.
+
+## 2026-12-29 — UEFI firmware failure injection
+
+`make boot-failure-test` now uses disposable UEFI loader builds with test-only
+wrappers around `AllocatePages`, `AllocatePool`, `GetMemoryMap` and
+`ExitBootServices`. QEMU verifies both kernel and boot-info page allocation
+failures, file-info pool allocation failure, memory-map retrieval failure and
+persistent ExitBootServices failure against their stable boot codes. A
+single injected stale map key must recover through a new map snapshot and
+enter the ordinary kernel successfully. The normal and Secure Boot build paths
+exclude the test wrappers. Repeated clean firmware boots and physical AMD
+firmware behavior remain open.
 
 ## 2026-12-28 — AEX lifecycle and signed update regression
 
