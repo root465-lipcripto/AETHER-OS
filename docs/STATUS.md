@@ -65,9 +65,20 @@ removes a mouse, confirms the keyboard still works, adds a replacement, waits
 for its HID-ready marker, then injects motion and a button press and requires
 the matching mouse report to reach the foreground input queue. `make xhci-test`,
 `scripts/build.sh`, and
-`make xhci-multi-qemu-test` passed after this change. This evidence is BIOS
-QEMU only; UEFI hotplug, wider speed/interval coverage, and physical AMD
-controllers remain untested.
+`make xhci-multi-qemu-test` passed after this change. That initial run was BIOS
+QEMU; the later UEFI hotplug run is recorded below. Wider HID speed/interval
+coverage and physical AMD controllers remain untested.
+
+## 2026-12-29 — UEFI xHCI hotplug coverage
+
+The multi-device QMP test now runs against the GPT system disk through OVMF as
+well as BIOS. It copies a disposable variable store, boots Q35 with i8042
+disabled, verifies simultaneous keyboard/mouse input, removes the mouse,
+confirms asynchronous slot teardown while keyboard input continues, and adds a
+replacement mouse. The replacement reaches HID-ready state and the injected
+relative motion/button report reaches the foreground input queue. The UEFI run
+passed with the local QEMU and OVMF artifacts. Physical AMD controllers and
+additional HID speed/interval combinations remain unverified.
 
 ## Goal
 

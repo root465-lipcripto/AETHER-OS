@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -15,13 +16,17 @@ ROOT = Path(__file__).resolve().parents[1]
 def main() -> None:
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     cpu = os.environ.get("AETHER_QEMU_CPU", "EPYC-v4")
+    firmware = os.environ.get("AETHER_XHCI_FIRMWARE", "BIOS").upper()
+    if firmware not in ("BIOS", "UEFI"):
+        raise SystemExit("AETHER_XHCI_FIRMWARE must be BIOS or UEFI")
     image = ROOT / "build/AETHER-system.raw"
     if not image.is_file():
         raise SystemExit("missing GPT system disk; run make system-disk first")
     with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="xhci-multi-") as directory:
         work = Path(directory)
         serial_path, qmp_path = work / "serial.log", work / "qmp"
-        command = [qemu, "-machine", "pc,i8042=off", "-cpu", cpu, "-smp", "1",
+        machine = "pc,i8042=off" if firmware == "BIOS" else "q35,i8042=off"
+        command = [qemu, "-machine", machine, "-cpu", cpu, "-smp", "1",
                    "-m", "256M", "-display", "none", "-monitor", "none",
                    "-serial", f"file:{serial_path}", "-qmp",
                    f"unix:{qmp_path},server=on,wait=off", "-no-reboot", "-no-shutdown",
@@ -30,6 +35,18 @@ def main() -> None:
                    "usb-mouse,id=hidmouse,bus=xhci.0", "-drive",
                    f"if=none,id=system,format=raw,snapshot=on,file={image}",
                    "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
+        if firmware == "UEFI":
+            code = Path(os.environ.get("AETHER_OVMF_CODE",
+                                      "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
+            variables = Path(os.environ.get("AETHER_OVMF_VARS",
+                                           "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
+            if not code.is_file() or not variables.is_file():
+                raise SystemExit("UEFI test requires OVMF code and variable files; "
+                                 "set AETHER_OVMF_CODE and AETHER_OVMF_VARS")
+            var_copy = work / "OVMF_VARS.fd"
+            shutil.copyfile(variables, var_copy)
+            command[1:1] = ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
+                            "-drive", f"if=pflash,unit=1,format=raw,file={var_copy}"]
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
         output = bytearray()
@@ -166,12 +183,12 @@ def main() -> None:
                 wait_serial_after(
                     start, b"AETHER XHCI HID mouse input observed dx=9 dy=4 buttons=1",
                     timeout=5.0)
-                print("BIOS: separate xHCI slots delivered keyboard and mouse input "
+                print(f"{firmware}: separate xHCI slots delivered keyboard and mouse input "
                       "simultaneously with i8042 disabled; QMP mouse removal completed "
                       "Disable Slot and DMA reclamation, keyboard input continued, and "
                       "a replacement mouse completed root-port reset, Enable Slot, "
                       "Address Device, descriptor/configuration transfers, HID setup "
-                      "and an interrupt transfer")
+                      "and delivered its injected mouse report")
                 stream.close()
         finally:
             if process.poll() is None:

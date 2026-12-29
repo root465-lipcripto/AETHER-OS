@@ -554,6 +554,10 @@ xhci-mouse-qemu-test: system-disk mouse-hid-test
 xhci-multi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
 	python3 scripts/test-xhci-multi-qemu.py
 
+.PHONY: xhci-multi-uefi-qemu-test
+xhci-multi-uefi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
+	AETHER_XHCI_FIRMWARE=UEFI python3 scripts/test-xhci-multi-qemu.py
+
 .PHONY: bios-system-disk-qemu-test
 bios-system-disk-qemu-test: system-disk
 	python3 scripts/test-bios-system-disk-qemu.py

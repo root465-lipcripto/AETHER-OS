@@ -97,11 +97,11 @@ remain unsupported.
 - Only the first boot HID interface on each device is configured, and only for
   high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
-- USB keyboard and mouse delivery is verified in QEMU only. Physical AMD USB
-  controllers, full-speed devices, alternate HID protocols, and UEFI hotplug
-  delivery remain untested.
-- Multi-device keyboard and mouse delivery has BIOS QEMU evidence. Concurrent
-  UEFI input delivery and simultaneous devices of the same type remain untested.
+- USB keyboard and mouse delivery, including hotplug, is verified in QEMU only.
+  Physical AMD USB controllers, full-speed devices, and alternate HID
+  protocols remain untested.
+- Multi-device keyboard and mouse delivery has BIOS and UEFI QEMU evidence.
+  Simultaneous devices of the same type remain untested.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
 - The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
@@ -130,7 +130,7 @@ motion plus left-button state through the same foreground input queue. Both
 keyboard and mouse tests passed in BIOS QEMU;
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
-through their respective queues. The multi-device test also passed in BIOS
+through their respective queues. The multi-device test passes in BIOS and UEFI
 QEMU. It then removes the mouse with QMP `device_del`, observes port 6 / slot
 2 disconnect notification, and waits for successful asynchronous `Disable
 Slot` completion and DMA reclamation. The command completion is matched by
@@ -145,11 +145,9 @@ poller complete root-port reset, `Enable Slot`, and `Address Device` at speed
 the HID-ready marker for that returned slot ID. QMP then injects relative
 motion and a button press and the test requires the matching mouse report to
 reach the foreground input queue. Enumeration control completions are retained
-by the shared event poller until the state machine consumes them. This verifies the hotplug HID
-path in BIOS QEMU; UEFI hotplug and physical AMD devices remain open. The
-separate
-BIOS/UEFI setup target could not finish its UEFI phase in the current
-environment because OVMF variable-store firmware is absent.
+by the shared event poller until the state machine consumes them. The BIOS and
+UEFI multi-device tests both verify this hotplug path; physical AMD devices and
+broader HID speed/interval coverage remain open.
 
 ## Specification references
 
