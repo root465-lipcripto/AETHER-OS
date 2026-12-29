@@ -186,7 +186,7 @@ static void serial_put_register(const char *name, uint64_t value) {
 static bool dispatch_xhci_hid_input(void) {
     static uint8_t report[1024];
     static bool observed_key;
-    static bool observed_mouse;
+    static uint8_t observed_mouse_events;
     static bool observed_report;
     static bool polling_reported;
     static uint32_t seen_completions;
@@ -217,7 +217,63 @@ static bool dispatch_xhci_hid_input(void) {
         serial_put_u64(disconnected_port);
         serial_puts(" speed=");
         serial_put_u64(port_speed);
-        serial_puts(" slot pending\n");
+        serial_puts(" enable slot pending\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_SLOT_ENABLED) {
+        serial_puts("AETHER XHCI HOTPLUG SLOT ENABLED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" address pending\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_ENABLE_FAILED) {
+        serial_puts("AETHER XHCI HOTPLUG SLOT ENABLE FAILED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts("\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_DEVICE_ADDRESSED) {
+        serial_puts("AETHER XHCI HOTPLUG DEVICE ADDRESSED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" endpoint 0 ready\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_ADDRESS_FAILED) {
+        serial_puts("AETHER XHCI HOTPLUG ADDRESS FAILED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" cleanup pending\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_ENUMERATED) {
+        serial_puts("AETHER XHCI HOTPLUG DEVICE ENUMERATED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" no boot HID\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_HID_READY) {
+        serial_puts("AETHER XHCI HOTPLUG HID READY port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" endpoint configured\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_ENUMERATION_FAILED) {
+        serial_puts("AETHER XHCI HOTPLUG ENUMERATION FAILED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" cleanup pending\n");
     }
     if (!polling_reported) {
         serial_puts("AETHER XHCI HID polling active ep-state=");
@@ -252,7 +308,7 @@ static bool dispatch_xhci_hid_input(void) {
         received = aether_keyboard_handle_hid_report(owner, report, length);
     } else if (protocol == 2u) {
         received = aether_mouse_handle_hid_report(owner, report, length);
-        if (received && !observed_mouse) {
+        if (received && observed_mouse_events < 8u) {
             serial_puts("AETHER XHCI HID mouse input observed dx=");
             serial_put_i64((int8_t)report[1]);
             serial_puts(" dy=");
@@ -260,7 +316,7 @@ static bool dispatch_xhci_hid_input(void) {
             serial_puts(" buttons=");
             serial_put_u64(report[0] & 7u);
             serial_puts("\n");
-            observed_mouse = true;
+            ++observed_mouse_events;
         }
     } else return false;
     if (received) {

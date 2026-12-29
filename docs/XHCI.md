@@ -87,15 +87,19 @@ remain unsupported.
   stop being re-armed for the disconnected slot, and the kernel reports the
   port and slot. The driver submits `Disable Slot` asynchronously and releases
   the slot's six DMA pages only after a successful command completion. Hotplug
-  root-port reset is timer-driven and reports a connected, enabled port, but
-  asynchronous slot allocation, device addressing, and HID configuration are
-  not implemented yet.
+  reset, `Enable Slot`, and `Address Device` are timer-driven and complete
+  asynchronously. Endpoint 0 then fetches Device and Configuration Descriptors;
+  a supported boot HID endpoint is configured with `Configure Endpoint`,
+  `SET_CONFIGURATION`, and `SET_PROTOCOL(boot)`. Control-transfer completions
+  stay in the event queue until the enumerator consumes them. BIOS QEMU now
+  verifies a replacement mouse reaches HID-ready state and completes an
+  interrupt transfer after QMP input injection.
 - Only the first boot HID interface on each device is configured, and only for
   high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
 - USB keyboard and mouse delivery is verified in QEMU only. Physical AMD USB
-  controllers, full-speed devices, alternate HID protocols, and disconnect and
-  re-enumeration remain untested.
+  controllers, full-speed devices, alternate HID protocols, and UEFI hotplug
+  delivery remain untested.
 - Multi-device keyboard and mouse delivery has BIOS QEMU evidence. Concurrent
   UEFI input delivery and simultaneous devices of the same type remain untested.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
@@ -135,9 +139,15 @@ owned and allocated. After release, the test sends keyboard keydown and keyup
 again and observes both transfer completions while i8042 remains disabled.
 Deferred events for the retired slot are discarded before its state is reset.
 The test then attaches a replacement mouse with QMP and observes the timer
-poller start and complete root-port reset at speed 3. The replacement is not
-yet assigned an xHCI slot or enumerated. Boot-time device addressing and
-control transfers still use bounded synchronous paths. The separate
+poller complete root-port reset, `Enable Slot`, and `Address Device` at speed
+3. It waits for asynchronous Device and Configuration Descriptor transfers,
+`Configure Endpoint`, `SET_CONFIGURATION`, and `SET_PROTOCOL(boot)` to reach
+the HID-ready marker for that returned slot ID. QMP then injects relative
+motion and a button press and the test requires the matching mouse report to
+reach the foreground input queue. Enumeration control completions are retained
+by the shared event poller until the state machine consumes them. This verifies the hotplug HID
+path in BIOS QEMU; UEFI hotplug and physical AMD devices remain open. The
+separate
 BIOS/UEFI setup target could not finish its UEFI phase in the current
 environment because OVMF variable-store firmware is absent.
 

@@ -41,6 +41,34 @@ the integrated QMP test passed. The replacement device is not yet given a new
 slot, addressed or configured, so HID input from a hotplugged device is still
 unsupported.
 
+## 2026-12-29 — Asynchronous xHCI hotplug slot enable
+
+After reset completion, the timer state machine now posts `Enable Slot`,
+matches the command completion by its TRB address, validates the returned slot
+ID and records a provisional port/slot association. A failed or invalid
+completion is reported and does not create device state. The QMP test now adds
+a replacement mouse and verifies the returned slot at speed 3 after root-port
+reset. `make xhci-test`, `scripts/build.sh`, and `make xhci-multi-qemu-test`
+passed. The slot still lacks Device Contexts and USB address, so configuration
+transfers and hotplugged HID input remain pending.
+
+## 2026-12-29 — Asynchronous xHCI hotplug HID enumeration
+
+The enabled slot now receives DMA-backed Slot, Endpoint 0, and transfer-ring
+contexts and is addressed without blocking the timer. Its state machine fetches
+the Device and Configuration Descriptors, validates the device's Endpoint 0
+packet size, selects a supported boot-HID interface, configures its interrupt
+endpoint, and sends `SET_CONFIGURATION` and `SET_PROTOCOL(boot)`. The global
+HID poller now preserves control-transfer events for slots that are still
+enumerating instead of consuming them as unrelated HID traffic. The QMP test
+removes a mouse, confirms the keyboard still works, adds a replacement, waits
+for its HID-ready marker, then injects motion and a button press and requires
+the matching mouse report to reach the foreground input queue. `make xhci-test`,
+`scripts/build.sh`, and
+`make xhci-multi-qemu-test` passed after this change. This evidence is BIOS
+QEMU only; UEFI hotplug, wider speed/interval coverage, and physical AMD
+controllers remain untested.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

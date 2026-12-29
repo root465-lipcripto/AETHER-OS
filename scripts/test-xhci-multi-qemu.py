@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -132,13 +133,45 @@ def main() -> None:
                 wait_serial(b"AETHER XHCI HOTPLUG PORT RESET READY port=",
                             timeout=5.0)
                 if b"AETHER XHCI HOTPLUG PORT RESET READY port=" not in output or \
-                        b" speed=3 slot pending" not in output:
+                        b" speed=3 enable slot pending" not in output:
                     raise AssertionError(f"hotplug reset did not report high speed: "
                                          f"{bytes(output[-1800:])!r}")
+                wait_serial(b"AETHER XHCI HOTPLUG SLOT ENABLED port=", timeout=5.0)
+                match = re.search(rb"AETHER XHCI HOTPLUG SLOT ENABLED port=(\d+) "
+                                  rb"slot=(\d+) speed=3 address pending", output)
+                if not match:
+                    raise AssertionError(f"hotplug slot was not enabled: "
+                                         f"{bytes(output[-1800:])!r}")
+                new_slot = int(match.group(2))
+                wait_serial(b"AETHER XHCI HOTPLUG DEVICE ADDRESSED port=", timeout=5.0)
+                address_match = re.search(
+                    rb"AETHER XHCI HOTPLUG DEVICE ADDRESSED port=(\d+) slot=(\d+) "
+                    rb"speed=3 endpoint 0 ready", output)
+                if not address_match or int(address_match.group(2)) != new_slot:
+                    raise AssertionError(f"hotplug Address Device failed: "
+                                         f"{bytes(output[-1800:])!r}")
+                wait_serial(b"AETHER XHCI HOTPLUG HID READY port=", timeout=5.0)
+                hid_match = re.search(
+                    rb"AETHER XHCI HOTPLUG HID READY port=(\d+) slot=(\d+) "
+                    rb"speed=3 endpoint configured", output)
+                if not hid_match or int(hid_match.group(2)) != new_slot:
+                    raise AssertionError(f"hotplug HID enumeration failed: "
+                                         f"{bytes(output[-1800:])!r}")
+                start = len(output)
+                action("input-send-event", {"events": [
+                    {"type": "rel", "data": {"axis": "x", "value": 9}},
+                    {"type": "rel", "data": {"axis": "y", "value": -4}},
+                    {"type": "btn", "data": {"button": "left", "down": True}},
+                ]})
+                wait_serial_after(
+                    start, b"AETHER XHCI HID mouse input observed dx=9 dy=4 buttons=1",
+                    timeout=5.0)
                 print("BIOS: separate xHCI slots delivered keyboard and mouse input "
                       "simultaneously with i8042 disabled; QMP mouse removal completed "
                       "Disable Slot and DMA reclamation, keyboard input continued, and "
-                      "a replacement device completed a nonblocking root-port reset")
+                      "a replacement mouse completed root-port reset, Enable Slot, "
+                      "Address Device, descriptor/configuration transfers, HID setup "
+                      "and an interrupt transfer")
                 stream.close()
         finally:
             if process.poll() is None:
