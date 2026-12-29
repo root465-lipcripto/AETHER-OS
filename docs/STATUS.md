@@ -1615,10 +1615,16 @@ from the configured IPv4 server and port, ignores mismatched or malformed
 packets until timeout, and closes its binding on completion. The IPv4 UDP QEMU
 client now validates an AAAA response from an independent test peer.
 
-The extended BIOS integration passed, and a separate isolated UEFI rerun passed
-the same DNS AAAA exchange. One combined BIOS/UEFI run hit an intermittent UEFI
-boot stall before the memory map and network RX-ready marker; the isolated UEFI
-rerun then completed successfully. The integration uses a deterministic local
-peer and does not demonstrate public DNS interoperability. Automatic IPv4 DNS
-discovery, randomized system-selected IDs and ports, TCP fallback and DNSSEC
-remain open.
+The explicit resolver passed against the deterministic peer under BIOS and
+UEFI. This does not demonstrate public DNS interoperability; IPv4 DNS TCP
+fallback and DNSSEC remain open.
+
+## 2026-12-29 — DHCPv4 DNS server fallback
+
+The IPv4 UDP QEMU client now uses the system DNS API instead of supplying a
+server, port and transaction ID. The service exposes DHCPv4 option 6 entries
+through router IPC, and the resolver tries them after RDNSS. The deterministic
+peer verifies this path under BIOS and UEFI with the EPYC-v4 profile. A previous
+run without that CPU profile failed because system DNS correctly reported that
+no random source was available. The integration does not demonstrate public
+DNS interoperability; IPv4 DNS TCP fallback and DNSSEC remain open.

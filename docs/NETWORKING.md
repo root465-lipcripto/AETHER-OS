@@ -333,8 +333,9 @@ header and UDP header. The UDP parser accepts a UDP segment up to 1460 bytes
 including its 8-byte header, while the queued endpoint caps application
 payloads at 1232 bytes. Transport processing through extension headers,
 multicast membership and full socket semantics remain open. IPv4 currently
-provides DHCPv4, bounded Ring 3 UDP endpoints and an explicit DNS AAAA resolver;
-automatic DNS integration and general IPv4 TCP/HTTP remain open.
+provides DHCPv4, bounded Ring 3 UDP endpoints and DNS AAAA resolution through
+the DHCPv4-provided server list. General IPv4 A-record resolution and
+TCP/HTTP remain open.
 `make ipv4-arp-test` checks ARP framing, sender-MAC consistency, request/reply
 formats and zero-address probes.
 `make ipv4-udp-test` checks codec framing and malformed inputs,
@@ -382,11 +383,12 @@ lengths, and accepts replies from servers that omit OPT. TCP fallback omits
 OPT because the advertised size applies to UDP. Host tests cover valid and
 malformed OPT records; `make dns-qemu-test` verifies EDNS queries and TCP
 fallback against an independent peer in BIOS and UEFI.
-DNSSEC validation remains open. DNS over IPv4 currently has an explicit AAAA
-UDP resolver in [`dns_udp4.c`](../userspace/dns_udp4.c) using the IPv4 endpoint
-service; it checks the response source, port, transaction and question, and
-closes its binding on completion. It has no automatic server discovery,
-system-selected port/ID or TCP fallback.
+DNSSEC validation remains open. DNS over IPv4 has an AAAA UDP resolver in
+[`dns_udp4.c`](../userspace/dns_udp4.c) using the IPv4 endpoint service. The
+system resolver tries validated RDNSS entries first, then DHCPv4 option 6
+servers, and selects a random transaction ID and source port. It checks the
+response source, port, transaction and question, and closes each binding on
+completion. IPv4 DNS has no TCP fallback.
 The explicit UDP APIs report a truncated reply to the caller.
 
 The [TCP fallback](../userspace/dns_tcp.c) retries a validated UDP response
@@ -404,7 +406,8 @@ requires `dns_cache.c` and `dns_cache_udp.c`.
 
 Run `make dns-test` for host tests and `make dns-qemu-test` for BIOS and UEFI
 exchanges with an independent IPv6 peer. `make ipv4-udp-qemu-test` also
-validates an explicit DNS-over-IPv4 AAAA round trip. The QEMU DNS test checks
+validates automatic selection of the DHCPv4 DNS server and a DNS-over-IPv4
+AAAA round trip. The QEMU DNS test checks
 a mismatched transaction, compressed CNAME and AAAA answers, port reuse, and
 timeout.
 It also exercises TCP fallback with a split length prefix, a response larger

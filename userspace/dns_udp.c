@@ -116,6 +116,23 @@ enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t l
             ? UINT32_MAX : stats->ignored + attempt.ignored;
         if (last != AETHER_DNS_TIMEOUT && last != AETHER_DNS_TRANSPORT) return last;
     }
+    for (unsigned index = 0; index < AETHER_ROUTER_DNS4_COUNT; ++index) {
+        t.message[0] = AETHER_ROUTER_QUERY;
+        t.message[1] = AETHER_ROUTER_KIND_DNS4;
+        t.message[2] = (uint8_t)index;
+        int n = exchange(&t, 3, AETHER_ROUTER_RESULT);
+        if (n != sizeof(struct aether_router_result)) return AETHER_DNS_TRANSPORT;
+        if (t.reply[1] == AETHER_ROUTER_EMPTY) break;
+        if (t.reply[1] != AETHER_ROUTER_OK) return AETHER_DNS_TRANSPORT;
+        uint8_t server[4];
+        for (unsigned i = 0; i < sizeof(server); ++i) server[i] = t.reply[4 + i];
+        struct aether_dns_stats attempt;
+        last = aether_dns_resolve_aaaa_ipv4(service, server, local_port, id, name,
+                                             timeout_ticks, answers, &attempt);
+        if (stats) stats->ignored = UINT32_MAX - stats->ignored < attempt.ignored
+            ? UINT32_MAX : stats->ignored + attempt.ignored;
+        if (last != AETHER_DNS_TIMEOUT && last != AETHER_DNS_TRANSPORT) return last;
+    }
     return last;
 }
 

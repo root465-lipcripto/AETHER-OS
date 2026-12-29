@@ -470,8 +470,9 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
         udp_checksum = checksum(frame[26:34] + bytes((0, 17)) + struct.pack("!H", udp_length) +
                                 frame[34:34 + udp_length]) if len(frame) >= 42 else -1
         dns_server = bytes((192, 0, 2, 53))
+        source_port = struct.unpack_from("!H", frame, 34)[0]
         if frame[26:30] != guest_ip or frame[30:34] != dns_server or \
-                struct.unpack_from("!H", frame, 34)[0] != 40001 or \
+                not 49152 <= source_port <= 65535 or \
                 ip_length != 20 + udp_length or udp_length < 20 or \
                 14 + ip_length > len(frame) or checksum(frame[14:34]) != 0 or checksum(
                 frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
@@ -484,11 +485,14 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
                 f"udpcheck={udp_checksum}")
         query = frame[42:34 + udp_length]
         question = b"\x07example\x04test\0" + struct.pack("!HH", 28, 1)
-        if len(query) != 41 or query[:12] != struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 1) or \
+        if len(query) != 41:
+            raise RuntimeError(f"invalid DNS-over-IPv4 query length: {query.hex()}")
+        transaction_id = struct.unpack_from("!H", query)[0]
+        if struct.unpack_from("!HHHHHH", query) != (transaction_id, 0x0100, 1, 0, 0, 1) or \
                 query[12:12 + len(question)] != question:
             raise RuntimeError(f"invalid DNS-over-IPv4 question: {query.hex()}")
         response = bytearray(query[:12 + len(question)])
-        struct.pack_into("!HHHHHH", response, 0, 0x1234, 0x8180, 1, 1, 0, 0)
+        struct.pack_into("!HHHHHH", response, 0, transaction_id, 0x8180, 1, 1, 0, 0)
         response += b"\xc0\x0c" + struct.pack("!HHIH", 28, 1, 60, 16) + \
             ipaddress.IPv6Address("2001:db8::42").packed
         frame_write(connection, ipv4_udp_frame(dns_server, guest_ip, peer_mac, guest_mac,
@@ -1720,13 +1724,13 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         for source, name in sources:
             libraries = []
             if source in ("dns_client.c", "random_client.c"):
-                libraries += ["dns.c", "dns_udp.c", "dns_tcp.c"]
+                libraries += ["dns.c", "dns_udp.c", "dns_udp4.c", "udp4_socket.c", "dns_tcp.c"]
             if source == "dns_client.c":
                 libraries += ["dns_cache.c", "dns_cache_udp.c"]
             if source == "http_client.c":
                 libraries += ["http.c", "http_tcp.c"]
             if source == "ipv4_udp_client.c":
-                libraries += ["udp4_socket.c", "dns.c", "dns_udp4.c"]
+                libraries += ["udp4_socket.c", "dns.c", "dns_udp.c", "dns_udp4.c", "dns_tcp.c"]
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
                             str(directory / name), name] + [str(ROOT / "userspace" / lib) for lib in libraries],
                            cwd=ROOT, check=True)
@@ -1774,7 +1778,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
         listener.listen(1)
         port = listener.getsockname()[1]
     command = [QEMU, "-machine", "q35" if firmware == "uefi" else "pc",
-        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or tcp_pmtu or dns or random_test or http or dhcp else "qemu64"), "-m", "256M"]
+        "-cpu", os.environ.get("AETHER_QEMU_CPU", "EPYC-v4" if tcp or tcp_pmtu or dns or random_test or http or dhcp or ipv4_udp else "qemu64"), "-m", "256M"]
     if firmware == "uefi":
         code = Path(os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
         vars_source = Path(os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd"))

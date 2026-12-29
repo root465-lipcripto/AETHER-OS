@@ -104,7 +104,8 @@ static uint32_t search_generation(const struct aether_router_state *routers,
 }
 
 static void router_query(const struct aether_router_state *state, const struct aether_slaac *slaac,
-                         const struct aether_dhcp6_client *dhcp, const uint8_t *query,
+                         const struct aether_dhcp6_client *dhcp,
+                         const struct aether_dhcp4_client *dhcp4, const uint8_t *query,
                          struct aether_router_result *reply, uint64_t now) {
     *reply = (struct aether_router_result){.operation = AETHER_ROUTER_RESULT,
                                             .status = AETHER_ROUTER_INVALID};
@@ -153,6 +154,11 @@ static void router_query(const struct aether_router_state *state, const struct a
             for (unsigned i = 0; i < 16; ++i) reply->address[i] = dhcp->config.dns[slot][i];
             put32(reply->valid_seconds, UINT32_MAX);
         }
+    } else if (query[1] == AETHER_ROUTER_KIND_DNS4 && index < AETHER_ROUTER_DNS4_COUNT) {
+        reply->status = dhcp4_has_lease(dhcp4) && index < dhcp4->config.dns_count
+            ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
+        if (reply->status == AETHER_ROUTER_OK)
+            for (unsigned i = 0; i < 4; ++i) reply->address[i] = dhcp4->config.dns[index][i];
     } else if (query[1] == AETHER_ROUTER_KIND_PREFIX && index < AETHER_PREFIX_COUNT) {
         const struct aether_prefix_entry *p = &state->prefixes[index];
         reply->status = p->on_link || p->autonomous ? AETHER_ROUTER_OK : AETHER_ROUTER_EMPTY;
@@ -593,7 +599,7 @@ int aether_main(void) {
                         now, response.route.source, response.route.next_hop);
                     response_size = sizeof(response.route);
                 } else if (received == sizeof(struct aether_router_query) && message[0] == AETHER_ROUTER_QUERY) {
-                    router_query(&routers, &slaac, &dhcp, message, &response.router, now);
+                    router_query(&routers, &slaac, &dhcp, &dhcp4, message, &response.router, now);
                     response_size = sizeof(response.router);
                 } else if ((!resolve && !confirm) || !aether_ipv6_on_link(&routers, request.address, now)) {
                     response.neighbor.status = AETHER_NEIGHBOR_INVALID;

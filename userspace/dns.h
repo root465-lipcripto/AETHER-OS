@@ -41,8 +41,8 @@ enum aether_dns_status aether_dns_resolve_aaaa_ipv4(uint64_t service, const uint
 enum aether_dns_status aether_dns_resolve_aaaa_with_tcp(uint64_t service, const uint8_t server[16],
     uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
-/* Tries the currently advertised RDNSS servers in order. The timeout applies
-   to each server. The caller still supplies an unused port and transaction ID. */
+/* Tries advertised RDNSS servers, then DHCPv4 DNS servers. The timeout applies
+   to each server. The caller supplies an unused port and transaction ID. */
 enum aether_dns_status aether_dns_resolve_aaaa_auto(uint64_t service, uint16_t local_port,
     uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);

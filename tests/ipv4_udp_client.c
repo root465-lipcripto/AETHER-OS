@@ -43,12 +43,10 @@ int aether_main(void) {
             while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) < settle)
                 (void)aether_call0(AETHER_SYS_YIELD);
             if (aether_udp4_close(&socket) != AETHER_UDP_OK) return 1;
-            static const uint8_t dns_server[4] = {192, 0, 2, 53};
             struct aether_dns_answers answers;
             struct aether_dns_stats stats;
-            enum aether_dns_status dns_status = aether_dns_resolve_aaaa_ipv4(
-                service, dns_server, 40001, 0x1234, "example.test", 500,
-                &answers, &stats);
+            enum aether_dns_status dns_status = aether_dns_resolve_aaaa_system(
+                service, "example.test", 500, &answers, &stats);
             static const uint8_t expected[16] = {
                 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0,
                 0, 0, 0, 0, 0, 0, 0, 0x42
