@@ -409,7 +409,10 @@ arguments and input/output redirection paths now expand session variables within
 their parsed words; expanded values cannot introduce new pipeline operators.
 Host tests cover missing names, embedded operator characters and size limits.
 The BIOS desktop test exercises variable-based append redirection and a variable
-input path through a running pipeline. Script control flow remains open.
+input path through a running pipeline. AFS scripts now support nested `if`,
+`else`, and `fi` blocks using `defined`, `==`, and `!=` conditions; execution in
+inactive branches is skipped. Looping and command exit-status conditions remain
+open.
 
 ## 2026-12-29 — Window terminal caret blink
 

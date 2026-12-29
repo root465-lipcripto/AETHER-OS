@@ -3,6 +3,7 @@
 #include "terminal_core.h"
 #include "terminal_env.h"
 #include "terminal_job.h"
+#include "terminal_script.h"
 
 #define BG 0xff101923u
 #define BAR 0xff1b2b3au
@@ -178,6 +179,36 @@ static bool path_for(const char *s, char *path) {
     output("Invalid path.\n"); return false;
 }
 static void execute(void);
+static int run_script_line(char *line, struct terminal_script_state *script) {
+    unsigned start = 0;
+    while (line[start] == ' ' || line[start] == '\t') ++start;
+    if (!line[start] || line[start] == '#') return 0;
+    char probe[TERMINAL_INPUT_MAX + 1u];
+    copy(probe, line + start);
+    enum terminal_script_line_result decision =
+        terminal_script_step(script, &environment, probe);
+    if (decision == TERMINAL_SCRIPT_ERROR) {
+        output("Script control syntax error.\n");
+        return -1;
+    }
+    if (decision != TERMINAL_SCRIPT_COMMAND) return 0;
+    copy(input, line + start);
+    execute();
+    if (child && child != UINT64_MAX) {
+        output("Scripts cannot leave an asynchronous command running.\n");
+        (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
+        (void)aether_call1(AETHER_SYS_TASK_WAIT, child);
+        child = 0;
+        return -1;
+    }
+    if (terminal_job_active()) {
+        output("Scripts cannot leave an asynchronous command running.\n");
+        terminal_job_cancel();
+        return -1;
+    }
+    return child == UINT64_MAX ? 1 : 0;
+}
+
 static bool source_script(const char *name) {
     if (script_depth == 4u) { output("Script nesting limit reached.\n"); return false; }
     char path[AETHER_AFS_PATH_MAX + 1u];
@@ -185,6 +216,7 @@ static bool source_script(const char *name) {
     char saved[TERMINAL_INPUT_MAX + 1u]; copy(saved, input);
     char chunk[256], line[TERMINAL_INPUT_MAX + 1u];
     unsigned used = 0; uint64_t offset = 0; bool ok = true, ended = false;
+    struct terminal_script_state script = {.active = true};
     ++script_depth;
     while (!ended) {
         int64_t n = aether_syscall6(AETHER_SYS_AFS_PATH_READ, (uintptr_t)path, length(path),
@@ -197,22 +229,9 @@ static bool source_script(const char *name) {
             if (c == '\n' || c == '\r') {
                 if (!used) continue;
                 line[used] = 0;
-                unsigned start = 0; while (line[start] == ' ' || line[start] == '\t') ++start;
-                if (line[start] && line[start] != '#') {
-                    copy(input, line + start); execute();
-                    if (child && child != UINT64_MAX) {
-                        output("Scripts cannot leave an asynchronous command running.\n");
-                        (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
-                        (void)aether_call1(AETHER_SYS_TASK_WAIT, child);
-                        child = 0; ok = false; ended = true; break;
-                    }
-                    if (terminal_job_active()) {
-                        output("Scripts cannot leave an asynchronous command running.\n");
-                        terminal_job_cancel();
-                        ok = false; ended = true; break;
-                    }
-                    if (child == UINT64_MAX) { ended = true; break; }
-                }
+                int action = run_script_line(line, &script);
+                if (action < 0) { ok = false; ended = true; break; }
+                if (action > 0) { ended = true; break; }
                 used = 0;
             } else {
                 if (used == TERMINAL_INPUT_MAX) {
@@ -225,19 +244,11 @@ static bool source_script(const char *name) {
     }
     if (used && ok && child != UINT64_MAX) {
         line[used] = 0;
-        unsigned start = 0; while (line[start] == ' ' || line[start] == '\t') ++start;
-        if (line[start] && line[start] != '#') {
-            copy(input, line + start); execute();
-            if (child && child != UINT64_MAX) {
-                output("Scripts cannot leave an asynchronous command running.\n");
-                (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
-                (void)aether_call1(AETHER_SYS_TASK_WAIT, child);
-                child = 0; ok = false;
-            } else if (terminal_job_active()) {
-                output("Scripts cannot leave an asynchronous command running.\n");
-                terminal_job_cancel(); ok = false;
-            }
-        }
+        if (run_script_line(line, &script) < 0) ok = false;
+    }
+    if (ok && child != UINT64_MAX && !terminal_script_complete(&script)) {
+        output("Script is missing fi.\n");
+        ok = false;
     }
     --script_depth;
     if (child != UINT64_MAX) copy(input, saved);

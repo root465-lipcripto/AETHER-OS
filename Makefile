@@ -53,7 +53,7 @@ virtio-pci-net-qemu-test:
 desktop-image-qemu-test: desktop-image
 	python3 scripts/test-desktop-image-qemu.py
 
-test: launcher-test arcade-test terminal-pipeline-test terminal-env-test task-input-test terminal-test boot-state-test update-test build cpu-test acpi-test ioapic-test xhci-test keyboard-hid-test afs-test aex-test editor-test desktop-test html-test crypto-test slaac-iid-test x509-test tls-client-test service-config-test ipc-queue-test net-packet-test ipv4-arp-test ipv4-acd-test ipv4-route-test ipv4-neighbor-test ipv4-udp-endpoint-test ipv4-udp-socket-test ipv4-udp-test dhcp4-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-reassembly-test ipv6-tcp-test tcp-stream-test tcp-service-test udp-endpoint-test dhcp6-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
+test: launcher-test arcade-test terminal-pipeline-test terminal-env-test terminal-script-test task-input-test terminal-test boot-state-test update-test build cpu-test acpi-test ioapic-test xhci-test keyboard-hid-test afs-test aex-test editor-test desktop-test html-test crypto-test slaac-iid-test x509-test tls-client-test service-config-test ipc-queue-test net-packet-test ipv4-arp-test ipv4-acd-test ipv4-route-test ipv4-neighbor-test ipv4-udp-endpoint-test ipv4-udp-socket-test ipv4-udp-test dhcp4-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test ipv6-route-test ipv6-udp-test ipv6-reassembly-test ipv6-tcp-test tcp-stream-test tcp-service-test udp-endpoint-test dhcp6-test dns-test dns-cache-test http-test random-test siphash-test rtc-test
 	python3 scripts/check-bios-image.py
 	$(CC) -std=c11 -Wall -Wextra -Werror -Ikernel kernel/framebuffer.c kernel/compositor.c tests/test_framebuffer.c -o build/test-framebuffer
 	./build/test-framebuffer
@@ -628,6 +628,12 @@ terminal-env-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace tests/test_terminal_env.c -o build/test-terminal-env
 	./build/test-terminal-env
+
+.PHONY: terminal-script-test
+terminal-script-test:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iuserspace tests/test_terminal_script.c -o build/test-terminal-script
+	./build/test-terminal-script
 
 .PHONY: task-input-test
 task-input-test:

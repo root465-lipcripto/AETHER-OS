@@ -1119,3 +1119,15 @@ passed through the interactive terminal sequence, including `>> $destination`
 and `cat $destination | run stream $operation`. The test exercises the actual
 BIOS system-disk path in QEMU; UEFI was not tested in this environment because
 OVMF firmware files are absent.
+
+## 2026-12-29 — AFS script conditional blocks
+
+The AFS script runner now handles nested `if`, `else`, and `fi` blocks, with a
+maximum depth of four. Conditions support `defined NAME`, `$VALUE == TEXT`, and
+`$VALUE != TEXT`, using the terminal's current variable table. Commands in
+inactive branches are skipped, and malformed block structure or a missing `fi`
+fails the script. Host tests cover condition results, nested state, skipped
+commands, duplicate `else`, unmatched `fi`, and malformed conditions. The
+rebuilt GPT system disk passed the full interactive desktop test under BIOS
+QEMU; its AFS demo script created the branch-selected directory and completed.
+UEFI and physical firmware remain unverified for this change.

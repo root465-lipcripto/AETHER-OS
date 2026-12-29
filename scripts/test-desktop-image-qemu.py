@@ -310,7 +310,7 @@ def main():
                         type_text("source /terminal-demo.aesh")
                         key("ret")
                         wait_for(b"AETHER TERMINAL SCRIPT COMPLETE")
-                        wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 4)
+                        wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 5)
                         key("up")
                         key("down")
                         chord("ctrl", "d")

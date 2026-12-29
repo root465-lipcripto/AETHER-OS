@@ -6,3 +6,13 @@ cd script-created
 mkdir nested
 echo $MESSAGE
 unset MESSAGE
+set MODE demo
+set RESULT no
+if $MODE == demo
+set RESULT yes
+else
+mkdir wrong-branch
+fi
+if defined RESULT
+mkdir conditional-created
+fi
