@@ -5,6 +5,15 @@ loading it. It supports a confirmed slot and a trial slot with three attempts.
 The default development loader and BIOS images retain their existing behavior.
 This feature does not enable UEFI Secure Boot on the machine.
 
+The firmware loader-signature gate has a separate QEMU test. It creates an
+ephemeral X.509 certificate, adds its public certificate to a disposable OVMF
+`db`, enables Secure Boot, signs a copy of `BOOTX64.EFI`, and boots two
+separate copies of the same ESP. OVMF must start the signed copy and report
+`Access Denied` for the unsigned copy. The key and modified variable stores
+are test-only and are removed when the test exits. This verifies firmware
+image enforcement in OVMF; it does not sign release images, provision a
+physical machine, or establish physical-firmware compatibility.
+
 ## Boot sequence
 
 The loader reads `AETHER/BOOT0.CTL` and `AETHER/BOOT1.CTL` from its own
@@ -137,3 +146,12 @@ confirmation, attempt exhaustion, corrupt and malformed signed packages,
 recovery from a damaged confirmed slot using a valid trial, and damaged
 records. Test private keys are held in memory and are not installed in the
 image.
+
+`make firmware-secureboot-qemu-test` separately checks OVMF enforcement of
+the EFI loader's Authenticode signature. It needs QEMU with Secure Boot OVMF
+code and variable templates, OpenSSL, `mtools`, `sbsigntools`, and
+`virt-fw-vars`. Set `AETHER_QEMU`, `AETHER_OVMF_SECURE_CODE`,
+`AETHER_OVMF_SECURE_VARS`, `AETHER_SBSIGN`, `AETHER_SBVERIFY`, and
+`AETHER_VIRT_FW_VARS` when tools are outside `PATH` or OVMF is outside its
+standard location. Python dependencies for `virt-fw-vars` can be supplied
+through `PYTHONPATH`.

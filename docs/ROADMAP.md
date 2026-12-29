@@ -328,8 +328,8 @@ trial attempts before handoff and returns to the confirmed slot on failure
 or exhaustion. Host tooling stages and manually confirms a trial. OVMF
 tests cover read-only media, corrupt packages, damaged records and fallback.
 
-Signed BIOS loading, protected rollback state and firmware authentication of
-the loader remain open.
+Signed BIOS loading and protected rollback state remain open. Physical
+firmware authentication remains unverified.
 See [Signed UEFI boot slots](BOOT_SLOTS.md).
 
 ## 2026-12-28 — Automatic signed-trial health acknowledgement
@@ -344,6 +344,16 @@ fit the current 0–512 GiB identity map; unavailable or failed variable writes
 leave the trial subject to its regular attempt limit and fallback. The record
 and disk state do not provide authenticated anti-rollback against a malicious
 kernel or firmware.
+
+## 2026-12-28 — UEFI Secure Boot loader enforcement
+
+The OVMF/QEMU test now verifies firmware enforcement at the EFI application
+boundary. It adds an ephemeral certificate to a disposable Secure Boot `db`,
+signs a copy of the AETHER EFI loader, and boots both signed and unsigned
+copies. OVMF accepted the signed loader through to AETHER and rejected the
+unsigned loader with `Access Denied`. This proves the QEMU firmware path with
+an explicitly enrolled test key; release signing and key lifecycle, physical
+firmware enrollment, and physical AMD boot remain open.
 
 The UEFI loader now allows a valid signed trial to recover from a damaged
 confirmed package after persisting the reduced attempt count. On 2026-12-27,

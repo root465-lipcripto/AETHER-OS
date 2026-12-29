@@ -575,7 +575,7 @@ update-test:
 update-qemu-test: uefi-build update-test
 	python3 scripts/test-update-qemu.py
 
-.PHONY: boot-state-test secure-uefi-test
+.PHONY: boot-state-test secure-uefi-test firmware-secureboot-qemu-test
 boot-state-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared boot/boot_state.c userspace/sha256.c -o build/libaether-boot-state.so
@@ -584,6 +584,9 @@ boot-state-test:
 
 secure-uefi-test: boot-state-test
 	python3 scripts/test-secure-uefi.py
+
+firmware-secureboot-qemu-test: uefi-build
+	python3 scripts/test-firmware-secureboot-qemu.py
 
 .PHONY: terminal-test
 terminal-test:
