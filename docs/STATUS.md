@@ -13,6 +13,16 @@ passed. The AFS mount test exercised BIOS QEMU; the complete desktop regression
 passed under OVMF with the emulated EPYC-v4 profile. No physical AMD storage or
 filesystem test has been performed.
 
+## 2026-12-29 — Full host regression after storage changes
+
+The complete `make test` target exited successfully after the AFS capacity,
+task-right and Settings changes. Coverage included the BIOS image build,
+launcher state, shell and arcade logic, AFS/AEX validation, desktop assets,
+HTML/browser parsing, cryptography, CPU/ACPI/interrupt and USB HID logic,
+network protocol units, GPT, framebuffer composition and user-memory handling.
+These host tests complement the firmware-specific QEMU checks above; they do
+not establish physical AMD hardware behavior.
+
 ## 2026-12-29 — Least-privilege storage panel in Settings
 
 Added the global `AFS_SPACE` task right, separate from file reads. Settings
