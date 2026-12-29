@@ -43,6 +43,14 @@ framebuffer history region changed on PageUp and changed again on PageDown,
 then the rest of the desktop launch and window-control checks passed. No
 physical mouse was tested.
 
+## 2026-12-29 — IPv4 UDP/ARP integration rerun
+
+`make ipv4-udp-qemu-test` passed with the current QEMU 11.1.4 EPYC-v4 model
+under both BIOS and UEFI. The guest acquired a DHCPv4 lease, resolved the peer
+with ARP, then sent and received a UDP IPv4 datagram through the Ring 3 network
+service. `NETWORKING.md` now describes the ARP and UDP codecs as integrated
+with `ipv6-control`; VLAN-tagged Ethernet remains unsupported.
+
 ## 2026-12-29 — BIOS and UEFI system-disk regression
 
 The GPT system-disk tests now copy sparse GPT and ESP fixtures by allocated
