@@ -8,10 +8,17 @@ struct aether_afs_file {
     uint32_t inode_id;
     uint64_t size;
 };
+struct aether_afs_space_info {
+    uint64_t total_blocks;
+    uint64_t free_blocks;
+    uint32_t block_size;
+    uint32_t reserved;
+};
 
 bool aether_afs_mount(void);
 bool aether_afs_is_mounted(void);
 uint64_t aether_afs_block_count(void);
+bool aether_afs_get_space(struct aether_afs_space_info *info);
 bool aether_afs_file_lookup(const char *name, struct aether_afs_file *file_out);
 int aether_afs_path_lookup(const char *path, struct aether_afs_file *file_out);
 int aether_afs_path_list(const char *path, char *buffer, uint32_t capacity, uint32_t *bytes_out);

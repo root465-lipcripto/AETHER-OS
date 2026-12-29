@@ -2,6 +2,17 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — AFS space accounting and terminal `df`
+
+Added a read-authorized `AFS_SPACE` syscall that returns total and free 4 KiB
+blocks, plus the terminal `df` command. Host metadata-cache tests check the
+snapshot before and after writes and deletions and after remount; the ring-3
+AFS test checks the result layout and invalid-pointer rejection. `make afs-test`,
+`make afs-mount-test`, `make terminal-test`, and `make desktop-image-qemu-test`
+passed. The AFS mount test exercised BIOS QEMU; the complete desktop regression
+passed under OVMF with the emulated EPYC-v4 profile. No physical AMD storage or
+filesystem test has been performed.
+
 ## 2026-12-29 — Ordered-list rendering in AETHER Web
 
 The browser's bounded HTML layout now renders decimal markers for direct

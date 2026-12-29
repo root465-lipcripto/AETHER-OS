@@ -1570,6 +1570,24 @@ static bool bitmap_block_allocated(uint64_t block) {
     return (allocation_bitmap[block >> 3] & (1u << (block & 7u))) != 0;
 }
 
+bool aether_afs_get_space(struct aether_afs_space_info *info) {
+    if (!mounted || !info || !mounted_blocks) return false;
+    uint64_t allocated = 0;
+    uint64_t bitmap_bytes = (mounted_blocks + 7u) / 8u;
+    for (uint64_t i = 0; i < bitmap_bytes; ++i) {
+        uint8_t bits = allocation_bitmap[i];
+        if (i + 1u == bitmap_bytes && (mounted_blocks & 7u))
+            bits &= (uint8_t)((1u << (mounted_blocks & 7u)) - 1u);
+        while (bits) { allocated += bits & 1u; bits >>= 1; }
+    }
+    *info = (struct aether_afs_space_info){
+        .total_blocks = mounted_blocks,
+        .free_blocks = mounted_blocks - allocated,
+        .block_size = AFS_BLOCK_SIZE
+    };
+    return true;
+}
+
 static bool load_file_inode(uint32_t inode_id, uint64_t *size_out,
                             uint64_t *extent_start_out, uint64_t *extent_blocks_out) {
     if (!mounted || inode_id < 2 || inode_id > mounted_inode_count ||

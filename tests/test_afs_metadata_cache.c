@@ -52,6 +52,11 @@ int main(int argc, char **argv) {
     assert(size > 0 && size % 512 == 0);
     sectors = (uint64_t)size / 512;
     assert(aether_afs_mount());
+    struct aether_afs_space_info space;
+    assert(aether_afs_get_space(&space));
+    assert(space.total_blocks == aether_afs_block_count() && space.free_blocks < space.total_blocks &&
+           space.block_size == 4096 && space.reserved == 0);
+    uint64_t initial_free = space.free_blocks;
     uint64_t before = reads;
     char listing[4096];
     uint32_t length;
@@ -83,6 +88,7 @@ int main(int argc, char **argv) {
     assert(aether_afs_file_write("file35", "first", 5));
     assert(aether_afs_file_write("file34", "second", 6));
     assert(aether_afs_file_write("newfile", "third", 5));
+    assert(aether_afs_get_space(&space) && space.free_blocks < initial_free);
     assert(reads == before && writes > 0);
     check_file("file35", "first");
     check_file("file34", "second");
@@ -109,6 +115,7 @@ int main(int argc, char **argv) {
     assert(aether_afs_file_delete("file35") == 0); /* second inode-table block */
     assert(aether_afs_file_delete("file00") == 0); /* empty, first directory entry */
     assert(aether_afs_file_delete("renamed-file") == 0); /* last entry */
+    assert(aether_afs_get_space(&space) && space.free_blocks > initial_free - 3u);
     assert(!aether_afs_file_lookup("file35", &missing));
     assert(aether_afs_file_write("reused", "again", 5));
     assert(aether_afs_file_lookup("reused", &replacement));
@@ -120,7 +127,7 @@ int main(int argc, char **argv) {
     check_file("file34", "second");
     check_file("reused", "again");
     fail_read = 1;
-    assert(!aether_afs_mount() && !aether_afs_is_mounted());
+    assert(!aether_afs_mount() && !aether_afs_is_mounted() && !aether_afs_get_space(&space));
     fail_read = 0;
     assert(aether_afs_mount());
     check_file("reused", "again");

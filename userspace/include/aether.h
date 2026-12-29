@@ -29,6 +29,14 @@ struct aether_task_child_info {
 };
 _Static_assert(sizeof(struct aether_task_child_info) == 24u,
                "task child information ABI size");
+struct aether_afs_space_info {
+    uint64_t total_blocks;
+    uint64_t free_blocks;
+    uint32_t block_size;
+    uint32_t reserved;
+};
+_Static_assert(sizeof(struct aether_afs_space_info) == 24u,
+               "AFS space information ABI size");
 #define AETHER_SYS_TASK_CREATE_WITH_RIGHTS 13u
 #define AETHER_SYS_TASK_CREATE_WITH_CAPS 14u
 #define AETHER_SYS_TASK_TERMINATE 15u
@@ -83,6 +91,7 @@ _Static_assert(sizeof(struct aether_task_child_info) == 24u,
 #define AETHER_SYS_TASK_STREAM_READ 60u
 #define AETHER_SYS_TASK_REVOKE_RIGHTS 61u
 #define AETHER_SYS_TASK_CHILDREN 63u
+#define AETHER_SYS_AFS_SPACE 64u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u

@@ -71,6 +71,11 @@ static void put(char c) {
     line->text[line->length] = 0;
 }
 static void output(const char *s) { while (*s) put(*s++); }
+static void output_u64(uint64_t value) {
+    char digits[20]; unsigned count = 0;
+    do { digits[count++] = (char)('0' + value % 10u); value /= 10u; } while (value);
+    while (count) put(digits[--count]);
+}
 static void clear_screen(void) {
     first = 0; count = 1; scroll = 0;
     lines[0].length = 0; lines[0].text[0] = 0;
@@ -301,7 +306,7 @@ static void execute(void) {
     for (int i = 0; i < argc; ++i) words[i] = expanded_words[i];
     const char *cmd = words[0];
     if (equal(cmd, "help")) {
-        output("help  version  pwd  cd [PATH]  ls [PATH]\n"
+        output("help  version  pwd  df  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
                "echo [TEXT]  set NAME VALUE  unset NAME  env  source PATH\n"
                "clear  run NAME [ARGS]  exit\n"
@@ -311,6 +316,20 @@ static void execute(void) {
     }
     if (equal(cmd, "version")) { output("AETHER OS x86_64\n"); return; }
     if (equal(cmd, "pwd")) { output(cwd); put('\n'); return; }
+    if (equal(cmd, "df")) {
+        if (argc != 1) { output("Usage: df\n"); return; }
+        struct aether_afs_space_info space;
+        int64_t result = aether_call1(AETHER_SYS_AFS_SPACE, (uintptr_t)&space);
+        if (result < 0) { error_code(result); return; }
+        if (result != 0 || space.free_blocks > space.total_blocks || !space.block_size) {
+            output("Filesystem information invalid.\n"); return;
+        }
+        output("Filesystem 4K-blocks Used Available\nAFS ");
+        output_u64(space.total_blocks); put(' ');
+        output_u64(space.total_blocks - space.free_blocks); put(' ');
+        output_u64(space.free_blocks); output(" blocks\n");
+        return;
+    }
     if (equal(cmd, "clear")) { clear_screen(); return; }
     if (equal(cmd, "echo")) {
         for (int i = 1; i < argc; ++i) { if (i > 1) put(' '); output(words[i]); }

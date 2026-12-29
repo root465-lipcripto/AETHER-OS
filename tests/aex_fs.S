@@ -12,6 +12,28 @@ _start:
     cmpq $5000, %rax
     jne .Lfs_fail_1
 
+    /* AFS_SPACE returns a checked 4 KiB block snapshot for read-capable tasks. */
+    movq $64, %rax
+    movabsq $0x0000000100052729, %rdi
+    int $0x80
+    testq %rax, %rax
+    jne .Lfs_fail_10
+    movabsq $0x0000000100052729, %rdi
+    movq 0(%rdi), %rax
+    testq %rax, %rax
+    jz .Lfs_fail_10
+    cmpq 8(%rdi), %rax
+    jbe .Lfs_fail_10
+    cmpl $4096, 16(%rdi)
+    jne .Lfs_fail_10
+    cmpl $0, 20(%rdi)
+    jne .Lfs_fail_10
+    movq $64, %rax
+    movabsq $0x0000008000000000, %rdi
+    int $0x80
+    cmpq $-14, %rax
+    jne .Lfs_fail_11
+
     movq $7, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
@@ -134,6 +156,12 @@ _start:
     jmp .Lexit_fail
 .Lfs_fail_9:
     movq $274, %rdi
+    jmp .Lexit_fail
+.Lfs_fail_10:
+    movq $275, %rdi
+    jmp .Lexit_fail
+.Lfs_fail_11:
+    movq $276, %rdi
 .Lexit_fail:
     movq $5, %rax
     int $0x80
@@ -145,3 +173,4 @@ _start:
 .space 5000
 .ascii "missing"
 .ascii "bad/name"
+.space 24
