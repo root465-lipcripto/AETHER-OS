@@ -20,7 +20,7 @@
 #define AETHER_TASK_STATUS_BLOCKED 3u
 #define AETHER_TASK_STATUS_EXITED 4u
 #define AETHER_TASK_CHILDREN_MAX 4u
-#define AETHER_TASK_SYSTEM_MAX 12u
+#define AETHER_TASK_SYSTEM_MAX 10u
 
 struct aether_task_child_info {
     uint64_t handle;

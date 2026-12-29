@@ -28,6 +28,8 @@
 #define TASK_CHILD_COUNT_MAX 4u
 _Static_assert(TASK_CHILD_COUNT_MAX == AETHER_TASK_CHILDREN_MAX,
                "task-child enumeration quota must match task limits");
+_Static_assert(AETHER_TASK_SYSTEM_MAX == TASK_COUNT - 2u,
+               "system task snapshot capacity must match AEX task slots");
 #define TASK_IPC_SEND_CAPS_MAX 4u
 #define TASK_KERNEL_STACK_SIZE 8192u
 #define TASK_CODE_PAGES_MAX (AETHER_AEX_MAX_CODE / AETHER_VM_PAGE_SIZE)
