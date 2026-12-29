@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe a QEMU xHCI PCI controller without starting or reconfiguring it."""
+"""Probe xHCI capabilities and read root-port status without reconfiguration."""
 import os
 from pathlib import Path
 import re
@@ -57,10 +57,18 @@ def run(firmware: str, work: Path) -> None:
                             f"length={int(length)} output={output[-1200:]!r}")
                     assert (int(base, 16) >= 0x100000000) == (firmware == "UEFI")
                     assert b"id=1b36:000d class=0c:03" in output
+                    summary = re.search(rb"AETHER XHCI PORT SUMMARY connected=(\d+)\r?\n", output)
+                    if not summary:
+                        continue
+                    if int(summary.group(1)) < 1:
+                        raise AssertionError(
+                            f"{firmware}: expected attached USB devices on a root port; "
+                            f"output={output[-1800:]!r}")
                     assert b"AETHER OS BOOT OK" in output
                     print(f"{firmware}: xHCI v{version.decode()} slots={int(slots)} "
                           f"ports={int(ports)} interrupters={int(interrupters)} "
-                          f"BAR={base.decode()} bytes={int(length)}")
+                          f"BAR={base.decode()} bytes={int(length)} "
+                          f"connected-root-ports={int(summary.group(1))}")
                     return
                 if b"; controller left untouched" in output:
                     break

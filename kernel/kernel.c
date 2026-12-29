@@ -188,6 +188,25 @@ static void report_xhci_controller(void) {
         serial_puts(" bar="); serial_put_hex_u64(xhci.bar_base);
         serial_puts(" length="); serial_put_u64(xhci.bar_length);
         serial_puts("\n");
+        uint32_t connected = 0;
+        for (uint16_t port = 1; port <= xhci.max_ports; ++port) {
+            struct aether_xhci_port_status status;
+            const volatile uint8_t *bar = (const volatile uint8_t *)xhci.mapped_address;
+            if (!aether_xhci_read_port(bar, xhci.bar_length, &xhci,
+                                       (uint8_t)port, &status)) {
+                serial_puts("AETHER XHCI PORT READ FAILED\n");
+                break;
+            }
+            if (!status.connected) continue;
+            ++connected;
+            serial_puts("AETHER XHCI PORT port="); serial_put_u64(port);
+            serial_puts(" connected=1 enabled="); serial_put_u64(status.enabled);
+            serial_puts(" speed="); serial_put_u64(status.speed);
+            serial_puts(" overcurrent="); serial_put_u64(status.overcurrent);
+            serial_puts("\n");
+        }
+        serial_puts("AETHER XHCI PORT SUMMARY connected=");
+        serial_put_u64(connected); serial_puts("\n");
     } else if (result == AETHER_XHCI_INVALID) {
         serial_puts("AETHER XHCI CAPABILITIES INVALID bar=");
         serial_put_hex_u64(xhci.bar_base);

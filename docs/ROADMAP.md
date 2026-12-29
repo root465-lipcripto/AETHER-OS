@@ -112,6 +112,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Expand contiguous VirtIO block DMA transfers to 32 sectors; verify zero-length and over-limit rejection, 32-sector read/write/read-back and host-visible persistence for legacy and modern interfaces, with BIOS/UEFI reset-recovery coverage across legacy, transitional and modern devices.
 - [x] Inventory an actual AMD development host and document its available NVMe, USB, networking, audio, and graphics devices before selecting driver targets. See [Hardware testing](HARDWARE_TESTING.md); native device support remains open.
 - [x] Discover PCI xHCI controllers and validate capability-register offsets and BAR bounds without starting the controller; verify the QEMU controller through BIOS and UEFI, including a UEFI BAR above 4 GiB.
+- [x] Read xHCI root-port status without mutating controller state; verify attached USB keyboard/mouse ports through BIOS and UEFI QEMU and cover malformed BAR/port bounds in host tests.
 - [ ] Initialize xHCI transfer/event rings, enumerate USB HID keyboard and mouse endpoints, and route validated input through the existing foreground window path.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 

@@ -220,6 +220,16 @@ parsing only: AETHER does not yet reset/start xHCI, enumerate USB devices or
 receive USB HID input. The next hardware step remains transfer-ring setup and
 HID enumeration; physical AMD USB behavior is untested.
 
+## 2026-12-29 — Read-only xHCI root-port inventory
+
+Startup now reads each xHCI root-port status register after bounded BAR and
+port-array validation. It reports attached ports, enable state, speed code and
+overcurrent state without writing PortSC or enabling bus mastering. Host tests
+cover status decoding and invalid/truncated port access. BIOS and UEFI QEMU
+acceptance attaches a USB keyboard and mouse and requires at least one
+connected root port; this still does not validate HID reports or physical USB
+hardware. Verification: `make xhci-test` and `make xhci-qemu-test`.
+
 ## 2026-12-16 — Router-advertised DNS
 
 The IPv6 control service maintains an ordered list of up to eight RDNSS

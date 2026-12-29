@@ -16,7 +16,15 @@ struct aether_xhci_capabilities {
     uint8_t max_slots, max_ports;
     uint16_t max_interrupters;
     uint32_t operational_offset, runtime_offset, doorbell_offset;
+    uint32_t ports_offset;
     uint64_t bar_base, bar_length;
+    uintptr_t mapped_address;
+};
+
+struct aether_xhci_port_status {
+    uint32_t raw;
+    uint8_t speed;
+    bool connected, enabled, overcurrent;
 };
 
 /* Parse read-only xHCI capability registers from a bounded mapped BAR. */
@@ -26,5 +34,10 @@ bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
 /* Locate the first PCI xHCI controller and inspect its capability registers. */
 enum aether_xhci_probe_result aether_xhci_probe(
     struct aether_xhci_capabilities *out);
+
+/* Read one root-port status register (one-based), without acknowledging changes. */
+bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,
+                           const struct aether_xhci_capabilities *caps,
+                           uint8_t port, struct aether_xhci_port_status *out);
 
 #endif

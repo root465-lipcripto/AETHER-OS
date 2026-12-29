@@ -30,6 +30,8 @@ bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
     uint64_t operational_end = (uint64_t)cap_length + 0x20u;
     uint64_t runtime_end = (uint64_t)runtime + 0x40u;
     uint64_t doorbell_end = (uint64_t)doorbell + doorbell_bytes;
+    uint64_t ports_offset = (uint64_t)cap_length + 0x400u;
+    uint64_t ports_bytes = (uint64_t)max_ports * 0x10u;
 
     *out = (struct aether_xhci_capabilities) {
         .version = version,
@@ -39,6 +41,7 @@ bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
         .operational_offset = cap_length,
         .runtime_offset = runtime,
         .doorbell_offset = doorbell,
+        .ports_offset = (uint32_t)ports_offset,
     };
 
     if (cap_length < 0x20u || (cap_length & 3u) || version < 0x0095u ||
@@ -46,8 +49,29 @@ bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
         !range(length, cap_length, 0x20u) ||
         doorbell < operational_end || !range(length, doorbell, doorbell_bytes) ||
         runtime < operational_end || !range(length, runtime, 0x40u) ||
+        ports_offset > UINT32_MAX || !range(length, ports_offset, ports_bytes) ||
+        (doorbell < ports_offset + ports_bytes && ports_offset < doorbell_end) ||
+        (runtime < ports_offset + ports_bytes && ports_offset < runtime_end) ||
         (doorbell < runtime_end && runtime < doorbell_end)) return false;
 
+    return true;
+}
+
+bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,
+                           const struct aether_xhci_capabilities *caps,
+                           uint8_t port, struct aether_xhci_port_status *out) {
+    if (!bar || !caps || !out || port == 0 || port > caps->max_ports ||
+        ((uintptr_t)bar & 3u)) return false;
+    uint64_t offset = (uint64_t)caps->ports_offset + ((uint64_t)port - 1u) * 0x10u;
+    if (!range(length, offset, sizeof(uint32_t))) return false;
+    uint32_t value = *(const volatile uint32_t *)(const void *)(bar + offset);
+    *out = (struct aether_xhci_port_status) {
+        .raw = value,
+        .connected = (value & 1u) != 0,
+        .enabled = (value & 2u) != 0,
+        .overcurrent = (value & 8u) != 0,
+        .speed = (uint8_t)((value >> 10) & 0x0fu),
+    };
     return true;
 }
 
@@ -82,6 +106,7 @@ enum aether_xhci_probe_result aether_xhci_probe(
         }
         out->bar_base = base;
         out->bar_length = length;
+        out->mapped_address = mapped;
         return AETHER_XHCI_FOUND;
     }
     return AETHER_XHCI_ABSENT;
