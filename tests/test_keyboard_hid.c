@@ -44,6 +44,16 @@ int main(void) {
     assert(!aether_keyboard_handle_hid_report(0, report, sizeof(report)));
     assert(!aether_keyboard_try_read_byte(0, &report[0]));
 
-    puts("HID boot keyboard translation, modifiers, de-duplication and rollover passed");
+    /* Both PS/2 Shift keys remain active until their own break code arrives. */
+    assert(!aether_keyboard_handle_scancode(0, 0x2au)); /* Left Shift down. */
+    assert(!aether_keyboard_handle_scancode(0, 0x36u)); /* Right Shift down. */
+    assert(!aether_keyboard_handle_scancode(0, 0xaau)); /* Left Shift up. */
+    assert(aether_keyboard_handle_scancode(0, 0x1eu));
+    assert(read_key() == 'A');
+    assert(!aether_keyboard_handle_scancode(0, 0xb6u)); /* Right Shift up. */
+    assert(aether_keyboard_handle_scancode(0, 0x1eu));
+    assert(read_key() == 'a');
+
+    puts("HID and PS/2 keyboard translation, modifier state and rollover passed");
     return 0;
 }

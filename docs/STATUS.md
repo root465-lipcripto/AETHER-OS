@@ -2,6 +2,16 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — Independent PS/2 Shift tracking
+
+The PS/2 set-1 decoder now tracks left and right Shift separately, so
+releasing one key does not cancel the other while it remains held. The host
+keyboard test feeds both make/break sequences directly and verifies uppercase
+then lowercase output at the correct points. `make keyboard-hid-test` passed;
+`make runtime-console-test` also passed under OVMF/QEMU with `EPYC-v4`,
+including the ordinary PS/2-to-shell input path. This does not add alternate
+keyboard layouts or cover physical controllers.
+
 ## 2026-12-29 — Exhaustive xHCI interrupt interval encoding
 
 The xHCI host test now checks every `bInterval` input from 1 through 255 for
