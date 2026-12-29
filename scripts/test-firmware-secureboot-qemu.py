@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Verify that OVMF Secure Boot accepts a signed loader and rejects an unsigned one."""
 import os
+import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -75,8 +78,6 @@ def boot(qemu, code, variables, disk, work, name, marker, timeout=30):
 
 def main():
     qemu = required_tool("AETHER_QEMU", "qemu-system-x86_64")
-    sbsign = required_tool("AETHER_SBSIGN", "sbsign")
-    sbverify = required_tool("AETHER_SBVERIFY", "sbverify")
     virt_fw_vars = required_tool("AETHER_VIRT_FW_VARS", "virt-fw-vars")
     openssl = required_tool("AETHER_OPENSSL", "openssl")
     mcopy = required_tool("AETHER_MCOPY", "mcopy")
@@ -89,34 +90,45 @@ def main():
 
     build = ROOT / "build"
     loader = build / "BOOTX64.EFI"
-    image = build / "AETHER-UEFI.img"
-    if not loader.is_file() or not image.is_file():
+    if not loader.is_file() or not (build / "AETHER-UEFI.img").is_file():
         raise RuntimeError("run make uefi-build first")
 
     with tempfile.TemporaryDirectory(dir=build, prefix="firmware-secureboot-") as temp:
         work = Path(temp)
-        key = work / "test.key"
-        cert = work / "test.crt"
-        signed_loader = work / "BOOTX64-signed.EFI"
+        update_private = work / "update.key"
+        update_public = work / "update.pub"
+        firmware_private = work / "firmware.key"
+        cert = work / "firmware.crt"
+        secure_image = work / "AETHER-UEFI-secureboot.img"
         enrolled_vars = work / "enrolled-vars.fd"
+        run([openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+             "-out", update_private], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run([openssl, "pkey", "-in", update_private, "-pubout", "-out", update_public],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         run([openssl, "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
-             "-keyout", key, "-out", cert, "-subj",
+             "-keyout", firmware_private, "-out", cert, "-subj",
              "/CN=AETHER QEMU Secure Boot Test/", "-days", "1"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        build_env = dict(os.environ, AETHER_BOOT_PUBLIC_KEY=str(update_public),
+                         AETHER_UPDATE_PRIVATE_KEY=str(update_private),
+                         AETHER_SECUREBOOT_SIGNING_KEY=str(firmware_private),
+                         AETHER_SECUREBOOT_CERT=str(cert),
+                         AETHER_SECUREBOOT_OUTPUT=str(secure_image))
+        run([sys.executable, ROOT / "scripts/build-secureboot-uefi.py"], env=build_env)
+        manifest = json.loads(secure_image.with_name(secure_image.name + ".manifest.json").read_text())
+        if hashlib.sha256(secure_image.read_bytes()).hexdigest() != manifest["image_sha256"]:
+            raise AssertionError("Secure Boot image manifest digest did not match readback")
         run([virt_fw_vars, "-i", template_vars, "--add-db", OVMF_OWNER, cert,
              "--sb", "-o", enrolled_vars], stdout=subprocess.DEVNULL)
-        run([sbsign, "--key", key, "--cert", cert,
-             "--output", signed_loader, loader], stdout=subprocess.DEVNULL)
-        run([sbverify, "--cert", cert, signed_loader], stdout=subprocess.DEVNULL)
 
         disks = {}
         variables = {}
         for name in ("signed", "unsigned"):
             disks[name] = work / f"{name}.img"
             variables[name] = work / f"{name}-vars.fd"
-            shutil.copyfile(image, disks[name])
+            shutil.copyfile(secure_image, disks[name])
             shutil.copyfile(enrolled_vars, variables[name])
-        run([mcopy, "-o", "-i", disks["signed"], signed_loader,
+        run([mcopy, "-o", "-i", disks["unsigned"], loader,
              "::/EFI/BOOT/BOOTX64.EFI"])
 
         signed_serial = boot(qemu, code, variables["signed"], disks["signed"],

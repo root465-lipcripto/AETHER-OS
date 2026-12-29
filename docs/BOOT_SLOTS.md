@@ -68,6 +68,28 @@ The public key is compiled into the EFI application. The build also produces
 an ordinary unsigned BIOS image. The provisioned UEFI loader ignores the
 development `KERNEL.BIN` file. Use a disposable image for initial testing.
 
+## Build a Secure Boot UEFI image
+
+`make secureboot-uefi-image` builds an ESP containing a kernel package in the
+confirmed slot and signs `BOOTX64.EFI` for UEFI Secure Boot. Supply four
+operator-owned PEM files through the environment:
+
+```sh
+export AETHER_BOOT_PUBLIC_KEY=/secure/path/kernel-update-public.pem
+export AETHER_UPDATE_PRIVATE_KEY=/secure/path/kernel-update-private.pem
+export AETHER_SECUREBOOT_SIGNING_KEY=/secure/path/uefi-loader-private.pem
+export AETHER_SECUREBOOT_CERT=/secure/path/uefi-loader-cert.pem
+make secureboot-uefi-image
+```
+
+The update private key must match the public key embedded in the loader. The
+UEFI signing key must match its X.509 certificate, and that certificate must
+be enrolled in the target firmware's `db` before it will accept the image.
+The default artifacts are `build/AETHER-UEFI-secureboot.img` and its JSON
+manifest. The builder verifies the EFI signature, checks loader and kernel
+slot readback, and records SHA-256 digests. It never writes private keys into
+the ESP or repository. It does not configure PK/KEK/db on a physical machine.
+
 ## Stage and confirm
 
 With the system stopped and the target ESP mounted offline, stage a newer
@@ -147,8 +169,11 @@ recovery from a damaged confirmed slot using a valid trial, and damaged
 records. Test private keys are held in memory and are not installed in the
 image.
 
-`make firmware-secureboot-qemu-test` separately checks OVMF enforcement of
-the EFI loader's Authenticode signature. It needs QEMU with Secure Boot OVMF
+`make firmware-secureboot-qemu-test` builds a full provisioned UEFI test
+image with ephemeral kernel-update and firmware-signing keys. It verifies the
+signed loader and initial kernel package, runs the image under OVMF Secure
+Boot, then replaces only the loader with the default unsigned development
+loader and requires firmware rejection. It needs QEMU with Secure Boot OVMF
 code and variable templates, OpenSSL, `mtools`, `sbsigntools`, and
 `virt-fw-vars`. Set `AETHER_QEMU`, `AETHER_OVMF_SECURE_CODE`,
 `AETHER_OVMF_SECURE_VARS`, `AETHER_SBSIGN`, `AETHER_SBVERIFY`, and

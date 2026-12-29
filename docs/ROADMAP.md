@@ -352,8 +352,9 @@ boundary. It adds an ephemeral certificate to a disposable Secure Boot `db`,
 signs a copy of the AETHER EFI loader, and boots both signed and unsigned
 copies. OVMF accepted the signed loader through to AETHER and rejected the
 unsigned loader with `Access Denied`. This proves the QEMU firmware path with
-an explicitly enrolled test key; release signing and key lifecycle, physical
-firmware enrollment, and physical AMD boot remain open.
+an explicitly enrolled test key. The `secureboot-uefi-image` target now
+builds an initial signed kernel slot and Authenticode-signed loader from
+operator-owned keys. Physical firmware enrollment and AMD boot remain open.
 
 The UEFI loader now allows a valid signed trial to recover from a damaged
 confirmed package after persisting the reduced attempt count. On 2026-12-27,

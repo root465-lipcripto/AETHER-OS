@@ -67,7 +67,8 @@ e820-test:
 	./scripts/test-e820-truncation.sh
 
 uefi-build:
-	./scripts/build-uefi.sh
+	mkdir -p build/tmp
+	TMPDIR="$(CURDIR)/build/tmp" ./scripts/build-uefi.sh
 
 uefi-test: uefi-build
 	./scripts/test-uefi.sh
@@ -575,7 +576,7 @@ update-test:
 update-qemu-test: uefi-build update-test
 	python3 scripts/test-update-qemu.py
 
-.PHONY: boot-state-test secure-uefi-test firmware-secureboot-qemu-test
+.PHONY: boot-state-test secure-uefi-test secureboot-uefi-image firmware-secureboot-qemu-test
 boot-state-test:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared boot/boot_state.c userspace/sha256.c -o build/libaether-boot-state.so
@@ -585,8 +586,12 @@ boot-state-test:
 secure-uefi-test: boot-state-test
 	python3 scripts/test-secure-uefi.py
 
+secureboot-uefi-image:
+	mkdir -p build/tmp
+	TMPDIR="$(CURDIR)/build/tmp" python3 scripts/build-secureboot-uefi.py
+
 firmware-secureboot-qemu-test: uefi-build
-	python3 scripts/test-firmware-secureboot-qemu.py
+	TMPDIR="$(CURDIR)/build/tmp" python3 scripts/test-firmware-secureboot-qemu.py
 
 .PHONY: terminal-test
 terminal-test:
