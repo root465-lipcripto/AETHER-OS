@@ -328,6 +328,11 @@ def main():
                         # Search the app list from the keyboard and launch the
                         # filtered result without needing a mouse selection.
                         type_text("term")
+                        # The PS/2 input queue is asynchronous. At this pixel,
+                        # the final M in TERM is lit; the placeholder and every
+                        # shorter prefix leave it dark.
+                        wait_color(30, 208, (230, 241, 250))
+                        save_capture("aether-launcher-search")
                         key("ret")
                         wait_for(b"AETHER TERMINAL READY", 3)
                         chord("ctrl", "d")

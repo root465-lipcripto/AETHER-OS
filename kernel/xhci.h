@@ -33,6 +33,13 @@ struct aether_xhci_port_status {
     bool connected, enabled, overcurrent;
 };
 
+struct aether_xhci_device {
+    uint8_t slot_id, port, speed;
+    uint16_t ep0_max_packet;
+    uint16_t vendor_id, product_id;
+    uint8_t descriptor_bytes;
+};
+
 /* Parse read-only xHCI capability registers from a bounded mapped BAR. */
 bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
                                     struct aether_xhci_capabilities *out);
@@ -48,6 +55,12 @@ bool aether_xhci_ready(void);
 bool aether_xhci_poll_event(struct aether_xhci_event *out);
 bool aether_xhci_enable_slot(uint8_t *slot_id);
 bool aether_xhci_disable_slot(uint8_t slot_id);
+
+/* Reset one connected root port, address its device, and fetch its USB device
+   descriptor over endpoint zero. The addressed slot remains available. */
+bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
+                                uint8_t port,
+                                struct aether_xhci_device *device);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

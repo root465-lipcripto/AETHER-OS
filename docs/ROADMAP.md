@@ -115,10 +115,11 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Discover PCI xHCI controllers and validate capability-register offsets and BAR bounds without starting the controller; verify the QEMU controller through BIOS and UEFI, including a UEFI BAR above 4 GiB.
 - [x] Read xHCI root-port status without mutating controller state; verify attached USB keyboard/mouse ports through BIOS and UEFI QEMU and cover malformed BAR/port bounds in host tests.
 - [x] Prepare bounded DMA structures, request OS ownership when USB Legacy Support is advertised, halt and reset the controller, install a 256-entry command ring and polling event ring, then start the controller. Exercise `Enable Slot` and `Disable Slot` through command completions. Verify initialization and attached root ports under BIOS and UEFI QEMU. See [xHCI controller foundation](XHCI.md).
+- [x] Reset one connected xHCI root port, issue `Address Device`, establish Endpoint 0's transfer ring, and fetch the initial USB Device Descriptor. Verify BIOS and UEFI QEMU with attached keyboard and mouse.
 - [ ] Add the remaining xHCI commands and transfer rings, enumerate USB HID keyboard and mouse endpoints, and route validated input through the existing foreground window path.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
-**Acceptance so far:** PCI IDs are inventoried. `make xhci-qemu-test` verifies controller reset/start, DMA ring setup, `Enable Slot`/`Disable Slot` command completions, and two attached root ports under BIOS and UEFI QEMU. The code requests the OS-owned semaphore when the controller advertises USB Legacy Support; the QEMU test does not independently prove firmware ownership contention. A bounded event-ring polling API is in place. Device addressing, transfer rings, USB HID enumeration, and input delivery remain open. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one queue with foreground waits and optional interrupt-driven read-ahead. Ethernet, IPv4, and initial IPv6 parsing and a VirtIO-net device are covered in Milestone 8. Physical devices remain open.
+**Acceptance so far:** PCI IDs are inventoried. `make xhci-qemu-test` verifies controller reset/start, DMA ring setup, slot command completions, USB2 root-port reset, `Address Device`, Endpoint 0 Setup/Data/Status processing, and an 18-byte QEMU USB keyboard Device Descriptor under BIOS and UEFI. One addressed device remains active; multi-device tracking, configurations, HID endpoints and input delivery remain open. The code requests the OS-owned semaphore when the controller advertises USB Legacy Support; QEMU does not independently prove firmware ownership contention. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one queue with foreground waits and optional interrupt-driven read-ahead. Ethernet, IPv4, and initial IPv6 parsing and a VirtIO-net device are covered in Milestone 8. Physical devices remain open.
 
 ## Milestone 6 — Storage and system services
 
@@ -433,8 +434,19 @@ substring as the user types. Up and Down move through visible results, Enter
 opens the selected app, Backspace edits the query, Escape closes the menu, and
 mouse selection remains available. Host tests cover filtering, visible-row
 mapping and selection wraparound. The desktop QEMU script now exercises a
-keyboard search for Terminal and keeps its mouse-launch checks; that QEMU run
-is pending in environments without `qemu-system-x86_64`.
+keyboard search for Terminal and keeps its mouse-launch checks. On 2026-12-29,
+`make desktop-image-qemu-test` passed under UEFI QEMU with the search and
+existing app launch, taskbar and window-control checks.
+
+## 2026-12-29 — xHCI device addressing
+
+The xHCI driver now resets one connected USB2 root port, installs its Slot and
+Endpoint 0 contexts, issues `Address Device`, and reads the initial USB Device
+Descriptor with a three-stage control transfer. `make xhci-qemu-test` passed
+under BIOS and UEFI using QEMU 11.1.4: both runs addressed the attached keyboard
+on port 5 at high speed and read its 18-byte `0627:0001` descriptor. The
+addressed slot remains active. Multi-device management, configuration
+descriptors, HID report parsing and input delivery remain open.
 
 ## 2026-12-28 — AEX lifecycle and signed update regression
 

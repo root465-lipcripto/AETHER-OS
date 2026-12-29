@@ -16,8 +16,27 @@
 #define XHCI_TRB_EVENT_CYCLE (1u << 0)
 #define XHCI_TRB_ENABLE_SLOT 9u
 #define XHCI_TRB_DISABLE_SLOT 10u
+#define XHCI_TRB_ADDRESS_DEVICE 11u
+#define XHCI_TRB_SETUP_STAGE 2u
+#define XHCI_TRB_DATA_STAGE 3u
+#define XHCI_TRB_STATUS_STAGE 4u
+#define XHCI_TRB_TRANSFER_EVENT 32u
 #define XHCI_TRB_COMMAND_COMPLETION_EVENT 33u
 #define XHCI_PENDING_EVENTS 32u
+#define XHCI_PORTSC_CONNECTED (1u << 0)
+#define XHCI_PORTSC_ENABLED (1u << 1)
+#define XHCI_PORTSC_RESET (1u << 4)
+#define XHCI_PORTSC_SPEED_MASK (0x0fu << 10)
+#define XHCI_PORTSC_RESET_CHANGE (1u << 21)
+#define XHCI_PORTSC_CHANGE_MASK (0x7fu << 17)
+#define XHCI_PORTSC_POWER (1u << 9)
+#define XHCI_PORTSC_WAKE_MASK (7u << 25)
+#define XHCI_TRB_TYPE_SHIFT 10u
+#define XHCI_TRB_SLOT_SHIFT 24u
+#define XHCI_TRB_CHAIN (1u << 4)
+#define XHCI_TRB_IOC (1u << 5)
+#define XHCI_TRB_IDT (1u << 6)
+#define XHCI_TRB_DIRECTION_IN (1u << 16)
 
 struct xhci_trb {
     uint64_t parameter;
@@ -34,16 +53,25 @@ struct xhci_erst_entry {
 _Static_assert(sizeof(struct xhci_trb) == 16u, "xHCI TRB size");
 _Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
 
+struct xhci_device_slot {
+    bool active;
+    uint8_t port, speed;
+    uint16_t ep0_max_packet;
+    uint16_t vendor_id, product_id;
+    uint64_t output_context, input_context, ep0_ring, descriptor_buffer;
+};
+
 static struct {
     bool ready, quarantined, dma_configured;
     uintptr_t bar;
     uint32_t runtime_offset, doorbell_offset;
-    uint8_t max_slots;
+    uint8_t max_slots, context_size;
     uint64_t pages[XHCI_MAX_OWNED_PAGES];
     uint32_t page_count;
     uint64_t dcbaa, command_ring, event_ring, erst, scratchpad_array;
     uint16_t event_dequeue, command_enqueue;
     uint8_t event_cycle, command_cycle, command_link_cycle;
+    struct xhci_device_slot device;
     struct aether_xhci_event pending[XHCI_PENDING_EVENTS];
     uint8_t pending_head, pending_count;
 } controller;
@@ -175,7 +203,8 @@ static bool defer_event(const struct aether_xhci_event *event) {
     return true;
 }
 
-static bool submit_command(uint8_t type, uint8_t slot_id,
+static bool submit_command(uint8_t type, uint8_t slot_id, uint64_t parameter,
+                           uint32_t extra_control,
                            struct aether_xhci_event *completion) {
     if (!controller.ready || controller.command_enqueue >= XHCI_RING_TRBS - 1u)
         return false;
@@ -188,10 +217,11 @@ static bool submit_command(uint8_t type, uint8_t slot_id,
     }
     uint16_t index = controller.command_enqueue;
     struct xhci_trb *command = &ring[index];
-    command->parameter = 0;
+    command->parameter = parameter;
     command->status = 0;
-    command->control = ((uint32_t)type << 10) | ((uint32_t)slot_id << 24) |
-                       controller.command_cycle;
+    command->control = ((uint32_t)type << XHCI_TRB_TYPE_SHIFT) |
+                       ((uint32_t)slot_id << XHCI_TRB_SLOT_SHIFT) |
+                       extra_control | controller.command_cycle;
     __asm__ volatile("mfence" ::: "memory");
     if (++controller.command_enqueue == XHCI_RING_TRBS - 1u) {
         controller.command_enqueue = 0;
@@ -220,7 +250,7 @@ static bool submit_command(uint8_t type, uint8_t slot_id,
 bool aether_xhci_enable_slot(uint8_t *slot_id) {
     if (!slot_id) return false;
     struct aether_xhci_event completion;
-    if (!submit_command(XHCI_TRB_ENABLE_SLOT, 0, &completion)) return false;
+    if (!submit_command(XHCI_TRB_ENABLE_SLOT, 0, 0, 0, &completion)) return false;
     uint8_t slot = (uint8_t)(completion.control >> 24);
     if (slot == 0 || slot > controller.max_slots) return false;
     *slot_id = slot;
@@ -229,7 +259,209 @@ bool aether_xhci_enable_slot(uint8_t *slot_id) {
 
 bool aether_xhci_disable_slot(uint8_t slot_id) {
     if (slot_id == 0 || slot_id > controller.max_slots) return false;
-    return submit_command(XHCI_TRB_DISABLE_SLOT, slot_id, 0);
+    return submit_command(XHCI_TRB_DISABLE_SLOT, slot_id, 0, 0, 0);
+}
+
+static uint32_t root_port_offset(const struct aether_xhci_capabilities *caps,
+                                 uint8_t port) {
+    return caps->ports_offset + ((uint32_t)port - 1u) * 0x10u;
+}
+
+static uint32_t portsc_writable_state(uint32_t value) {
+    /* PORTSC change bits are RW1C. Never echo them while changing PR. */
+    return value & (XHCI_PORTSC_POWER | XHCI_PORTSC_WAKE_MASK);
+}
+
+static bool reset_root_port(const struct aether_xhci_capabilities *caps,
+                            uint8_t port, uint8_t *speed) {
+    uint32_t offset = root_port_offset(caps, port);
+    uint32_t status = mmio_read32(controller.bar, offset);
+    if (!(status & XHCI_PORTSC_CONNECTED) || (status & (1u << 3))) return false;
+
+    /* Clear stale change indications first. Writing zero to every other RW1C
+       flag leaves it untouched, while preserving port power and wake policy. */
+    mmio_write32(controller.bar, offset,
+                 portsc_writable_state(status) |
+                     (status & XHCI_PORTSC_CHANGE_MASK));
+    status = mmio_read32(controller.bar, offset);
+    if (!(status & XHCI_PORTSC_CONNECTED) || (status & (1u << 3))) return false;
+    mmio_write32(controller.bar, offset,
+                 portsc_writable_state(status) | XHCI_PORTSC_RESET);
+
+    for (uint32_t attempt = 0; attempt < 50000000u; ++attempt) {
+        status = mmio_read32(controller.bar, offset);
+        if (!(status & XHCI_PORTSC_CONNECTED)) return false;
+        if (!(status & XHCI_PORTSC_RESET) &&
+            (status & XHCI_PORTSC_RESET_CHANGE)) {
+            uint8_t current_speed = (uint8_t)((status & XHCI_PORTSC_SPEED_MASK) >> 10);
+            if (!(status & XHCI_PORTSC_ENABLED) || current_speed == 0) return false;
+            /* Acknowledge only the reset-complete change observed above. */
+            mmio_write32(controller.bar, offset,
+                         portsc_writable_state(status) | XHCI_PORTSC_RESET_CHANGE);
+            *speed = current_speed;
+            return true;
+        }
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static uint16_t default_ep0_packet_size(uint8_t speed) {
+    switch (speed) {
+    case 1u: /* Full speed */
+    case 2u: /* Low speed */
+        return 8u;
+    case 3u: /* High speed */
+        return 64u;
+    case 4u: /* SuperSpeed */
+        return 512u;
+    default:
+        return 0;
+    }
+}
+
+static bool valid_ep0_packet_size(uint8_t speed, uint8_t descriptor_value) {
+    switch (speed) {
+    case 1u:
+        return descriptor_value == 8u || descriptor_value == 16u ||
+               descriptor_value == 32u || descriptor_value == 64u;
+    case 2u:
+        return descriptor_value == 8u;
+    case 3u:
+        return descriptor_value == 64u;
+    case 4u:
+        return descriptor_value == 9u;
+    default:
+        return false;
+    }
+}
+
+static bool fetch_device_descriptor(uint8_t slot_id, uint64_t ring_address,
+                                     uint64_t buffer_address, uint8_t speed,
+                                     uint8_t *actual_bytes) {
+    struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)ring_address;
+    uint8_t *descriptor = (uint8_t *)(uintptr_t)buffer_address;
+    uint16_t length = speed == 1u ? 8u : 18u;
+    uint64_t setup = UINT64_C(0x80) | (UINT64_C(6) << 8) |
+                     (UINT64_C(0x0100) << 16) | ((uint64_t)length << 48);
+    ring[0] = (struct xhci_trb) {
+        .parameter = setup,
+        .status = 8u,
+        .control = (XHCI_TRB_SETUP_STAGE << XHCI_TRB_TYPE_SHIFT) |
+                   XHCI_TRB_IDT | XHCI_TRB_CHAIN | (3u << 16) | 1u,
+    };
+    ring[1] = (struct xhci_trb) {
+        .parameter = buffer_address,
+        .status = length,
+        .control = (XHCI_TRB_DATA_STAGE << XHCI_TRB_TYPE_SHIFT) |
+                   XHCI_TRB_DIRECTION_IN | XHCI_TRB_CHAIN | 1u,
+    };
+    ring[2] = (struct xhci_trb) {
+        .control = (XHCI_TRB_STATUS_STAGE << XHCI_TRB_TYPE_SHIFT) |
+                   XHCI_TRB_IOC | 1u,
+    };
+    ring[XHCI_RING_TRBS - 1u] = (struct xhci_trb) {
+        .parameter = ring_address,
+        .control = (XHCI_TRB_LINK << XHCI_TRB_TYPE_SHIFT) | (1u << 1) | 1u,
+    };
+    __asm__ volatile("mfence" ::: "memory");
+    mmio_write32(controller.bar,
+                 controller.doorbell_offset + (uint32_t)slot_id * 4u, 1u);
+
+    uint64_t expected = ring_address + 2u * sizeof(struct xhci_trb);
+    for (uint32_t attempt = 0; attempt < 10000000u; ++attempt) {
+        struct aether_xhci_event event;
+        if (!read_event_ring(&event)) {
+            __asm__ volatile("pause");
+            continue;
+        }
+        uint8_t event_type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
+        uint8_t event_slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
+        if (event_type == XHCI_TRB_TRANSFER_EVENT && event_slot == slot_id &&
+            event.parameter == expected) {
+            uint32_t residual = event.status & 0x00ffffffu;
+            if (((event.status >> 24) & 0xffu) != 1u || residual > length)
+                return false;
+            *actual_bytes = (uint8_t)(length - residual);
+            if (*actual_bytes != length || descriptor[0] < 18u || descriptor[1] != 1u ||
+                !valid_ep0_packet_size(speed, descriptor[7])) return false;
+            return true;
+        }
+        if (!defer_event(&event)) return false;
+    }
+    return false;
+}
+
+bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
+                                uint8_t port,
+                                struct aether_xhci_device *device) {
+    if (!caps || !device || !controller.ready || controller.bar != caps->mapped_address ||
+        port == 0 || port > caps->max_ports || controller.device.active) return false;
+    uint8_t speed;
+    if (!reset_root_port(caps, port, &speed)) return false;
+    uint16_t packet_size = default_ep0_packet_size(speed);
+    if (packet_size == 0) return false;
+
+    uint8_t slot_id;
+    if (!aether_xhci_enable_slot(&slot_id)) return false;
+    uint64_t hcc1 = mmio_read32(controller.bar, 0x10u);
+    uint64_t output_context = alloc_dma_page(hcc1);
+    uint64_t input_context = alloc_dma_page(hcc1);
+    uint64_t ep0_ring = alloc_dma_page(hcc1);
+    uint64_t descriptor_buffer = alloc_dma_page(hcc1);
+    if (!output_context || !input_context || !ep0_ring || !descriptor_buffer) goto fail_slot;
+
+    uint8_t *input = (uint8_t *)(uintptr_t)input_context;
+    uint32_t *control = (uint32_t *)(void *)input;
+    uint32_t *slot = (uint32_t *)(void *)(input + controller.context_size);
+    uint32_t *ep0 = (uint32_t *)(void *)(input + 2u * controller.context_size);
+    control[1] = 3u; /* Add Slot Context and Endpoint 0 Context. */
+    slot[0] = ((uint32_t)speed << 20) | (1u << 27); /* one Context Entry */
+    slot[1] = (uint32_t)port << 16; /* direct root-hub attachment */
+    ep0[1] = (3u << 1) | (4u << 3) | ((uint32_t)packet_size << 16);
+    ep0[2] = ep0_ring | 1u; /* initial Transfer Ring Cycle State */
+    ep0[4] = 8u; /* control endpoint Average TRB Length */
+    ((uint64_t *)(uintptr_t)controller.dcbaa)[slot_id] = output_context;
+    __asm__ volatile("mfence" ::: "memory");
+
+    if (!submit_command(XHCI_TRB_ADDRESS_DEVICE, slot_id, input_context, 0, 0))
+        goto fail_slot;
+    uint32_t *output_slot = (uint32_t *)(uintptr_t)output_context;
+    if (((output_slot[3] >> 27) & 0x1fu) != 2u) goto fail_slot;
+
+    uint8_t descriptor_bytes;
+    if (!fetch_device_descriptor(slot_id, ep0_ring, descriptor_buffer, speed,
+                                 &descriptor_bytes)) goto fail_slot;
+    uint8_t *descriptor = (uint8_t *)(uintptr_t)descriptor_buffer;
+    controller.device = (struct xhci_device_slot) {
+        .active = true,
+        .port = port,
+        .speed = speed,
+        .ep0_max_packet = packet_size,
+        .vendor_id = descriptor_bytes >= 12u ?
+                     (uint16_t)(descriptor[8] | (uint16_t)descriptor[9] << 8) : 0,
+        .product_id = descriptor_bytes >= 12u ?
+                      (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8) : 0,
+        .output_context = output_context,
+        .input_context = input_context,
+        .ep0_ring = ep0_ring,
+        .descriptor_buffer = descriptor_buffer,
+    };
+    *device = (struct aether_xhci_device) {
+        .slot_id = slot_id,
+        .port = port,
+        .speed = speed,
+        .ep0_max_packet = controller.device.ep0_max_packet,
+        .vendor_id = controller.device.vendor_id,
+        .product_id = controller.device.product_id,
+        .descriptor_bytes = descriptor_bytes,
+    };
+    return true;
+
+fail_slot:
+    if (aether_xhci_disable_slot(slot_id))
+        ((uint64_t *)(uintptr_t)controller.dcbaa)[slot_id] = 0;
+    return false;
 }
 
 bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
@@ -245,6 +477,8 @@ bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     controller.runtime_offset = caps->runtime_offset;
     controller.doorbell_offset = caps->doorbell_offset;
     controller.max_slots = caps->max_slots;
+    controller.context_size = (mmio_read32(controller.bar, 0x10u) & (1u << 2)) ? 64u : 32u;
+    controller.device = (struct xhci_device_slot){0};
     controller.command_enqueue = 0;
     controller.command_cycle = 1;
     controller.command_link_cycle = 1;

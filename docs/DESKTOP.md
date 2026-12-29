@@ -19,7 +19,14 @@ desktop work area. Click it again to restore the previous position and
 size. The adjacent X sends a close request to the application. Click outside the launcher to dismiss it. The bar reserves
 space below the window work area.
 
+The launcher also accepts a case-insensitive search by typing part of an app
+name. Use Up and Down to move through the filtered results, Enter to open the
+selection, Backspace to edit the search, and Escape to close the menu. Mouse
+selection and the F1 through F6 shortcuts remain available.
+
 ![Launcher open in QEMU](assets/aether-launcher.png)
+
+![Launcher filtered to Terminal in QEMU](assets/aether-launcher-search.png)
 
 ![Files and Settings with taskbar buttons](assets/aether-taskbar-windows.png)
 

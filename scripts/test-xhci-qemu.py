@@ -68,11 +68,29 @@ def run(firmware: str, work: Path) -> None:
                         raise AssertionError(
                             f"{firmware}: expected attached USB devices on a root port; "
                             f"output={output[-1800:]!r}")
+                    descriptor = re.search(
+                        rb"AETHER XHCI DEVICE DESCRIPTOR READ port=(\d+) slot=(\d+) "
+                        rb"speed=(\d+) bytes=(8|18) ep0-max-packet=(8|64|512) "
+                        rb"vid=([0-9a-f]{4}) pid=([0-9a-f]{4})\r?\n", output)
+                    if not descriptor:
+                        raise AssertionError(
+                            f"{firmware}: connected USB device was not addressed and "
+                            f"described; output={output[-2400:]!r}")
+                    port, slot, speed, descriptor_bytes, packet, vendor, product = (
+                        descriptor.groups())
+                    assert 1 <= int(port) <= int(ports)
+                    assert 1 <= int(slot) <= int(slots)
+                    assert int(speed) in (1, 2, 3, 4)
+                    assert int(packet) in (8, 64, 512)
+                    assert int(vendor, 16) != 0 and int(product, 16) != 0
                     assert b"AETHER OS BOOT OK" in output
                     print(f"{firmware}: xHCI v{version.decode()} slots={int(slots)} "
                           f"ports={int(ports)} interrupters={int(interrupters)} "
                           f"BAR={base.decode()} bytes={int(length)} "
-                          f"connected-root-ports={int(summary.group(1))}")
+                          f"connected-root-ports={int(summary.group(1))} "
+                          f"USB port={int(port)} speed={int(speed)} "
+                          f"descriptor-bytes={int(descriptor_bytes)} "
+                          f"VID:PID={vendor.decode()}:{product.decode()}")
                     return
                 if b"; controller left untouched" in output:
                     break
