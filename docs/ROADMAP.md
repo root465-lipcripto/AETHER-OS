@@ -512,4 +512,4 @@ then verifies the stream retransmits smaller segments and reconstructs all
 `make tcp-qemu-test` passed under BIOS and UEFI. The stream host test also
 covers a small initial peer window opening after application data is queued.
 
-- [x] Discover the FADT 8-bit System I/O reset register and expose an init-only, delegable reboot syscall; validate FADT parsing and BIOS/UEFI QEMU discovery. ACPI S5 power-off and physical firmware reboot remain open.
+- [x] Discover the FADT 8-bit System I/O reset register and expose an init-only, delegable reboot syscall; validate FADT parsing, BIOS/UEFI QEMU discovery, unprivileged denial and authorized end-to-end reset. ACPI S5 power-off and physical firmware reboot remain open.

@@ -1590,6 +1590,10 @@ register, checksum, range and malformed-entry cases. `scripts/test-acpi-qemu.py`
 passed under SeaBIOS and OVMF with four virtual CPUs (the test body used by
 `make acpi-qemu-test`). SeaBIOS exposed no
 FADT reset register and selected the 8042 fallback; OVMF exposed I/O port
-`0x0cf9` with firmware reset value `0x0f`. This verifies discovery and the
-kernel build path; issuing the reboot from a running desktop and physical
-firmware reset behavior remain unverified.
+`0x0cf9` with firmware reset value `0x0f`. The new `make reboot-qemu-test`
+passes end to end under BIOS and UEFI: it builds a temporary `init.aex` plus a
+separate child without the capability, boots both from a disposable 1 MiB AFS
+image, verifies the child receives `EACCES` while QEMU remains active, then
+issues `reboot` in init and observes QEMU exit on reset. The persistent desktop
+image is not used or modified. Physical firmware reset and ACPI S5 power-off
+remain unverified.
