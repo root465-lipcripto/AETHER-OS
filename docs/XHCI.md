@@ -135,10 +135,11 @@ keyboard and mouse tests passed in BIOS QEMU;
 `make xhci-full-speed-mouse-uefi-qemu-test` additionally bind a USB 1.1
 full-speed mouse, check speed ID 1 and descriptor `bInterval=10`, and verify a
 relative-motion/button report reaches the input queue. The BIOS
-`make xhci-full-speed-keyboard-qemu-test` target checks a full-speed boot
-keyboard and keydown/keyup reports. Host tests check the xHCI interval encoding
-at full-speed boundaries, low-speed maximum interval, high-/SuperSpeed bounds,
-and invalid inputs. The local QEMU 11.1.3 HID models accept USB 1.1 (`usb_version=1`)
+`make xhci-full-speed-keyboard-qemu-test` and
+`make xhci-full-speed-keyboard-uefi-qemu-test` check a full-speed boot keyboard
+and keydown/keyup reports under BIOS and UEFI. Host tests check the xHCI interval
+encoding at full-speed boundaries, low-speed maximum interval, high-/SuperSpeed
+bounds, and invalid inputs. The local QEMU 11.1.3 HID models accept USB 1.1 (`usb_version=1`)
 as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
 input evidence; the suite currently has no low-speed device case.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
