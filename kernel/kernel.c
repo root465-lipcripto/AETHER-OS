@@ -192,7 +192,8 @@ static void report_xhci_controller(void) {
             serial_puts("AETHER XHCI INITIALIZATION FAILED; USB INPUT DISABLED\n");
             return;
         }
-        serial_puts("AETHER XHCI INITIALIZED command-ring=256 event-ring=256 polling\n");
+        serial_puts("AETHER XHCI INITIALIZED command-ring=256 event-ring=256 "
+                    "polling slot-command-test=PASS\n");
         uint32_t connected = 0;
         for (uint16_t port = 1; port <= xhci.max_ports; ++port) {
             struct aether_xhci_port_status status;

@@ -46,6 +46,8 @@ enum aether_xhci_probe_result aether_xhci_probe(
 bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps);
 bool aether_xhci_ready(void);
 bool aether_xhci_poll_event(struct aether_xhci_event *out);
+bool aether_xhci_enable_slot(uint8_t *slot_id);
+bool aether_xhci_disable_slot(uint8_t slot_id);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

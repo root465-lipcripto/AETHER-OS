@@ -14,6 +14,10 @@
 #define XHCI_USBCMD_RESET (1u << 1)
 #define XHCI_TRB_LINK 6u
 #define XHCI_TRB_EVENT_CYCLE (1u << 0)
+#define XHCI_TRB_ENABLE_SLOT 9u
+#define XHCI_TRB_DISABLE_SLOT 10u
+#define XHCI_TRB_COMMAND_COMPLETION_EVENT 33u
+#define XHCI_PENDING_EVENTS 32u
 
 struct xhci_trb {
     uint64_t parameter;
@@ -33,12 +37,15 @@ _Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
 static struct {
     bool ready, quarantined, dma_configured;
     uintptr_t bar;
-    uint32_t runtime_offset;
+    uint32_t runtime_offset, doorbell_offset;
+    uint8_t max_slots;
     uint64_t pages[XHCI_MAX_OWNED_PAGES];
     uint32_t page_count;
     uint64_t dcbaa, command_ring, event_ring, erst, scratchpad_array;
-    uint16_t event_dequeue;
-    uint8_t event_cycle;
+    uint16_t event_dequeue, command_enqueue;
+    uint8_t event_cycle, command_cycle, command_link_cycle;
+    struct aether_xhci_event pending[XHCI_PENDING_EVENTS];
+    uint8_t pending_head, pending_count;
 } controller;
 
 static uint32_t get32(const uint8_t *p, uint64_t offset);
@@ -137,16 +144,111 @@ static void release_dma_pages(void) {
     controller.event_ring = controller.erst = controller.scratchpad_array = 0;
 }
 
+static bool read_event_ring(struct aether_xhci_event *out) {
+    volatile struct xhci_trb *ring =
+        (volatile struct xhci_trb *)(uintptr_t)controller.event_ring;
+    volatile struct xhci_trb *source = &ring[controller.event_dequeue];
+    uint32_t control = source->control;
+    if ((control & XHCI_TRB_EVENT_CYCLE) != controller.event_cycle) return false;
+    __asm__ volatile("lfence" ::: "memory");
+    *out = (struct aether_xhci_event) {
+        .parameter = source->parameter,
+        .status = source->status,
+        .control = control,
+    };
+    if (++controller.event_dequeue == XHCI_RING_TRBS) {
+        controller.event_dequeue = 0;
+        controller.event_cycle ^= 1u;
+    }
+    mmio_write64(controller.bar, controller.runtime_offset + 0x20u + 0x18u,
+                 (controller.event_ring +
+                  (uint64_t)controller.event_dequeue * sizeof(struct xhci_trb)) | 8u);
+    return true;
+}
+
+static bool defer_event(const struct aether_xhci_event *event) {
+    if (controller.pending_count == XHCI_PENDING_EVENTS) return false;
+    uint32_t index = (controller.pending_head + controller.pending_count) %
+                     XHCI_PENDING_EVENTS;
+    controller.pending[index] = *event;
+    ++controller.pending_count;
+    return true;
+}
+
+static bool submit_command(uint8_t type, uint8_t slot_id,
+                           struct aether_xhci_event *completion) {
+    if (!controller.ready || controller.command_enqueue >= XHCI_RING_TRBS - 1u)
+        return false;
+    struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)controller.command_ring;
+    if (controller.command_enqueue == 0 &&
+        controller.command_cycle != controller.command_link_cycle) {
+        struct xhci_trb *link = &ring[XHCI_RING_TRBS - 1u];
+        link->control = (XHCI_TRB_LINK << 10) | (1u << 1) | controller.command_cycle;
+        controller.command_link_cycle = controller.command_cycle;
+    }
+    uint16_t index = controller.command_enqueue;
+    struct xhci_trb *command = &ring[index];
+    command->parameter = 0;
+    command->status = 0;
+    command->control = ((uint32_t)type << 10) | ((uint32_t)slot_id << 24) |
+                       controller.command_cycle;
+    __asm__ volatile("mfence" ::: "memory");
+    if (++controller.command_enqueue == XHCI_RING_TRBS - 1u) {
+        controller.command_enqueue = 0;
+        controller.command_cycle ^= 1u;
+    }
+    mmio_write32(controller.bar, controller.doorbell_offset, 0u);
+    uint64_t expected_pointer = controller.command_ring +
+                                (uint64_t)index * sizeof(struct xhci_trb);
+    for (uint32_t attempt = 0; attempt < 10000000u; ++attempt) {
+        struct aether_xhci_event event;
+        if (!read_event_ring(&event)) {
+            __asm__ volatile("pause");
+            continue;
+        }
+        uint32_t event_type = (event.control >> 10) & 0x3fu;
+        if (event_type == XHCI_TRB_COMMAND_COMPLETION_EVENT &&
+            event.parameter == expected_pointer) {
+            if (completion) *completion = event;
+            return ((event.status >> 24) & 0xffu) == 1u;
+        }
+        if (!defer_event(&event)) return false;
+    }
+    return false;
+}
+
+bool aether_xhci_enable_slot(uint8_t *slot_id) {
+    if (!slot_id) return false;
+    struct aether_xhci_event completion;
+    if (!submit_command(XHCI_TRB_ENABLE_SLOT, 0, &completion)) return false;
+    uint8_t slot = (uint8_t)(completion.control >> 24);
+    if (slot == 0 || slot > controller.max_slots) return false;
+    *slot_id = slot;
+    return true;
+}
+
+bool aether_xhci_disable_slot(uint8_t slot_id) {
+    if (slot_id == 0 || slot_id > controller.max_slots) return false;
+    return submit_command(XHCI_TRB_DISABLE_SLOT, slot_id, 0);
+}
+
 bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     if (!caps || !caps->mapped_address || caps->bar_length < 0x1000u ||
         caps->max_slots == 0 || !range(caps->bar_length, 0x08u, 0x0cu) ||
         !range(caps->bar_length, caps->operational_offset, 0x40u) ||
-        !range(caps->bar_length, (uint64_t)caps->runtime_offset + 0x20u, 0x20u))
+        !range(caps->bar_length, (uint64_t)caps->runtime_offset + 0x20u, 0x20u) ||
+        !range(caps->bar_length, caps->doorbell_offset, 4u))
         return false;
     if (controller.ready) return controller.bar == caps->mapped_address;
     if (controller.quarantined) return false;
     controller.bar = caps->mapped_address;
     controller.runtime_offset = caps->runtime_offset;
+    controller.doorbell_offset = caps->doorbell_offset;
+    controller.max_slots = caps->max_slots;
+    controller.command_enqueue = 0;
+    controller.command_cycle = 1;
+    controller.command_link_cycle = 1;
+    controller.pending_head = controller.pending_count = 0;
     uint32_t hcc1 = mmio_read32(controller.bar, 0x10u);
     uint32_t hcs2 = mmio_read32(controller.bar, 0x08u);
     uint32_t scratchpads = ((hcs2 >> 27) & 0x1fu) << 5 |
@@ -226,9 +328,13 @@ bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     if (!wait_register(controller.bar, status_register, XHCI_USBSTS_HCHALTED,
                        0, 1000000u)) goto fail;
     controller.ready = true;
+    uint8_t slot_id;
+    if (!aether_xhci_enable_slot(&slot_id) || !aether_xhci_disable_slot(slot_id))
+        goto fail;
     return true;
 
 fail:
+    controller.ready = false;
     if (controller.dma_configured &&
         caps->operational_offset + 8u <= caps->bar_length) {
         mmio_write32(controller.bar, caps->operational_offset,
@@ -252,24 +358,14 @@ bool aether_xhci_ready(void) {
 
 bool aether_xhci_poll_event(struct aether_xhci_event *out) {
     if (!controller.ready || !out) return false;
-    struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)controller.event_ring;
-    __asm__ volatile("lfence" ::: "memory");
-    struct xhci_trb event = ring[controller.event_dequeue];
-    if ((event.control & XHCI_TRB_EVENT_CYCLE) != controller.event_cycle) return false;
-    *out = (struct aether_xhci_event) {
-        .parameter = event.parameter,
-        .status = event.status,
-        .control = event.control,
-    };
-    if (++controller.event_dequeue == XHCI_RING_TRBS) {
-        controller.event_dequeue = 0;
-        controller.event_cycle ^= 1u;
+    if (controller.pending_count != 0) {
+        *out = controller.pending[controller.pending_head];
+        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
+                                            XHCI_PENDING_EVENTS);
+        --controller.pending_count;
+        return true;
     }
-    uint32_t interrupter = controller.runtime_offset + 0x20u;
-    mmio_write64(controller.bar, interrupter + 0x18u,
-                 (controller.event_ring +
-                  (uint64_t)controller.event_dequeue * sizeof(struct xhci_trb)) | 8u);
-    return true;
+    return read_event_ring(out);
 }
 
 static uint32_t get32(const uint8_t *p, uint64_t offset) {

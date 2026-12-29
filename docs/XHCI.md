@@ -39,11 +39,15 @@ releasing those pages; pages remain reserved if the halt cannot be confirmed.
 Event consumption is currently polling based. The bounded poll helper checks
 the Event Ring Cycle bit, advances its one-segment dequeue pointer, toggles the
 consumer cycle at wrap, and updates ERDP. The command ring is ready, but the
-kernel does not yet submit commands.
+kernel currently supports serial `Enable Slot` and `Disable Slot` commands. A
+boot-time command test enables one slot, checks the matching Command Completion
+Event and disables that slot again. Non-command events observed during a
+command wait are retained in a bounded software queue for later polling.
 
 ## Current limits
 
-- No Enable Slot or Address Device commands are issued.
+- Only Enable Slot and Disable Slot commands are implemented; no Address Device
+  command is issued and no slot remains allocated after the boot-time check.
 - USB2 port reset, endpoint setup, control transfers, and HID report parsing
   are not implemented.
 - Keyboard and mouse input still comes from the existing PS/2 path or COM1.

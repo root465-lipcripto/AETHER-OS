@@ -58,7 +58,8 @@ def run(firmware: str, work: Path) -> None:
                     assert (int(base, 16) >= 0x100000000) == (firmware == "UEFI")
                     assert b"id=1b36:000d class=0c:03" in output
                     if (b"AETHER XHCI INITIALIZED command-ring=256 "
-                            b"event-ring=256 polling\r\n" not in output):
+                            b"event-ring=256 polling slot-command-test=PASS\r\n"
+                            not in output):
                         continue
                     summary = re.search(rb"AETHER XHCI PORT SUMMARY connected=(\d+)\r?\n", output)
                     if not summary:
