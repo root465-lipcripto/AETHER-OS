@@ -1,0 +1,54 @@
+name: AETHER OS checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-regression:
+    name: Host regression suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential binutils python3 python3-cryptography python3-pil
+      - name: Run complete host regression suite
+        run: make test
+
+  firmware-regression:
+    name: BIOS and UEFI QEMU regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      AETHER_QEMU: qemu-system-x86_64
+      AETHER_QEMU_CPU: EPYC-v4
+      AETHER_OVMF_CODE: /usr/share/OVMF/OVMF_CODE.fd
+      AETHER_OVMF_VARS: /usr/share/OVMF/OVMF_VARS.fd
+      AETHER_DESKTOP_DEBUG: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU and firmware dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential binutils python3 python3-cryptography python3-pil \
+            qemu-system-x86 ovmf
+      - name: Verify UEFI desktop from the development volume
+        run: make desktop-image-qemu-test
+      - name: Verify GPT system disk under BIOS and UEFI
+        run: make system-disk-qemu-test bios-system-disk-qemu-test
+      - name: Upload QEMU failure captures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-failure-captures
+          path: build/*debug*.ppm
+          if-no-files-found: ignore

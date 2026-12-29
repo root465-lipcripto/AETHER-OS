@@ -82,6 +82,12 @@ The host test suite also requires Python's `cryptography` package for signed
 update tests. Wallpaper and icon authoring tools use Pillow. The checked-in
 artwork can be compiled without Pillow.
 
+GitHub Actions runs the complete host regression suite on pushes and pull
+requests. A separate QEMU job boots the desktop directly and from a GPT system
+disk under BIOS and UEFI using the EPYC-v4 CPU model. These checks validate
+emulated firmware paths; they do not establish compatibility with physical AMD
+systems or USB devices.
+
 ```sh
 ./scripts/build.sh
 make test
