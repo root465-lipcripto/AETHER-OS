@@ -18,7 +18,6 @@ static bool shift, shift_left, shift_right, caps_lock, extended;
 static bool control_left, control_right;
 static uint8_t function_keys_down;
 static uint8_t hid_previous[6];
-static bool hid_caps_lock;
 
 static inline void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -146,18 +145,16 @@ bool aether_keyboard_handle_hid_report(uint64_t input_owner,
     bool received = false;
     uint8_t modifiers = report[0];
     bool use_control = (modifiers & 0x11u) != 0;
-    bool saved_shift = shift, saved_caps = caps_lock;
+    bool saved_shift = shift;
     bool saved_control_left = control_left, saved_control_right = control_right;
     shift = (modifiers & 0x22u) != 0;
-    caps_lock = hid_caps_lock;
     control_left = use_control;
     control_right = false;
     for (uint8_t i = 2u; i < 8u; ++i) {
         uint8_t usage = report[i];
         if (usage == 0 || hid_was_down(usage)) continue;
         if (usage == 0x39u) {
-            hid_caps_lock = !hid_caps_lock;
-            caps_lock = hid_caps_lock;
+            caps_lock = !caps_lock;
             continue;
         }
         uint8_t value = 0;
@@ -184,7 +181,6 @@ bool aether_keyboard_handle_hid_report(uint64_t input_owner,
     }
     for (uint8_t i = 0; i < 6u; ++i) hid_previous[i] = report[i + 2u];
     shift = saved_shift;
-    caps_lock = saved_caps;
     control_left = saved_control_left;
     control_right = saved_control_right;
     return received;

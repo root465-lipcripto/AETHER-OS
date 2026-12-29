@@ -2,6 +2,16 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — Shared keyboard Caps Lock state
+
+PS/2 and USB boot-keyboard reports now use the same Caps Lock state, so
+switching between attached keyboards preserves letter case. The host test
+toggles Caps Lock through PS/2, verifies uppercase from USB HID, toggles it
+back through USB HID, then verifies lowercase from PS/2. `make
+keyboard-hid-test` and the UEFI runtime console passed with QEMU's EPYC-v4
+profile. Mixed-device behavior is covered at the decoder boundary; no physical
+keyboard controllers were tested.
+
 ## 2026-12-29 — Independent PS/2 Shift tracking
 
 The PS/2 set-1 decoder now tracks left and right Shift separately, so

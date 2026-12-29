@@ -54,6 +54,19 @@ int main(void) {
     assert(aether_keyboard_handle_scancode(0, 0x1eu));
     assert(read_key() == 'a');
 
-    puts("HID and PS/2 keyboard translation, modifier state and rollover passed");
+    /* Caps Lock is shared when reports switch between PS/2 and USB. */
+    assert(!aether_keyboard_handle_scancode(0, 0x3au)); /* PS/2 Caps Lock. */
+    release_all(report);
+    report[2] = 0x04u;
+    assert(aether_keyboard_handle_hid_report(0, report, sizeof(report)));
+    assert(read_key() == 'A');
+    release_all(report);
+    report[2] = 0x39u; /* USB Caps Lock toggles the same state. */
+    assert(!aether_keyboard_handle_hid_report(0, report, sizeof(report)));
+    release_all(report);
+    assert(aether_keyboard_handle_scancode(0, 0x1eu));
+    assert(read_key() == 'a');
+
+    puts("HID/PS2 translation, shared lock state, modifiers and rollover passed");
     return 0;
 }
