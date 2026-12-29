@@ -32,6 +32,10 @@ struct aether_dns_stats { unsigned ignored; };
 enum aether_dns_status aether_dns_resolve_aaaa(uint64_t service, const uint8_t server[16],
     uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
     struct aether_dns_answers *answers, struct aether_dns_stats *stats);
+/* Resolves AAAA over IPv4 UDP through the Ring 3 IPv4 endpoint service. */
+enum aether_dns_status aether_dns_resolve_aaaa_ipv4(uint64_t service, const uint8_t server[4],
+    uint16_t local_port, uint16_t id, const char *name, uint64_t timeout_ticks,
+    struct aether_dns_answers *answers, struct aether_dns_stats *stats);
 /* Tries UDP first, then TCP when the UDP reply has the TC bit set.
    The timeout applies separately to each transport. */
 enum aether_dns_status aether_dns_resolve_aaaa_with_tcp(uint64_t service, const uint8_t server[16],

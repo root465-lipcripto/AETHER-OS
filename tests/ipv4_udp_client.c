@@ -1,5 +1,6 @@
 #include "include/aether.h"
 #include "udp4_socket.h"
+#include "dns.h"
 
 int aether_main(void) {
     uint64_t service = 0, sender = 0;
@@ -42,7 +43,21 @@ int aether_main(void) {
             while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) < settle)
                 (void)aether_call0(AETHER_SYS_YIELD);
             if (aether_udp4_close(&socket) != AETHER_UDP_OK) return 1;
+            static const uint8_t dns_server[4] = {192, 0, 2, 53};
+            struct aether_dns_answers answers;
+            struct aether_dns_stats stats;
+            enum aether_dns_status dns_status = aether_dns_resolve_aaaa_ipv4(
+                service, dns_server, 40001, 0x1234, "example.test", 500,
+                &answers, &stats);
+            static const uint8_t expected[16] = {
+                0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0x42
+            };
+            if (dns_status != AETHER_DNS_OK || answers.count != 1 || answers.ttl != 60) return 1;
+            for (unsigned i = 0; i < sizeof(expected); ++i)
+                if (answers.addresses[0][i] != expected[i]) return 1;
             aether_write("AETHER IPV4 UDP CLIENT PASS\n", sizeof("AETHER IPV4 UDP CLIENT PASS\n") - 1);
+            aether_write("AETHER IPV4 DNS CLIENT PASS\n", sizeof("AETHER IPV4 DNS CLIENT PASS\n") - 1);
             return 0;
         }
         if (status != AETHER_UDP_EMPTY) {

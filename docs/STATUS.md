@@ -1606,3 +1606,19 @@ The UEFI desktop integration test also launches the graphical terminal,
 submits `poweroff`, and confirms QMP reports the guest in `shutdown` state.
 This verifies the init-to-terminal capability delegation and the application
 syscall path through ACPI S5, in addition to the init-shell poweroff test.
+
+## 2026-12-29 — Explicit DNS over IPv4 UDP
+
+Added an explicit user-space AAAA resolver over the bounded IPv4 UDP endpoint
+service. It validates replies with the shared DNS parser, accepts packets only
+from the configured IPv4 server and port, ignores mismatched or malformed
+packets until timeout, and closes its binding on completion. The IPv4 UDP QEMU
+client now validates an AAAA response from an independent test peer.
+
+The extended BIOS integration passed, and a separate isolated UEFI rerun passed
+the same DNS AAAA exchange. One combined BIOS/UEFI run hit an intermittent UEFI
+boot stall before the memory map and network RX-ready marker; the isolated UEFI
+rerun then completed successfully. The integration uses a deterministic local
+peer and does not demonstrate public DNS interoperability. Automatic IPv4 DNS
+discovery, randomized system-selected IDs and ports, TCP fallback and DNSSEC
+remain open.

@@ -440,9 +440,10 @@ def test_dhcp6_exchange(connection: socket.socket) -> None:
 
 def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: bytes,
                          guest_mac: bytes, guest_ip: bytes, server_ip: bytes) -> bool:
+    dns_server = bytes((192, 0, 2, 53))
     if len(frame) >= 42 and frame[12:14] == b"\x08\x06" and frame[20:22] == b"\x00\x01" and \
-            frame[38:42] == server_ip:
-        arp = (b"\x00\x01\x08\x00\x06\x04\x00\x02" + peer_mac + server_ip +
+            frame[38:42] in (server_ip, dns_server):
+        arp = (b"\x00\x01\x08\x00\x06\x04\x00\x02" + peer_mac + frame[38:42] +
                frame[22:28] + frame[28:32])
         frame_write(connection, frame[6:12] + peer_mac + b"\x08\x06" + arp)
         return False
@@ -462,6 +463,38 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
         frame_write(connection, ipv4_udp_frame(server_ip, guest_ip, peer_mac, guest_mac,
                                                9001, 9000, response))
         return True
+    if len(frame) >= 42 and frame[12:14] == b"\x08\x00" and frame[23] == 17 and \
+            struct.unpack_from("!H", frame, 36)[0] == 53:
+        ip_length = struct.unpack_from("!H", frame, 16)[0]
+        udp_length = struct.unpack_from("!H", frame, 38)[0]
+        udp_checksum = checksum(frame[26:34] + bytes((0, 17)) + struct.pack("!H", udp_length) +
+                                frame[34:34 + udp_length]) if len(frame) >= 42 else -1
+        dns_server = bytes((192, 0, 2, 53))
+        if frame[26:30] != guest_ip or frame[30:34] != dns_server or \
+                struct.unpack_from("!H", frame, 34)[0] != 40001 or \
+                ip_length != 20 + udp_length or udp_length < 20 or \
+                14 + ip_length > len(frame) or checksum(frame[14:34]) != 0 or checksum(
+                frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
+                frame[34:34 + udp_length]) != 0:
+            raise RuntimeError(
+                "guest IPv4 DNS request failed address or checksum validation: "
+                f"len={len(frame)} ip={frame[26:34].hex()} "
+                f"ports={frame[34:38].hex()} lengths={frame[16:18].hex()}/{frame[38:40].hex()} "
+                f"ipcheck={checksum(frame[14:34]) if len(frame) >= 34 else -1} "
+                f"udpcheck={udp_checksum}")
+        query = frame[42:34 + udp_length]
+        question = b"\x07example\x04test\0" + struct.pack("!HH", 28, 1)
+        if len(query) != 41 or query[:12] != struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 1) or \
+                query[12:12 + len(question)] != question:
+            raise RuntimeError(f"invalid DNS-over-IPv4 question: {query.hex()}")
+        response = bytearray(query[:12 + len(question)])
+        struct.pack_into("!HHHHHH", response, 0, 0x1234, 0x8180, 1, 1, 0, 0)
+        response += b"\xc0\x0c" + struct.pack("!HHIH", 28, 1, 60, 16) + \
+            ipaddress.IPv6Address("2001:db8::42").packed
+        frame_write(connection, ipv4_udp_frame(dns_server, guest_ip, peer_mac, guest_mac,
+                                               53, struct.unpack_from("!H", frame, 34)[0],
+                                               bytes(response)))
+        return False
     return False
 
 
@@ -603,7 +636,7 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
 
     if ipv4_udp:
         deadline = time.monotonic() + 15
-        marker = b"AETHER IPV4 UDP CLIENT PASS"
+        marker = b"AETHER IPV4 DNS CLIENT PASS"
         pending_frame_bytes = bytearray()
         while marker not in serial and time.monotonic() < deadline:
             readable, _, _ = select.select([connection], [], [], 0.05)
@@ -630,7 +663,7 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
             if process.poll() is not None:
                 break
         if marker not in serial or not udp_client_pass:
-            raise RuntimeError(f"IPv4 UDP endpoint round trip failed; serial:\n{serial.decode(errors='replace')}")
+            raise RuntimeError(f"IPv4 UDP/DNS round trips failed; serial:\n{serial.decode(errors='replace')}")
 
 
 def receive_dhcp6(connection: socket.socket, expected_type: int) -> tuple[bytes, dict[int, list[bytes]]]:
@@ -1693,7 +1726,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             if source == "http_client.c":
                 libraries += ["http.c", "http_tcp.c"]
             if source == "ipv4_udp_client.c":
-                libraries += ["udp4_socket.c"]
+                libraries += ["udp4_socket.c", "dns.c", "dns_udp4.c"]
             subprocess.run([str(ROOT / "scripts/build-aex-c.sh"), str(ROOT / "tests" / source),
                             str(directory / name), name] + [str(ROOT / "userspace" / lib) for lib in libraries],
                            cwd=ROOT, check=True)
@@ -1904,7 +1937,7 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
             test_dhcp4_exchange(connection, process, selector, serial, ipv4_udp=True)
-            print(f"DHCPv4, ARP neighbor resolution and IPv4 UDP round trip passed under QEMU {firmware.upper()}")
+            print(f"DHCPv4, ARP, IPv4 UDP and DNS AAAA round trips passed under QEMU {firmware.upper()}")
             return
         if dhcp4:
             assert connection is not None
