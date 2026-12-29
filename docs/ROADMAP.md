@@ -178,7 +178,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add an isolated ring-3 compositor service and bounded window protocol over granted sibling IPC; integrate the named `compositor` service with `services.cfg` and shell `start`, passing only its task handle and bidirectional IPC grants to the client.
 - [x] Route translated keys to the first/focused window and hit-tested PS/2 mouse events to the window under the pointer; raise/focus on left press and verify QMP events reach the client.
 - [x] Negotiate IntelliMouse PS/2 wheel packets and expose signed wheel motion through the mouse syscall and window IPC event without changing structure sizes; verify injected wheel-up reaches ring 3 through both the foreground surface syscall and UEFI window service.
-- [ ] Verify the visible terminal-history and browser-page scrolling behavior under QEMU. Both clients compile with three-lines-per-notch scrolling; physical mouse behavior remains untested.
+- [x] Verify visible browser-page scrolling under UEFI QEMU for both HTTP and HTTPS: wheel-down reveals a lower-page marker and wheel-up restores the start; navigation, window resize/maximize/restore, and shutdown remain verified in the same runs.
+- [ ] Verify visible terminal-history scrolling under QEMU. The terminal compiles with three-lines-per-notch scrolling; physical mouse behavior remains untested.
 - [x] Detect client exit through revoked IPC grants, reclaim its windows, and verify damage restoration and slot reuse.
 - [x] Notify old and new focused windows over IPC and verify focus loss/gain while raising an overlapping client window.
 - [x] Draw a pointer cursor above service windows and verify its pixels, movement, and old-position repaint under UEFI QEMU.

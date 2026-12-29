@@ -133,8 +133,17 @@ def main():
                                 action("human-monitor-command",{"command-line":f"screendump {shot}"})
                                 data=shot.read_bytes(); header,offset=screen.ppm_header(data)
                                 width,height=map(int,header[1:3])
-                                for y in range(90,130):
-                                    for x in range(89,490):
+                                for y in range(90,min(130,height)):
+                                    for x in range(89,min(490,width)):
+                                        if screen.pixel(data,offset,x,y,width,height)==rgb: return True
+                                return False
+                            def page_color_present(rgb):
+                                shot=Path("build/browser-qemu.ppm")
+                                action("human-monitor-command",{"command-line":f"screendump {shot}"})
+                                data=shot.read_bytes(); header,offset=screen.ppm_header(data)
+                                width,height=map(int,header[1:3])
+                                for y in range(75,min(310,height)):
+                                    for x in range(89,min(530,width)):
                                         if screen.pixel(data,offset,x,y,width,height)==rgb: return True
                                 return False
                             def save_capture(name):
@@ -216,6 +225,35 @@ def main():
                                 if time.monotonic()>deadline:
                                     raise AssertionError(f"remote document not rendered: {output[-2000:]!r}")
                                 time.sleep(.15)
+                            scroll_marker=(1,166,84)
+                            require(not page_color_present(scroll_marker),
+                                    "bottom scroll marker appeared before wheel input")
+                            # Move into the document viewport (not the window title bar).
+                            move(230,250)
+                            move(-200,-280)
+                            move(20,70)
+                            for _ in range(4):
+                                action("input-send-event",{"events":[{"type":"btn",
+                                    "data":{"button":"wheel-down","down":True}}]})
+                                time.sleep(.12)
+                            deadline=time.monotonic()+8
+                            while not page_color_present(scroll_marker):
+                                if time.monotonic()>deadline:
+                                    raise AssertionError("wheel-down did not reveal the lower document")
+                                time.sleep(.1)
+                            for _ in range(4):
+                                action("input-send-event",{"events":[{"type":"btn",
+                                    "data":{"button":"wheel-up","down":True}}]})
+                                time.sleep(.12)
+                            deadline=time.monotonic()+8
+                            while page_color_present(scroll_marker):
+                                if time.monotonic()>deadline:
+                                    raise AssertionError("wheel-up did not return to the document start")
+                                time.sleep(.1)
+                            require(color_present((192,32,48)),
+                                    "document start was not visible after wheel-up")
+                            # Restore the pre-scroll pointer position for the legacy resize checks.
+                            move(-50,-40)
                             # Shrink the browser using the compositor's resize grip.
                             for dx,dy in ((100,70),(100,70),(100,64),(100,0),(20,0)):
                                 move(dx,dy)
@@ -284,9 +322,18 @@ def answer_dns_frame(connection,f):
     require(dst==53 and f[22:38]==local and size==len(f)-54 and
             not net.checksum(local+server+struct.pack("!I3xB",size,17)+f[54:]),"DNS datagram")
     query=f[62:]
-    require(query[12:]==b"\x07example\x04test\x00"+struct.pack("!HH",28,1),"DNS question")
-    response=bytearray(query)
-    struct.pack_into("!H",response,2,0x8180); struct.pack_into("!H",response,6,1)
+    question=b"\x07example\x04test\x00"+struct.pack("!HH",28,1)
+    require(len(query)>=12+len(question) and query[4:6]==b"\x00\x01" and
+            query[6:12]==b"\x00\x00\x00\x00\x00\x01" and
+            query[12:12+len(question)]==question,
+            f"DNS AAAA question: {query!r}")
+    # The browser advertises a 1232-byte UDP payload using a root-name OPT RR.
+    require(query[12+len(question):]==b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00",
+            f"DNS EDNS OPT: {query!r}")
+    # A server may answer an EDNS query without echoing an OPT record.
+    response=bytearray(query[:-11])
+    struct.pack_into("!H",response,2,0x8180)
+    struct.pack_into("!H",response,6,1); struct.pack_into("!H",response,10,0)
     response+=struct.pack("!HHHIH",0xc00c,28,1,60,16)+answer
     udp=bytearray(struct.pack("!HHHH",53,port,8+len(response),0)+response)
     struct.pack_into("!H",udp,6,net.checksum(server+local+struct.pack("!I3xB",len(udp),17)+udp) or 0xffff)
@@ -365,7 +412,10 @@ def serve_http(connection):
         send(port,remote+1,client+len(request),0x10)
     require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),
             f"HTTP final request after redirect: {request!r}")
-    body=b"<p style='color:#c02030'>Remote document</p>"
+    rows="".join(f"<p>Scroll test row {index:02d} with enough text</p>"
+                  for index in range(24))
+    body=("<p style='color:#c02030'>Remote document start</p>"+rows+
+          "<p style='color:#01a654'>BOTTOM SCROLL MARKER</p>").encode()
     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
     send(port,remote+1,client+len(request),0x18,response)
     while True:
@@ -416,7 +466,10 @@ def serve_https(connection,cert,key,redirected=False):
                                 if redirected:
                                     require(request.startswith(b"GET /page HTTP/1.1\r\nHost: example.test:8080\r\n"),
                                             f"HTTPS final request after redirect: {request!r}")
-                                    body=b"<p style='color:#c02030'>Remote document</p>"
+                                    rows="".join(f"<p>Scroll test row {index:02d} with enough text</p>"
+                                                  for index in range(24))
+                                    body=("<p style='color:#c02030'>Remote document start</p>"+rows+
+                                          "<p style='color:#01a654'>BOTTOM SCROLL MARKER</p>").encode()
                                     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
                                 else:
                                     require(request.startswith(b"GET /redirect?q=a+b&all=on&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
