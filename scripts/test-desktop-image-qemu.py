@@ -112,6 +112,16 @@ def main():
                             header, offset = ppm["ppm_header"](frame)
                             return ppm["pixel"](frame, offset, x, y, int(header[1]), int(header[2]))
 
+                        def terminal_history_signature():
+                            frame = capture().read_bytes()
+                            header, offset = ppm["ppm_header"](frame)
+                            width, height = map(int, header[1:3])
+                            left, right = 170, min(730, width)
+                            top, bottom = 145, min(390, height)
+                            return b"".join(frame[offset + (y * width + left) * 3:
+                                                  offset + (y * width + right) * 3]
+                                           for y in range(top, bottom))
+
                         def border(y):
                             return sample(8, y)
 
@@ -313,6 +323,32 @@ def main():
                         wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 5)
                         key("up")
                         key("down")
+
+                        def stable_terminal_history():
+                            previous = terminal_history_signature()
+                            deadline = time.monotonic() + 5
+                            while time.monotonic() < deadline:
+                                time.sleep(0.15)
+                                current = terminal_history_signature()
+                                if current == previous:
+                                    return current
+                                previous = current
+                            raise AssertionError("Terminal history did not settle after input")
+
+                        def wait_terminal_history_change(previous, description):
+                            deadline = time.monotonic() + 5
+                            while time.monotonic() < deadline:
+                                current = terminal_history_signature()
+                                if current != previous:
+                                    return current
+                                time.sleep(0.15)
+                            raise AssertionError(f"{description} did not change visible terminal history")
+
+                        history_bottom = stable_terminal_history()
+                        key("pgup")
+                        history_page_up = wait_terminal_history_change(history_bottom, "PageUp")
+                        key("pgdn")
+                        wait_terminal_history_change(history_page_up, "PageDown")
                         chord("ctrl", "d")
                         wait_for(b"AETHER TERMINAL CLOSED")
                         move(-100, -16)

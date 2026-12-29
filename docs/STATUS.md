@@ -36,8 +36,12 @@ HTTP and HTTPS. `make browser-qemu-test` and `make https-browser-qemu-test`
 passed under OVMF/QEMU with `EPYC-v4`: wheel-down made a uniquely colored
 bottom marker visible, wheel-up returned to the red start marker, and the
 existing links, history, GET form, IPv6 DNS, redirects, resize, maximize,
-restore, and shutdown checks still passed. Visible terminal-history scrolling
-still needs a QEMU check. No physical mouse was tested.
+restore, and shutdown checks still passed. `make desktop-image-qemu-test` also
+passed under
+OVMF/QEMU with `EPYC-v4`; after the terminal generated retained history, the
+framebuffer history region changed on PageUp and changed again on PageDown,
+then the rest of the desktop launch and window-control checks passed. No
+physical mouse was tested.
 
 ## 2026-12-29 — BIOS and UEFI system-disk regression
 
