@@ -463,7 +463,8 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
 
 def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray,
-                        ipv4_udp: bool = False, t2_rebind: bool = False) -> None:
+                        ipv4_udp: bool = False, t2_rebind: bool = False,
+                        acd_conflict: bool = False) -> None:
     peer_mac = bytes.fromhex("020000000001")
     server = bytes((192, 0, 2, 1))
     address = bytes((192, 0, 2, 42))
@@ -520,34 +521,34 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
     ack = dhcp4_reply(5, xid, MAC, address, server)
     frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, ack))
 
-    probe = frame_read(connection, 5)
-    if len(probe) != 42 or probe[:6] != b"\xff" * 6 or probe[12:14] != b"\x08\x06" or \
-            probe[20:22] != b"\x00\x01" or probe[28:32] != bytes(4) or probe[38:42] != address:
-        raise RuntimeError(f"DHCPv4 lease did not start with an ARP address probe: {probe.hex()}")
-    conflict = (MAC + peer_mac + b"\x08\x06" + b"\x00\x01\x08\x00\x06\x04\x00\x02" +
-                peer_mac + address + MAC + address)
-    frame_write(connection, conflict)
-    wait_serial(process, selector, serial, b"AETHER DHCP4 ADDRESS CONFLICT", 5)
-    decline, decline_options = read_request(5)
-    if decline_options.get(53) != [b"\x04"] or decline_options.get(50) != [address] or \
-            decline_options.get(54) != [server] or decline[12:16] != bytes(4):
-        raise RuntimeError("DHCPv4 client did not send a valid DHCPDECLINE for the conflicted address")
+    if acd_conflict:
+        probe = frame_read(connection, 5)
+        if len(probe) != 42 or probe[:6] != b"\xff" * 6 or probe[12:14] != b"\x08\x06" or \
+                probe[20:22] != b"\x00\x01" or probe[28:32] != bytes(4) or probe[38:42] != address:
+            raise RuntimeError(f"DHCPv4 lease did not start with an ARP address probe: {probe.hex()}")
+        conflict = (MAC + peer_mac + b"\x08\x06" + b"\x00\x01\x08\x00\x06\x04\x00\x02" +
+                    peer_mac + address + MAC + address)
+        frame_write(connection, conflict)
+        wait_serial(process, selector, serial, b"AETHER DHCP4 ADDRESS CONFLICT", 5)
+        decline, decline_options = read_request(5)
+        if decline_options.get(53) != [b"\x04"] or decline_options.get(50) != [address] or \
+                decline_options.get(54) != [server] or decline[12:16] != bytes(4):
+            raise RuntimeError("DHCPv4 client did not send a valid DHCPDECLINE for the conflicted address")
 
-    discover, options = read_request(15)
-    retry_xid = discover[4:8]
-    if retry_xid == xid or options.get(53) != [b"\x01"] or \
-            options.get(61) != [b"\x01" + MAC] or options.get(50) or options.get(54):
-        raise RuntimeError("DHCPv4 client did not reacquire with a fresh Discover after DHCPDECLINE")
-    new_address = bytes((192, 0, 2, 43))
-    retry_offer = dhcp4_reply(2, retry_xid, MAC, new_address, server)
-    frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, retry_offer))
-    retry_request, retry_options = read_request()
-    if retry_request[4:8] != retry_xid or retry_options.get(53) != [b"\x03"] or \
-            retry_options.get(50) != [new_address] or retry_options.get(54) != [server]:
-        raise RuntimeError("DHCPv4 client did not select the post-conflict replacement address")
-    retry_ack = dhcp4_reply(5, retry_xid, MAC, new_address, server)
-    frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, retry_ack))
-    address = new_address
+        discover, options = read_request(15)
+        retry_xid = discover[4:8]
+        if retry_xid == xid or options.get(53) != [b"\x01"] or \
+                options.get(61) != [b"\x01" + MAC] or options.get(50) or options.get(54):
+            raise RuntimeError("DHCPv4 client did not reacquire with a fresh Discover after DHCPDECLINE")
+        address = bytes((192, 0, 2, 43))
+        retry_offer = dhcp4_reply(2, retry_xid, MAC, address, server)
+        frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, retry_offer))
+        retry_request, retry_options = read_request()
+        if retry_request[4:8] != retry_xid or retry_options.get(53) != [b"\x03"] or \
+                retry_options.get(50) != [address] or retry_options.get(54) != [server]:
+            raise RuntimeError("DHCPv4 client did not select the post-conflict replacement address")
+        retry_ack = dhcp4_reply(5, retry_xid, MAC, address, server)
+        frame_write(connection, ipv4_udp_frame(server, broadcast, peer_mac, MAC, 67, 68, retry_ack))
     wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE ACK", 8)
 
     renew, options = read_request(6)
@@ -1895,7 +1896,8 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             assert connection is not None
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
-            test_dhcp4_exchange(connection, process, selector, serial, t2_rebind=True)
+            test_dhcp4_exchange(connection, process, selector, serial,
+                                t2_rebind=True, acd_conflict=True)
             print(f"DHCPv4 conflict decline/reacquisition, T1 renewal and T2 Rebind passed under QEMU {firmware.upper()}")
             return
         if dhcp or dhcp_info:
