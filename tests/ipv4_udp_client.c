@@ -11,7 +11,7 @@ int aether_main(void) {
         return 1;
     }
     static const uint8_t server[4] = {192, 0, 2, 1};
-    static uint8_t ping[512];
+    static uint8_t ping[AETHER_IPV4_UDP_QUEUED_MAX];
     for (unsigned i = 0; i < sizeof(ping); ++i) ping[i] = (uint8_t)(i % 251u);
     uint64_t deadline = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) + 6000;
     for (;;) {

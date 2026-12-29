@@ -8,10 +8,14 @@ Queued IPv4 UDP sockets can send and receive payloads up to 1232 bytes through
 bounded staged IPC. The original 40-byte send operation remains available.
 Four endpoint slots each hold one queued datagram to keep the network service
 under the AEX data/BSS ceiling; the current network-service BSS is 255,384
-bytes of 262,144 bytes. Host endpoint coverage assembles and reads a 512-byte
-datagram, and the QEMU peer verifies a 512-byte round trip under BIOS and UEFI
+bytes of 262,144 bytes. Host endpoint coverage assembles and reads a 1232-byte
+datagram, and the QEMU peer verifies a maximum-size 1232-byte round trip under BIOS and UEFI
 with the EPYC-v4 CPU profile. This establishes QEMU protocol behavior, not
 physical NIC compatibility.
+
+The full host regression target `make test` passed after updating the DHCPv4
+peer fixture to retain the original `PING`/`PONG` case and also validate the
+new 512-byte staged datagram.
 
 ## 2026-12-29 — Host regression suite and firmware image builds
 

@@ -210,6 +210,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add host-tested IPv4 local/on-link/default-gateway route selection from the DHCP lease and wire it into the IPv4 neighbor cache and user UDP endpoint.
 - [x] Add an eight-entry IPv4 neighbor cache with validated ARP learning, aging, bounded retries and failure state; retry pending user UDP sends while ARP resolution is active.
 - [x] Add Ring 3 IPv4 UDP bind/close/receive and bounded send IPC, with local delivery, DHCP route selection, ARP lookup and bounded automatic retries while neighbor resolution is pending.
+- [x] Extend queued IPv4 UDP sockets to 1232-byte datagrams with staged IPC sends and chunked receive reads; verify a maximum-size round trip under BIOS and UEFI QEMU and host-side queue/offset bounds.
 - [x] Verify DHCPv4 DORA, T1 renewal, ARP address probing and announcement, on-link ARP resolution, and bidirectional IPv4 UDP endpoint delivery under BIOS and UEFI QEMU with the EPYC-v4 profile.
 - [x] Verify DHCPv4 T2 rebinding under BIOS and UEFI QEMU: leave the T1 Renew unanswered, check broadcast Rebind without Server Identifier, and accept an ACK from a second server.
 - [x] Verify an actual ARP claim during address probing, DHCPDECLINE, a fresh Discover after the cooldown, and reacquisition with a different address under BIOS and UEFI QEMU.

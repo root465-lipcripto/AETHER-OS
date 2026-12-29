@@ -450,14 +450,17 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
             struct.unpack_from("!HH", frame, 34) == (9000, 9001):
         ip_length = struct.unpack_from("!H", frame, 16)[0]
         udp_length = struct.unpack_from("!H", frame, 38)[0]
+        payload = frame[42:34 + udp_length]
+        valid_payload = payload == b"PING" or (
+            len(payload) == 1232 and payload == bytes(i % 251 for i in range(1232)))
         if frame[26:30] != guest_ip or frame[30:34] != server_ip or ip_length != 20 + udp_length or \
                 udp_length < 12 or 14 + ip_length > len(frame) or checksum(frame[14:34]) != 0 or checksum(
                 frame[26:34] + b"\0\x11" + struct.pack("!H", udp_length) +
-                frame[34:34 + udp_length]) != 0 or udp_length != 520 or \
-                frame[42:34 + udp_length] != bytes(i % 251 for i in range(512)):
+                frame[34:34 + udp_length]) != 0 or not valid_payload:
             raise RuntimeError("guest IPv4 UDP request failed checksum or payload validation")
+        response = b"PONG" if payload == b"PING" else payload
         frame_write(connection, ipv4_udp_frame(server_ip, guest_ip, peer_mac, guest_mac,
-                                               9001, 9000, frame[42:34 + udp_length]))
+                                               9001, 9000, response))
         return True
     return False
 
