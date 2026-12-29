@@ -15,6 +15,18 @@ an asynchronous Disable Slot command/completion path, which is still open.
 QEMU binary. Physical USB, hotplug re-enumeration and UEFI report delivery
 remain unverified.
 
+## 2026-12-29 — Asynchronous xHCI slot release
+
+After disconnect observation, the timer poller now posts a nonblocking
+`Disable Slot` command and matches its completion by command TRB address and
+slot ID. A successful completion clears the DCBAA entry and returns the six
+device-owned DMA pages to the allocator; a failed completion leaves them
+owned. The BIOS QEMU multi-device test removes the mouse through QMP and waits
+for both the disconnect and slot-release serial markers. `make xhci-test` and
+`make xhci-multi-qemu-test` passed. Root-port reset, addressing and control
+transfers still block, so hotplug re-enumeration, UEFI HID delivery and
+physical USB remain open.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

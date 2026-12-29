@@ -54,6 +54,13 @@ struct aether_xhci_device {
     struct aether_xhci_hid_interface hid;
 };
 
+enum aether_xhci_device_event {
+    AETHER_XHCI_DEVICE_EVENT_NONE,
+    AETHER_XHCI_DEVICE_EVENT_DISCONNECTED,
+    AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED,
+    AETHER_XHCI_DEVICE_EVENT_DISABLE_FAILED
+};
+
 /* Parse read-only xHCI capability registers from a bounded mapped BAR. */
 bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
                                     struct aether_xhci_capabilities *out);
@@ -70,8 +77,9 @@ bool aether_xhci_poll_event(struct aether_xhci_event *out);
 /* Return one completed boot-HID interrupt-IN report without blocking. */
 bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
                                  uint16_t *length, uint8_t *protocol);
-/* Observe root-port removal without blocking or releasing device DMA state. */
-bool aether_xhci_poll_disconnect(uint8_t *slot_id, uint8_t *port);
+/* Poll root-port removal and asynchronous Disable Slot completion. */
+enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
+                                                            uint8_t *port);
 uint32_t aether_xhci_hid_completion_count(void);
 uint8_t aether_xhci_hid_last_completion(void);
 uint8_t aether_xhci_hid_endpoint_state(void);

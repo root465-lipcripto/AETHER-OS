@@ -42,9 +42,12 @@ releasing those pages; pages remain reserved if the halt cannot be confirmed.
 Event consumption is currently polling based. The bounded poll helper checks
 the Event Ring Cycle bit, advances its one-segment dequeue pointer, toggles the
 consumer cycle at wrap, and updates ERDP. The command ring is ready, but the
-kernel supports serial `Enable Slot`, `Disable Slot`, and `Address Device`
-commands. Non-command events observed during a command wait are retained in a
-bounded software queue for later polling.
+kernel uses synchronous `Enable Slot`, boot-time `Disable Slot`, and
+`Address Device` commands. At runtime, a disconnected device's `Disable Slot`
+is posted asynchronously and matched by command TRB address and slot ID. A
+successful completion clears its DCBAA entry before reclaiming device DMA;
+failed completion leaves DMA allocated. Non-command events observed during a
+command wait are retained in a bounded software queue for later polling.
 
 For each connected root port, the kernel clears stale RW1C status changes,
 issues a USB port reset, and polls for reset completion and an enabled port.
@@ -82,7 +85,9 @@ remain unsupported.
 - Connected devices are enumerated into independent xHCI slot state during
   boot. Root-port disconnection is detected by the timer poller, HID reports
   stop being re-armed for the disconnected slot, and the kernel reports the
-  port and slot. Slot teardown and hotplug re-enumeration are not implemented.
+  port and slot. The driver submits `Disable Slot` asynchronously and releases
+  the slot's six DMA pages only after a successful command completion. Hotplug
+  re-enumeration is not implemented.
 - Only the first boot HID interface on each device is configured, and only for
   high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
@@ -120,11 +125,14 @@ keyboard and mouse tests passed in BIOS QEMU;
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
 through their respective queues. The multi-device test also passed in BIOS
-QEMU. It then removes the mouse with QMP `device_del` and observes port 6 / slot
-2 disconnect notification. The driver retains the slot and DMA pages because
-the controller has no asynchronous runtime Disable Slot and completion path
-yet. The separate BIOS/UEFI setup target could not finish its UEFI phase in
-the current environment because OVMF variable-store firmware is absent.
+QEMU. It then removes the mouse with QMP `device_del`, observes port 6 / slot
+2 disconnect notification, and waits for successful asynchronous `Disable
+Slot` completion and DMA reclamation. The command completion is matched by
+both slot ID and command-ring TRB address. If the command fails, DMA remains
+owned and allocated. Root-port reset and device enumeration still use bounded
+synchronous control paths and cannot yet run as hotplug work. The separate
+BIOS/UEFI setup target could not finish its UEFI phase in the current
+environment because OVMF variable-store firmware is absent.
 
 ## Specification references
 

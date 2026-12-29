@@ -102,11 +102,13 @@ def main() -> None:
                     {"type": "key", "data": {"down": False,
                      "key": {"type": "qcode", "data": "a"}}}]})
                 action("device_del", {"id": "hidmouse"})
-                wait_serial(b"AETHER XHCI DEVICE DISCONNECTED port=6 slot=2 DMA retained",
+                wait_serial(b"AETHER XHCI DEVICE DISCONNECTED port=6 slot=2 disable pending",
+                            timeout=5.0)
+                wait_serial(b"AETHER XHCI SLOT RELEASED port=6 slot=2 DMA reclaimed",
                             timeout=5.0)
                 print("BIOS: separate xHCI slots delivered keyboard and mouse input "
-                      "simultaneously with i8042 disabled; mouse removal was detected "
-                      "without releasing controller-owned DMA")
+                      "simultaneously with i8042 disabled; QMP mouse removal completed "
+                      "Disable Slot and reclaimed its DMA pages")
                 stream.close()
         finally:
             if process.poll() is None:

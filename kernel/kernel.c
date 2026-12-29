@@ -191,8 +191,22 @@ static bool dispatch_xhci_hid_input(void) {
     static bool polling_reported;
     static uint32_t seen_completions;
     uint8_t disconnected_slot = 0, disconnected_port = 0;
-    if (aether_xhci_poll_disconnect(&disconnected_slot, &disconnected_port)) {
+    enum aether_xhci_device_event device_event =
+        aether_xhci_poll_device_event(&disconnected_slot, &disconnected_port);
+    if (device_event == AETHER_XHCI_DEVICE_EVENT_DISCONNECTED) {
         serial_puts("AETHER XHCI DEVICE DISCONNECTED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" disable pending\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED) {
+        serial_puts("AETHER XHCI SLOT RELEASED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" DMA reclaimed\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_DISABLE_FAILED) {
+        serial_puts("AETHER XHCI SLOT DISABLE FAILED port=");
         serial_put_u64(disconnected_port);
         serial_puts(" slot=");
         serial_put_u64(disconnected_slot);

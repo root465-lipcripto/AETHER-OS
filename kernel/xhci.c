@@ -56,7 +56,10 @@ _Static_assert(sizeof(struct xhci_trb) == 16u, "xHCI TRB size");
 _Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
 
 struct xhci_device_slot {
-    bool active, connected, disconnect_reported;
+    bool active, connected;
+    bool disable_pending, disable_completed, disable_failed;
+    bool disable_failure_reported;
+    uint64_t disable_trb;
     uint8_t slot_id, port, speed;
     uint16_t ep0_max_packet;
     uint16_t vendor_id, product_id;
@@ -186,6 +189,31 @@ static void release_dma_pages(void) {
     controller.event_ring = controller.erst = controller.scratchpad_array = 0;
 }
 
+static bool release_owned_dma_page(uint64_t page) {
+    if (!page) return true;
+    for (uint32_t i = 0; i < controller.page_count; ++i) {
+        if (controller.pages[i] != page) continue;
+        if (!aether_page_free(page)) return false;
+        controller.pages[i] = controller.pages[--controller.page_count];
+        return true;
+    }
+    return false;
+}
+
+static bool release_device_dma(struct xhci_device_slot *device) {
+    if (!device) return false;
+    uint64_t *pages[] = {
+        &device->hid_report, &device->hid_ring, &device->descriptor_buffer,
+        &device->ep0_ring, &device->input_context, &device->output_context,
+    };
+    for (uint32_t i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
+        if (!*pages) continue;
+        if (!release_owned_dma_page(*pages[i])) return false;
+        *pages[i] = 0;
+    }
+    return true;
+}
+
 static bool read_event_ring(struct aether_xhci_event *out) {
     volatile struct xhci_trb *ring =
         (volatile struct xhci_trb *)(uintptr_t)controller.event_ring;
@@ -217,9 +245,8 @@ static bool defer_event(const struct aether_xhci_event *event) {
     return true;
 }
 
-static bool submit_command(uint8_t type, uint8_t slot_id, uint64_t parameter,
-                           uint32_t extra_control,
-                           struct aether_xhci_event *completion) {
+static bool post_command(uint8_t type, uint8_t slot_id, uint64_t parameter,
+                         uint32_t extra_control, uint64_t *command_pointer) {
     if (!controller.ready || controller.command_enqueue >= XHCI_RING_TRBS - 1u)
         return false;
     struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)controller.command_ring;
@@ -237,13 +264,22 @@ static bool submit_command(uint8_t type, uint8_t slot_id, uint64_t parameter,
                        ((uint32_t)slot_id << XHCI_TRB_SLOT_SHIFT) |
                        extra_control | controller.command_cycle;
     __asm__ volatile("mfence" ::: "memory");
+    if (command_pointer)
+        *command_pointer = controller.command_ring + (uint64_t)index * sizeof(*command);
     if (++controller.command_enqueue == XHCI_RING_TRBS - 1u) {
         controller.command_enqueue = 0;
         controller.command_cycle ^= 1u;
     }
     mmio_write32(controller.bar, controller.doorbell_offset, 0u);
-    uint64_t expected_pointer = controller.command_ring +
-                                (uint64_t)index * sizeof(struct xhci_trb);
+    return true;
+}
+
+static bool submit_command(uint8_t type, uint8_t slot_id, uint64_t parameter,
+                           uint32_t extra_control,
+                           struct aether_xhci_event *completion) {
+    uint64_t expected_pointer;
+    if (!post_command(type, slot_id, parameter, extra_control, &expected_pointer))
+        return false;
     for (uint32_t attempt = 0; attempt < 10000000u; ++attempt) {
         struct aether_xhci_event event;
         if (!read_event_ring(&event)) {
@@ -754,8 +790,13 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
     return true;
 
 fail_slot:
-    if (aether_xhci_disable_slot(slot_id))
+    if (aether_xhci_disable_slot(slot_id)) {
         ((uint64_t *)(uintptr_t)controller.dcbaa)[slot_id] = 0;
+        uint64_t pages[] = {hid_report, hid_ring, descriptor_buffer,
+                            ep0_ring, input_context, output_context};
+        for (uint32_t i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i)
+            if (pages[i]) (void)release_owned_dma_page(pages[i]);
+    }
     return false;
 }
 
@@ -977,24 +1018,93 @@ bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
     return valid_report && rearmed;
 }
 
-bool aether_xhci_poll_disconnect(uint8_t *slot_id, uint8_t *port) {
-    if (!controller.ready || !slot_id || !port) return false;
-    for (uint16_t id = 1; id <= controller.max_slots; ++id) {
-        struct xhci_device_slot *device = &controller.devices[id];
-        if (!device->active || device->port == 0 || device->port > controller.max_ports)
-            continue;
-        uint32_t status = mmio_read32(controller.bar,
-            controller.ports_offset + ((uint32_t)device->port - 1u) * 0x10u);
-        if ((status & XHCI_PORTSC_CONNECTED) != 0) continue;
-        device->connected = false;
-        device->hid_transfer_pending = false;
-        if (device->disconnect_reported) continue;
-        device->disconnect_reported = true;
-        *slot_id = (uint8_t)id;
-        *port = device->port;
+static bool take_disable_completion(struct xhci_device_slot *device,
+                                    struct aether_xhci_event *completion,
+                                    bool *event_ring_checked) {
+    if (!device || !completion || !device->disable_pending) return false;
+    uint8_t scan = controller.pending_count;
+    while (scan-- != 0) {
+        struct aether_xhci_event event = controller.pending[controller.pending_head];
+        controller.pending_head = (uint8_t)((controller.pending_head + 1u) %
+                                            XHCI_PENDING_EVENTS);
+        --controller.pending_count;
+        uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
+        uint8_t slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
+        if (type == XHCI_TRB_COMMAND_COMPLETION_EVENT &&
+            slot == device->slot_id && event.parameter == device->disable_trb) {
+            *completion = event;
+            return true;
+        }
+        (void)defer_event(&event);
+    }
+    if (!event_ring_checked || *event_ring_checked) return false;
+    struct aether_xhci_event event;
+    *event_ring_checked = true;
+    if (!read_event_ring(&event)) return false;
+    uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
+    uint8_t slot = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
+    if (type == XHCI_TRB_COMMAND_COMPLETION_EVENT &&
+        slot == device->slot_id && event.parameter == device->disable_trb) {
+        *completion = event;
         return true;
     }
+    (void)defer_event(&event);
     return false;
+}
+
+enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
+                                                             uint8_t *port) {
+    if (!controller.ready || !slot_id || !port)
+        return AETHER_XHCI_DEVICE_EVENT_NONE;
+    bool event_ring_checked = false;
+    for (uint16_t id = 1; id <= controller.max_slots; ++id) {
+        struct xhci_device_slot *device = &controller.devices[id];
+        if (!device->active) continue;
+        if (device->disable_pending) {
+            struct aether_xhci_event completion;
+            if (take_disable_completion(device, &completion, &event_ring_checked)) {
+                device->disable_pending = false;
+                if (((completion.status >> 24) & 0xffu) == 1u) {
+                    device->disable_completed = true;
+                    ((uint64_t *)(uintptr_t)controller.dcbaa)[id] = 0;
+                } else device->disable_failed = true;
+            }
+        }
+        if (device->disable_failed) {
+            if (!device->disable_failure_reported) {
+                device->disable_failure_reported = true;
+                *slot_id = (uint8_t)id;
+                *port = device->port;
+                return AETHER_XHCI_DEVICE_EVENT_DISABLE_FAILED;
+            }
+            continue;
+        }
+        if (device->disable_completed) {
+            if (!release_device_dma(device)) continue;
+            *slot_id = (uint8_t)id;
+            *port = device->port;
+            controller.devices[id] = (struct xhci_device_slot){0};
+            return AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED;
+        }
+        if (device->disable_pending || device->port == 0 ||
+            device->port > controller.max_ports) continue;
+        uint32_t status = mmio_read32(controller.bar,
+            controller.ports_offset + ((uint32_t)device->port - 1u) * 0x10u);
+        if (device->connected && (status & XHCI_PORTSC_CONNECTED) != 0) continue;
+        bool first_observation = device->connected;
+        device->connected = false;
+        device->hid_transfer_pending = false;
+        if (!device->disable_failed &&
+            post_command(XHCI_TRB_DISABLE_SLOT, (uint8_t)id, 0, 0,
+                         &device->disable_trb))
+            device->disable_pending = true;
+        if (first_observation) {
+            *slot_id = (uint8_t)id;
+            *port = device->port;
+            return AETHER_XHCI_DEVICE_EVENT_DISCONNECTED;
+        }
+    }
+    return AETHER_XHCI_DEVICE_EVENT_NONE;
 }
 
 uint32_t aether_xhci_hid_completion_count(void) {
