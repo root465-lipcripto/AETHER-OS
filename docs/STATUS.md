@@ -1545,3 +1545,18 @@ launches, taskbar behavior, and window controls. Browser GET forms, including
 repeated multiple-selection parameters, passed the independent HTTP and HTTPS
 peer tests. These are QEMU/KVM results; bare-metal boot, physical storage and
 peripheral behavior remain unverified.
+
+## 2026-12-29 — GPT system-disk boot and desktop interaction
+
+Using the existing `build/AETHER-system.raw` as a read-only source with QEMU
+snapshots, the GPT system-disk regression passed under UEFI and BIOS. UEFI
+booted the desktop from its own AFS partition through VirtIO and NVMe, retained
+the provisioned IID secret across reboot, isolated writes from unrelated disks,
+and rejected duplicate ESP identities plus missing or damaged kernels. BIOS
+passed VirtIO and NVMe boot, data writes and remounts, unrelated-disk isolation,
+duplicate identity rejection, and rejection of damaged primary or backup GPT
+and embedded kernel data. The full desktop interaction test then passed from
+the GPT disk under both firmware paths, covering icon hover, app launches,
+taskbar behavior and window controls. The source system image was not
+regenerated during these runs. All evidence is emulated; bare-metal storage
+and firmware behavior remain unverified.
