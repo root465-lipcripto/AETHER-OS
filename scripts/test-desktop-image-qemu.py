@@ -86,6 +86,7 @@ def main():
                             response = reply()
                             if "return" not in response:
                                 raise RuntimeError(response)
+                            return response["return"]
 
                         def move(dx, dy):
                             action("input-send-event", {"events": [
@@ -520,9 +521,29 @@ def main():
                         wait_color(115, 82, (40, 90, 156))
                         key("q")
                         wait_for(b"AETHER SETTINGS CLOSED", 5)
+                        # Verify that init delegates system control to the
+                        # graphical terminal and that its poweroff command
+                        # reaches the ACPI S5 path. QEMU stays alive because
+                        # this integration test uses -no-shutdown.
+                        key("f5")
+                        wait_for(b"AETHER TERMINAL READY", 4)
+                        type_text("poweroff")
+                        key("ret")
+                        deadline = time.monotonic() + 8
+                        status = None
+                        while time.monotonic() < deadline:
+                            status = action("query-status", {})
+                            if status.get("status") == "shutdown":
+                                break
+                            time.sleep(0.1)
+                        if not status or status.get("status") != "shutdown":
+                            data = serial.read_bytes() if serial.exists() else b""
+                            raise AssertionError(
+                                "graphical terminal poweroff did not reach QEMU shutdown: "
+                                f"status={status!r}, serial={data[-2000:]!r}")
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
-                print(f"{firmware}: icon hover, launches, taskbar and window controls verified from the {source}")
+                print(f"{firmware}: icon hover, launches, taskbar, window controls and terminal ACPI poweroff verified from the {source}")
             finally:
                 process.terminate()
                 try:

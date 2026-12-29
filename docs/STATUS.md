@@ -1597,3 +1597,8 @@ right received `EACCES` for reboot and poweroff, and separate authorized init
 runs caused QEMU reset and shutdown. Tests use a temporary 1 MiB AFS image and
 do not modify the persistent desktop image. Physical firmware behavior and AML
 method execution remain unverified.
+
+The UEFI desktop integration test also launches the graphical terminal,
+submits `poweroff`, and confirms QMP reports the guest in `shutdown` state.
+This verifies the init-to-terminal capability delegation and the application
+syscall path through ACPI S5, in addition to the init-shell poweroff test.
