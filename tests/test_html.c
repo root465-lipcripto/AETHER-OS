@@ -55,6 +55,11 @@ int main(void) {
     rendered(text,sizeof(text));
     assert(strstr(text,"4. four") && strstr(text,"9. nine") && strstr(text,"10. ten") &&
            strstr(text,"-2. negative") && strstr(text,"0. zero"));
+    parse("<ol reversed><li>three</li><li value='7'>seven</li><li>six</li></ol>"
+          "<ol reversed start='2'><li>two</li><li>one</li><li>zero</li></ol>",40);
+    rendered(text,sizeof(text));
+    assert(strstr(text,"3. three") && strstr(text,"7. seven") && strstr(text,"6. six") &&
+           strstr(text,"2. two") && strstr(text,"1. one") && strstr(text,"0. zero"));
     parse("<ol start='1000000000'><li>first</li><li>second</li></ol>"
           "<ol start='4x'><li>still one</li></ol>",40);
     rendered(text,sizeof(text));

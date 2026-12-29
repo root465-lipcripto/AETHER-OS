@@ -30,6 +30,7 @@ struct aether_html_node {
     uint8_t form_flags;
     int32_t list_number;
     bool list_number_present;
+    bool list_reversed;
     uint16_t parent, first, last, next;
     uint8_t tag;
 };

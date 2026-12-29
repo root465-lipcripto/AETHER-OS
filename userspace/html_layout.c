@@ -312,13 +312,20 @@ static int32_t list_item_number(const struct aether_html_document *d, uint16_t i
     const struct aether_html_node *item = &d->nodes[id];
     if (!item->parent || d->nodes[item->parent].tag != AETHER_HTML_OL) return 0;
     const struct aether_html_node *list = &d->nodes[item->parent];
-    int32_t number = list->list_number_present ? list->list_number : 1;
+    int32_t number = list->list_number;
+    if (!list->list_number_present) {
+        number = list->list_reversed ? 0 : 1;
+        if (list->list_reversed)
+            for (uint16_t sibling=d->nodes[item->parent].first; sibling; sibling=d->nodes[sibling].next)
+                if (d->nodes[sibling].tag==AETHER_HTML_LI && number<999999999) ++number;
+    }
     for (uint16_t sibling = d->nodes[item->parent].first; sibling; sibling = d->nodes[sibling].next) {
         const struct aether_html_node *entry = &d->nodes[sibling];
         if (entry->tag != AETHER_HTML_LI) continue;
         if (entry->list_number_present) number = entry->list_number;
         if (sibling == id) return number;
-        if (number < 999999999) ++number;
+        if (list->list_reversed) { if (number > -999999999) --number; }
+        else if (number < 999999999) ++number;
     }
     return 0;
 }

@@ -188,6 +188,8 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"disabled")) node->form_flags |= AETHER_HTML_ATTR_DISABLED;
         else if (equal(s+start,name_len,"checked")) node->form_flags |= AETHER_HTML_ATTR_CHECKED;
         else if (equal(s+start,name_len,"required")) node->form_flags |= AETHER_HTML_ATTR_REQUIRED;
+        else if (equal(s+start,name_len,"reversed") && node->tag == AETHER_HTML_OL)
+            node->list_reversed = true;
         else if (equal(s+start,name_len,"start") && node->tag == AETHER_HTML_OL) {
             bool valid = length != 0;
             size_t at = value;

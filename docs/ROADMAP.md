@@ -297,6 +297,7 @@ quote ICMPv6 PTB resegmentation under BIOS and UEFI.
 - [x] Verify bounded browser redirects over HTTP and HTTPS in UEFI QEMU; host tests cover fragment inheritance, supported statuses and the five-hop limit.
 - [x] Render ordered-list decimal markers separately from unordered-list bullets; verify host layout output and retain the browser QEMU regression path.
 - [x] Honor bounded signed HTML ordered-list `start` and list-item `value` attributes; test invalid, negative and zero ordinals.
+- [x] Support reversed HTML ordered lists, deriving the initial ordinal from list length unless `start` is supplied; preserve per-item overrides.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.
 
