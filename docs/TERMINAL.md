@@ -38,9 +38,11 @@ program and displays its argument. `run readline` starts a program that
 prompts for a line. Type and edit the line, then press Enter. Ctrl+D at an
 empty line closes the child's input. Ctrl+C requests that the child stop.
 
-![A child reading an edited line in QEMU](assets/aether-terminal-input-qemu.png) Programs launched by the terminal receive
-no AFS or network rights. They can still use their normal nonprivileged
-syscalls. The terminal itself receives AFS rights to support the file commands.
+![A child reading an edited line in QEMU](assets/aether-terminal-input-qemu.png)
+
+Programs launched by the terminal receive no AFS or network rights. They can
+still use their normal nonprivileged syscalls. The terminal itself receives
+AFS rights to support the file commands.
 
 ## Pipes and redirection
 
@@ -70,15 +72,19 @@ Variable names start with a letter or underscore and contain letters, digits,
 or underscores. Set a value with `set NAME VALUE`; remaining arguments are
 joined with spaces. Use `$NAME` or `${NAME}` in command arguments. Undefined
 variables expand to an empty string. Values are local to the terminal session,
-with a 16-entry table and a 127-byte limit per value. Expansion applies to
-ordinary commands; pipeline parsing currently happens before variable expansion.
+with a 16-entry table and a 127-byte limit per value. Pipelines are parsed
+before expansion; expanded values remain within their original argument or
+redirection path, so `|`, `<`, and `>` inside a value do not add operators.
 
 `source PATH` reads an AFS text file and runs one command per line. Empty lines
 and lines whose first non-space character is `#` are ignored. Lines are limited
 to 255 bytes and nested sources to four levels. Scripts can use the terminal's
-AFS commands and variables. A script cannot leave a child or pipeline running;
-such a command is stopped and reported as an error. Scripts do not yet have
-conditionals, loops, positional parameters, or an independent exit status.
+AFS commands and variables, plus nested `if`, `else`, and `fi` blocks to depth
+four. Conditions support `defined NAME`, `$VALUE == TEXT`, and
+`$VALUE != TEXT`; inactive branches are skipped. Malformed blocks, duplicate
+`else`, and a missing `fi` fail the script. A script cannot leave a child or
+pipeline running; such a command is stopped and reported as an error. Loops,
+positional parameters, and an independent exit status are not supported.
 
 ## Current limits
 
@@ -102,6 +108,8 @@ syscall 56. See the [syscall ABI](SYSCALL_ABI.md).
 `make terminal-env-test` checks variable validation, updates, removal, expansion,
 table limits and malformed references.
 `make terminal-pipeline-test` checks operator parsing and invalid syntax.
+`make terminal-script-test` checks condition evaluation, nesting, skipped
+branches and malformed block structure.
 `make task-input-test` checks queue capacity, wraparound and EOF.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
 launcher, directory creation, child execution, edited input, EOF, pipelines, redirection and close
