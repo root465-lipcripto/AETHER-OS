@@ -20,6 +20,8 @@ def main():
     parser.add_argument("--system-disk", action="store_true",
                         help="boot the GPT system disk instead of separate development images")
     parser.add_argument("--bios", action="store_true", help="boot the system disk through BIOS")
+    parser.add_argument("--afs-image", type=Path, default=ROOT / "build/AETHER-desktop.afs",
+                        help="use this AFS image without rebuilding it")
     args = parser.parse_args()
     if args.bios and not args.system_disk:
         parser.error("--bios requires --system-disk")
@@ -43,7 +45,7 @@ def main():
                         "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
         else:
             command += ["-drive", f"format=raw,snapshot=on,file={ROOT / 'build/AETHER-UEFI.img'},if=ide",
-                        "-drive", f"if=none,id=afs0,format=raw,snapshot=on,file={ROOT / 'build/AETHER-desktop.afs'}",
+                        "-drive", f"if=none,id=afs0,format=raw,snapshot=on,file={args.afs_image}",
                         "-device", "virtio-blk-pci,drive=afs0,disable-modern=on"]
         command += ["-no-reboot", "-no-shutdown"]
         with (work / "errors").open("wb") as errors:
@@ -58,6 +60,8 @@ def main():
                         time.sleep(0.1)
                     if marker == b"AETHER TERMINAL PIPELINE OK" and os.environ.get("AETHER_DESKTOP_DEBUG"):
                         shutil.copyfile(capture(), ROOT / "build/desktop-pipeline-debug.ppm")
+                    if marker == b"AETHER TERMINAL PROCESS LIST READY" and os.environ.get("AETHER_DESKTOP_DEBUG"):
+                        shutil.copyfile(capture(), ROOT / "build/desktop-process-list-debug.ppm")
                     raise AssertionError(f"Missing {marker!r}: {data[-1500:]!r}")
 
                 wait_for(b"AETHER USER COMPOSITOR SERVICE READY")
@@ -251,6 +255,8 @@ def main():
                         type_text("run task-list-denied")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PROGRAM EXIT OK")
+                        type_text("clear")
+                        key("ret")
                         type_text("mkdir termtest")
                         key("ret")
                         wait_for(b"AETHER TERMINAL DIRECTORY CREATED")
@@ -264,7 +270,7 @@ def main():
                         wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 2)
                         # The first glyph of the captured word "world" is painted
                         # in the output row after the submitted command.
-                        wait_color(111, 196, (216, 227, 239))
+                        wait_color(111, 166, (216, 227, 239))
                         save_capture("aether-terminal")
                         key("up")
                         key("ret")
