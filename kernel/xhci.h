@@ -107,6 +107,9 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
    endpoint in one bounded USB configuration descriptor. */
 bool aether_xhci_find_boot_hid(const uint8_t *descriptor, uint16_t length,
                                struct aether_xhci_hid_interface *interface);
+/* Translate USB interrupt bInterval to the xHCI Endpoint Context field. */
+bool aether_xhci_encode_interrupt_interval(uint8_t speed, uint8_t b_interval,
+                                           uint8_t *interval_field);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

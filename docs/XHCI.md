@@ -94,9 +94,12 @@ remain unsupported.
   stay in the event queue until the enumerator consumes them. BIOS QEMU now
   verifies a replacement mouse reaches HID-ready state and completes an
   interrupt transfer after QMP input injection.
-- Only the first boot HID interface on each device is configured, and only for
-  high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
-  reports are delivered in BIOS QEMU.
+- Only the first boot HID interface on each device is configured. Full-/low-
+  speed interrupt intervals are translated from 1 ms units to the xHCI
+  power-of-two microframe field; high-/SuperSpeed intervals 1 through 16 map
+  directly to exponents 0 through 15. Runtime reports are verified for
+  full-speed and high-speed mouse devices; low-speed and SuperSpeed devices
+  still need QEMU coverage.
 - USB keyboard and mouse delivery, including hotplug, is verified in QEMU only.
   Physical AMD USB controllers, full-speed devices, and alternate HID
   protocols remain untested.
@@ -128,6 +131,12 @@ The test proves this path in the QEMU model only. `make xhci-mouse-qemu-test`
 uses `usb-mouse`, waits for the desktop compositor, and verifies relative X/Y
 motion plus left-button state through the same foreground input queue. Both
 keyboard and mouse tests passed in BIOS QEMU;
+`make xhci-full-speed-mouse-qemu-test` and
+`make xhci-full-speed-mouse-uefi-qemu-test` additionally bind a USB 1.1
+full-speed mouse, check speed ID 1 and descriptor `bInterval=10`, and verify a
+relative-motion/button report reaches the input queue. Host tests check the
+xHCI interval encoding at full-speed boundaries, low-speed maximum interval,
+high-/SuperSpeed bounds, and invalid inputs.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
 through their respective queues. The multi-device test passes in BIOS and UEFI
@@ -146,8 +155,8 @@ the HID-ready marker for that returned slot ID. QMP then injects relative
 motion and a button press and the test requires the matching mouse report to
 reach the foreground input queue. Enumeration control completions are retained
 by the shared event poller until the state machine consumes them. The BIOS and
-UEFI multi-device tests both verify this hotplug path; physical AMD devices and
-broader HID speed/interval coverage remain open.
+UEFI multi-device tests both verify this hotplug path; low-/SuperSpeed runtime
+coverage, broader interval values, and physical AMD devices remain open.
 
 ## Specification references
 

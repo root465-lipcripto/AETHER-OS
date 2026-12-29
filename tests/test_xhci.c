@@ -99,6 +99,22 @@ int main(void) {
     assert(aether_xhci_find_boot_hid(boot_mouse, sizeof(boot_mouse), &hid));
     assert(hid.protocol == 2 && hid.endpoint_address == 0x82 &&
            hid.max_packet_size == 3 && hid.interval == 4);
+    uint8_t interval_field = 0xffu;
+    assert(aether_xhci_encode_interrupt_interval(1u, 1u, &interval_field) &&
+           interval_field == 3u);
+    assert(aether_xhci_encode_interrupt_interval(1u, 10u, &interval_field) &&
+           interval_field == 6u);
+    assert(aether_xhci_encode_interrupt_interval(2u, 255u, &interval_field) &&
+           interval_field == 10u);
+    assert(aether_xhci_encode_interrupt_interval(3u, 1u, &interval_field) &&
+           interval_field == 0u);
+    assert(aether_xhci_encode_interrupt_interval(4u, 16u, &interval_field) &&
+           interval_field == 15u);
+    assert(!aether_xhci_encode_interrupt_interval(0u, 1u, &interval_field));
+    assert(!aether_xhci_encode_interrupt_interval(1u, 0u, &interval_field));
+    assert(!aether_xhci_encode_interrupt_interval(3u, 17u, &interval_field));
+    assert(!aether_xhci_encode_interrupt_interval(5u, 1u, &interval_field));
+    assert(!aether_xhci_encode_interrupt_interval(1u, 1u, 0));
     assert(!aether_xhci_find_boot_hid(boot_keyboard, sizeof(boot_keyboard) - 1u, &hid));
     uint8_t malformed_hid[sizeof(boot_keyboard)];
     memcpy(malformed_hid, boot_keyboard, sizeof(malformed_hid));

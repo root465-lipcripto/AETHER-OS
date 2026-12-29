@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -14,20 +16,42 @@ ROOT = Path(__file__).resolve().parents[1]
 def main() -> None:
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     cpu = os.environ.get("AETHER_QEMU_CPU", "EPYC-v4")
+    firmware = os.environ.get("AETHER_XHCI_FIRMWARE", "BIOS").upper()
+    if firmware not in ("BIOS", "UEFI"):
+        raise SystemExit("AETHER_XHCI_FIRMWARE must be BIOS or UEFI")
+    speed = os.environ.get("AETHER_XHCI_MOUSE_SPEED", "high").lower()
+    if speed not in ("high", "full"):
+        raise SystemExit("AETHER_XHCI_MOUSE_SPEED must be high or full")
+    speed_id = 3 if speed == "high" else 1
+    expected_interval = 7 if speed == "high" else 10
+    usb_version = ",usb_version=1" if speed == "full" else ""
     image = ROOT / "build/AETHER-system.raw"
     if not image.is_file():
         raise SystemExit("missing GPT system disk; run make system-disk first")
     with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="xhci-mouse-") as directory:
         work = Path(directory)
         serial_path, qmp_path = work / "serial.log", work / "qmp"
-        command = [qemu, "-machine", "pc,i8042=off", "-cpu", cpu, "-smp", "1",
+        machine = "pc,i8042=off" if firmware == "BIOS" else "q35,i8042=off"
+        command = [qemu, "-machine", machine, "-cpu", cpu, "-smp", "1",
                    "-m", "256M", "-display", "none", "-monitor", "none",
                    "-serial", f"file:{serial_path}", "-qmp",
                    f"unix:{qmp_path},server=on,wait=off", "-no-reboot", "-no-shutdown",
                    "-device", "qemu-xhci,id=xhci", "-device",
-                   "usb-mouse,id=hidmouse,bus=xhci.0", "-drive",
+                   f"usb-mouse,id=hidmouse,bus=xhci.0{usb_version}", "-drive",
                    f"if=none,id=system,format=raw,snapshot=on,file={image}",
                    "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
+        if firmware == "UEFI":
+            code = Path(os.environ.get("AETHER_OVMF_CODE",
+                                      "/usr/share/edk2/ovmf/OVMF_CODE.fd"))
+            variables = Path(os.environ.get("AETHER_OVMF_VARS",
+                                           "/usr/share/edk2/ovmf/OVMF_VARS.fd"))
+            if not code.is_file() or not variables.is_file():
+                raise SystemExit("UEFI test requires OVMF code and variable files; "
+                                 "set AETHER_OVMF_CODE and AETHER_OVMF_VARS")
+            var_copy = work / "OVMF_VARS.fd"
+            shutil.copyfile(variables, var_copy)
+            command[1:1] = ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
+                            "-drive", f"if=pflash,unit=1,format=raw,file={var_copy}"]
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
         output = bytearray()
@@ -81,6 +105,20 @@ def main() -> None:
                         raise RuntimeError(f"QMP {name} failed: {response!r}")
 
                 action("qmp_capabilities", {})
+                wait_serial(b"AETHER XHCI DEVICE DESCRIPTOR READ")
+                descriptor = re.search(
+                    rb"AETHER XHCI DEVICE DESCRIPTOR READ port=\d+ slot=\d+ "
+                    rb"speed=(\d+) bytes=(?:8|18) ep0-max-packet=\d+ vid=[0-9a-f]+ "
+                    rb"pid=[0-9a-f]+ hid-stage=4", output)
+                if not descriptor or int(descriptor.group(1)) != speed_id:
+                    raise AssertionError(f"USB mouse did not enumerate at {speed} speed: "
+                                         f"{bytes(output[-1800:])!r}")
+                hid = re.search(
+                    rb"AETHER XHCI BOOT HID interface=\d+ protocol=2 endpoint=81 "
+                    rb"max-packet=4 interval=(\d+) configuration=\d+", output)
+                if not hid or int(hid.group(1)) != expected_interval:
+                    raise AssertionError(f"unexpected {speed}-speed HID interval: "
+                                         f"{bytes(output[-1800:])!r}")
                 wait_serial(b"AETHER XHCI HID polling active ep-state=")
                 wait_serial(b"AETHER USER COMPOSITOR SERVICE READY")
                 events = [
@@ -91,8 +129,8 @@ def main() -> None:
                 action("input-send-event", {"events": events})
                 wait_serial(b"AETHER XHCI HID mouse input observed dx=12 dy=7 buttons=1",
                             timeout=5.0)
-                print("BIOS: xHCI USB mouse delivered relative motion and left-button state "
-                      "with i8042 disabled")
+                print(f"{firmware}: xHCI {speed}-speed USB mouse delivered relative "
+                      "motion and left-button state with i8042 disabled")
                 stream.close()
         finally:
             if process.poll() is None:

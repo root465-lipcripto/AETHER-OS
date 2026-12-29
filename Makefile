@@ -550,6 +550,14 @@ xhci-hid-qemu-test: system-disk
 xhci-mouse-qemu-test: system-disk mouse-hid-test
 	python3 scripts/test-xhci-mouse-qemu.py
 
+.PHONY: xhci-full-speed-mouse-qemu-test
+xhci-full-speed-mouse-qemu-test: system-disk mouse-hid-test xhci-test
+	AETHER_XHCI_MOUSE_SPEED=full python3 scripts/test-xhci-mouse-qemu.py
+
+.PHONY: xhci-full-speed-mouse-uefi-qemu-test
+xhci-full-speed-mouse-uefi-qemu-test: system-disk mouse-hid-test xhci-test
+	AETHER_XHCI_FIRMWARE=UEFI AETHER_XHCI_MOUSE_SPEED=full python3 scripts/test-xhci-mouse-qemu.py
+
 .PHONY: xhci-multi-qemu-test
 xhci-multi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
 	python3 scripts/test-xhci-multi-qemu.py

@@ -80,6 +80,18 @@ relative motion/button report reaches the foreground input queue. The UEFI run
 passed with the local QEMU and OVMF artifacts. Physical AMD controllers and
 additional HID speed/interval combinations remain unverified.
 
+## 2026-12-29 — Full-speed xHCI HID intervals
+
+The interrupt Endpoint Context interval is now derived by speed. Full-/low-
+speed `bInterval` is converted from 1 ms frames to the nearest lower xHCI
+power-of-two microframe interval; high-/SuperSpeed retains the exponent mapping
+for values 1 through 16. The host test covers full-speed intervals 1 and 10,
+low-speed interval 255, high-/SuperSpeed boundaries, and invalid values. A QEMU USB
+1.1 full-speed mouse reports speed ID 1 and `bInterval=10`, then delivers
+relative motion and a left-button event with i8042 disabled under both BIOS
+and UEFI. Low-speed and SuperSpeed device input and physical AMD controllers
+remain unverified.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

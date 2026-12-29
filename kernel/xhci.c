@@ -497,6 +497,29 @@ bool aether_xhci_find_boot_hid(const uint8_t *descriptor, uint16_t length,
     return false;
 }
 
+bool aether_xhci_encode_interrupt_interval(uint8_t speed, uint8_t b_interval,
+                                           uint8_t *interval_field) {
+    if (!interval_field || b_interval == 0) return false;
+    if (speed == 1u || speed == 2u) {
+        /* Full/low-speed bInterval is in 1 ms frames. xHCI stores the
+           interval in 125 us units rounded down to a power of two. */
+        uint16_t microframes = (uint16_t)b_interval * 8u;
+        uint8_t exponent = 0;
+        while (microframes > 1u) {
+            microframes >>= 1;
+            ++exponent;
+        }
+        if (exponent > 15u) return false;
+        *interval_field = exponent;
+        return true;
+    }
+    if ((speed == 3u || speed == 4u) && b_interval <= 16u) {
+        *interval_field = (uint8_t)(b_interval - 1u);
+        return true;
+    }
+    return false;
+}
+
 static uint32_t portsc_writable_state(uint32_t value) {
     /* PORTSC change bits are RW1C. Never echo them while changing PR. */
     return value & (XHCI_PORTSC_POWER | XHCI_PORTSC_WAKE_MASK);
@@ -768,8 +791,12 @@ static bool set_hid_boot_protocol(uint8_t slot_id, uint64_t ring_address,
 static bool prepare_boot_hid_endpoint_context(
     uint64_t input_address, uint64_t output_address, uint64_t ring_address,
     uint8_t speed, const struct aether_xhci_hid_interface *hid) {
-    if (!hid || !hid->endpoint_address || hid->interval == 0 ||
-        hid->interval > 16u || (speed != 3u && speed != 4u)) return false;
+    uint8_t interval_field = 0;
+    if (!hid || !hid->endpoint_address ||
+        !aether_xhci_encode_interrupt_interval(speed, hid->interval,
+                                               &interval_field)) return false;
+    if ((speed == 1u && hid->max_packet_size > 64u) ||
+        (speed == 2u && hid->max_packet_size > 8u)) return false;
     uint8_t endpoint_number = hid->endpoint_address & 0x0fu;
     uint8_t dci = (uint8_t)(endpoint_number * 2u + 1u);
     if (dci < 3u || dci > 31u) return false;
@@ -784,8 +811,7 @@ static bool prepare_boot_hid_endpoint_context(
         slot[i] = ((uint32_t *)(uintptr_t)output_address)[i];
     slot[0] = (slot[0] & 0x07ffffffu) | ((uint32_t)(dci + 1u) << 27);
     control[1] = (1u << 0) | (1u << dci); /* A0 slot context, A{DCI}. */
-    uint8_t interval = (uint8_t)(hid->interval - 1u);
-    endpoint[0] = (uint32_t)interval << 16;
+    endpoint[0] = (uint32_t)interval_field << 16;
     endpoint[1] = (3u << 1) | (7u << 3) |
                   ((uint32_t)hid->max_packet_size << 16);
     endpoint[2] = ring_address | 1u;
