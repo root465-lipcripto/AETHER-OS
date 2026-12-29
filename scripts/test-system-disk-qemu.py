@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Boot the GPT system disk directly in OVMF, with disposable data disks."""
+import errno
 import os
 from pathlib import Path
 import selectors
@@ -16,6 +17,43 @@ import afs
 import gpt
 import system_disk
 read_file = runpy.run_path(str(ROOT / "scripts/test-storage-writes.py"))["read_file"]
+
+
+def copy_sparse(source: Path, destination: Path) -> None:
+    """Preserve unoccupied disk-image ranges when the filesystem supports it."""
+    if not hasattr(os, "SEEK_DATA") or not hasattr(os, "SEEK_HOLE"):
+        shutil.copyfile(source, destination)
+        return
+    with source.open("rb") as src, destination.open("wb") as dst:
+        size = os.fstat(src.fileno()).st_size
+        dst.truncate(size)
+        offset = 0
+        try:
+            while offset < size:
+                try:
+                    data = os.lseek(src.fileno(), offset, os.SEEK_DATA)
+                except OSError as error:
+                    if error.errno == errno.ENXIO:
+                        break
+                    raise
+                hole = min(os.lseek(src.fileno(), data, os.SEEK_HOLE), size)
+                src.seek(data)
+                dst.seek(data)
+                remaining = hole - data
+                while remaining:
+                    chunk = src.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise OSError("disk image ended inside an allocated extent")
+                    dst.write(chunk)
+                    remaining -= len(chunk)
+                offset = hole
+        except OSError as error:
+            if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            dst.seek(0)
+            dst.truncate()
+            src.seek(0)
+            shutil.copyfileobj(src, dst)
 
 
 def command(work, disk, device, extra=None, extra_device=None, logical=512, snapshot=False):
@@ -148,7 +186,7 @@ def main():
         cloned = work / "cloned-system.raw"
         clone = work / "cloned-other.raw"
         system_disk.build(esp, volume, cloned)
-        shutil.copyfile(cloned, clone)
+        copy_sparse(cloned, clone)
         before = cloned.read_bytes()
         run(command(work, cloned, "nvme", clone, "virtio"),
             b"AETHER AFS user session skipped: no supported block device", expect_rejected=True)
@@ -156,7 +194,7 @@ def main():
         print("duplicate ESP identities: ambiguous boot volumes rejected", flush=True)
         for fault in ("corrupt", "missing"):
             broken_esp = work / f"{fault}.esp"
-            shutil.copyfile(esp, broken_esp)
+            copy_sparse(esp, broken_esp)
             if fault == "corrupt":
                 kernel = work / "damaged.bin"
                 data = bytearray((ROOT / "build/kernel.bin").read_bytes())

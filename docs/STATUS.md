@@ -2,6 +2,20 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — BIOS and UEFI system-disk regression
+
+The GPT system-disk tests now copy sparse GPT and ESP fixtures by allocated
+extent, preserving empty ranges instead of materializing zero-filled sectors.
+This prevents the disposable test set from exhausting the task volume. With
+QEMU's EPYC-v4 profile, `make system-disk-qemu-test` and
+`make bios-system-disk-qemu-test` passed: the desktop booted from its own AFS
+partition on VirtIO and NVMe, first-boot IID provisioning persisted unchanged,
+unrelated-disk writes stayed isolated, duplicate ESP identities were rejected,
+and damaged GPT or kernel inputs were rejected before handoff. Both full
+desktop runs also verified icon hover, application launches, taskbar behavior
+and window controls from the GPT system disk. This remains emulator evidence;
+physical AMD storage and firmware are not covered.
+
 ## 2026-12-29 — Shared keyboard Caps Lock state
 
 PS/2 and USB boot-keyboard reports now use the same Caps Lock state, so

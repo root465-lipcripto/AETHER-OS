@@ -17,6 +17,7 @@ import system_disk
 
 helpers = runpy.run_path(str(ROOT / "scripts/test-system-disk-qemu.py"))
 afs_extent = helpers["afs_extent"]
+copy_sparse = helpers["copy_sparse"]
 read_file = helpers["read_file"]
 
 
@@ -115,7 +116,7 @@ def main():
 
         disk, clone = work / "duplicate.raw", work / "clone.raw"
         build_disk(build / "AETHER-UEFI.img", volume, disk)
-        shutil.copyfile(disk, clone)
+        copy_sparse(disk, clone)
         original = disk.read_bytes()
         run(work, disk, "nvme", b"AETHER AFS user session skipped: no supported block device",
             clone, rejected=True)
@@ -126,7 +127,7 @@ def main():
         size = disk.stat().st_size
         for name, offset in (("primary", 2 * 512), ("backup", size - 33 * 512)):
             broken = work / f"{name}.raw"
-            shutil.copyfile(disk, broken)
+            copy_sparse(disk, broken)
             with broken.open("r+b") as image:
                 image.seek(offset)
                 byte = image.read(1)
@@ -136,7 +137,7 @@ def main():
             print(f"BIOS: damaged {name} GPT rejected before kernel entry", flush=True)
 
         broken = work / "kernel-corrupt.raw"
-        shutil.copyfile(disk, broken)
+        copy_sparse(disk, broken)
         with broken.open("r+b") as image:
             image.seek(2 * 512 + 32)
             bios_lba = struct.unpack("<Q", image.read(8))[0]
