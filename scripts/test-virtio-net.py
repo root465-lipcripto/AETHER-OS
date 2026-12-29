@@ -463,7 +463,7 @@ def answer_ipv4_udp_peer(connection: socket.socket, frame: bytes, peer_mac: byte
 
 def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[bytes],
                         selector: selectors.BaseSelector, serial: bytearray,
-                        ipv4_udp: bool = False) -> None:
+                        ipv4_udp: bool = False, t2_rebind: bool = False) -> None:
     peer_mac = bytes.fromhex("020000000001")
     server = bytes((192, 0, 2, 1))
     address = bytes((192, 0, 2, 42))
@@ -494,7 +494,13 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
         if len(message) != 300 or message[0:3] != bytes((1, 1, 6)) or \
                 message[28:34] != MAC:
             raise RuntimeError("invalid DHCPv4 BOOTP request identity or size")
-        return message, dhcp4_options(message)
+        options = dhcp4_options(message)
+        if options.get(53) == [b"\x03"] and message[12:16] == address:
+            flags = struct.unpack_from("!H", message, 10)[0]
+            expected_destination = broadcast if flags == 0x8000 else server
+            if frame[30:34] != expected_destination:
+                raise RuntimeError("DHCPv4 renewal or Rebind used an unexpected IPv4 destination")
+        return message, options
 
     discover, options = read_request()
     xid = discover[4:8]
@@ -523,6 +529,44 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
     renewed_ack = dhcp4_reply(5, renew_xid, MAC, address, server)
     frame_write(connection, ipv4_udp_frame(server, address, peer_mac, MAC, 67, 68, renewed_ack))
     wait_serial(process, selector, serial, b"AETHER DHCP4 LEASE RENEWED", 5)
+
+    if t2_rebind:
+        # Let the next lease renewal go unanswered and verify the client broadcasts
+        # a Rebind without a Server Identifier when T2 expires.
+        renewed_marker = b"AETHER DHCP4 LEASE RENEWED"
+        renewed_count = serial.count(renewed_marker)
+        rebind_deadline = time.monotonic() + 14
+        rebind: bytes | None = None
+        while time.monotonic() < rebind_deadline:
+            request, candidate_options = read_request(rebind_deadline - time.monotonic())
+            if candidate_options.get(53) != [b"\x03"] or request[12:16] != address or \
+                    candidate_options.get(50) or candidate_options.get(54):
+                raise RuntimeError("DHCPv4 renewal changed identity or requested/server address")
+            flags = struct.unpack_from("!H", request, 10)[0]
+            if flags == 0x8000:
+                if request[4:8] == renew_xid:
+                    raise RuntimeError("DHCPv4 T2 Rebind reused the T1 transaction ID")
+                rebind = request
+                break
+            if flags != 0:
+                raise RuntimeError(f"DHCPv4 renewal used unexpected flags: {flags:#06x}")
+        if rebind is None:
+            raise TimeoutError("DHCPv4 client did not broadcast a T2 Rebind")
+        new_server = bytes((192, 0, 2, 2))
+        rebind_ack = dhcp4_reply(5, rebind[4:8], MAC, address, new_server)
+        frame_write(connection, ipv4_udp_frame(new_server, broadcast, peer_mac, MAC, 67, 68, rebind_ack))
+        renewed_deadline = time.monotonic() + 5
+        while serial.count(renewed_marker) <= renewed_count and time.monotonic() < renewed_deadline:
+            if selector.select(0.05):
+                assert process.stdout is not None
+                chunk = os.read(process.stdout.fileno(), 4096)
+                if chunk:
+                    serial.extend(chunk)
+            if process.poll() is not None:
+                break
+        if serial.count(renewed_marker) <= renewed_count:
+            raise RuntimeError(f"DHCPv4 client did not accept the T2 Rebind ACK; serial:\n{serial.decode(errors='replace')}")
+
     if ipv4_udp:
         deadline = time.monotonic() + 15
         marker = b"AETHER IPV4 UDP CLIENT PASS"
@@ -1822,8 +1866,8 @@ def run_guest_in_directory(firmware: str, directory: Path, neighbors: bool = Fal
             assert connection is not None
             check_dad_probe(connection)
             wait_serial(process, selector, serial, b"AETHER IPV6 CONTROL READY", 8)
-            test_dhcp4_exchange(connection, process, selector, serial)
-            print(f"DHCPv4 DORA and T1 renewal over VirtIO-net passed under QEMU {firmware.upper()}")
+            test_dhcp4_exchange(connection, process, selector, serial, t2_rebind=True)
+            print(f"DHCPv4 DORA, T1 renewal and T2 Rebind over VirtIO-net passed under QEMU {firmware.upper()}")
             return
         if dhcp or dhcp_info:
             assert connection is not None

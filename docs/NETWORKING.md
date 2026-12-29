@@ -46,9 +46,11 @@ bind, send, receive and close helpers for Ring 3 applications. QEMU end-to-end
 coverage for the IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it
 checks DHCP lease renewal, on-link ARP resolution and a bidirectional UDP
 datagram under BIOS and UEFI. Both the DHCPv4 and IPv4 UDP QEMU targets passed
-with QEMU 11.1.3 and its EPYC-v4 CPU profile. T2 rebinding and an actual
-conflict-decline/reacquisition exchange remain unverified. QEMU protocol
-coverage does not establish compatibility with a physical NIC.
+with QEMU 11.1.3 and its EPYC-v4 CPU profile. An actual
+conflict-decline/reacquisition exchange remains unverified. The DHCPv4 peer
+withholds the T1 response, checks that T2 Rebind is broadcast without a Server
+Identifier, and ACKs it from a second server. QEMU protocol coverage does not
+establish compatibility with a physical NIC.
 
 ## IPv6 control service
 

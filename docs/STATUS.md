@@ -942,6 +942,12 @@ resolution, and a bidirectional IPv4 UDP PING/PONG exchange. The guest waits
 for address activation before sending; the socket helper retries while ARP
 resolution is pending. `make dhcp4-qemu-test` and `make ipv4-udp-qemu-test`
 passed under BIOS and UEFI, including QEMU's EPYC-v4 CPU profile. The QEMU
-socket harness now buffers partial frames after readiness notification. DHCP
-T2/rebinding and actual conflict-decline/reacquisition remain open. No
-physical AMD hardware or NIC was used.
+socket harness now buffers partial frames after readiness notification. Actual
+conflict-decline/reacquisition remains open. No physical AMD hardware or NIC
+was used.
+
+The DHCPv4 QEMU peer then left a T1 Renew unanswered. BIOS and UEFI tests
+verified that the client switched to a broadcast Rebind without a Server
+Identifier and accepted an ACK from a different server. The IPv4 UDP fixture
+ends after its round trip, so it retains DORA/T1 and UDP coverage without the
+long T2 wait. Actual ARP conflict, DHCPDECLINE and reacquisition remain open.
