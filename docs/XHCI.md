@@ -80,10 +80,10 @@ remain unsupported.
 - Only one connected device is addressed. Multi-device slot tracking and
   disconnect/re-enumeration lifecycle are not implemented.
 - Only the first boot HID endpoint is configured, and only for high-speed or
-  SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard reports
-  are delivered in BIOS QEMU; USB mouse reports are not routed.
-- USB keyboard delivery is verified in QEMU only. Physical AMD USB controllers,
-  full-speed keyboards, alternate HID protocols, and keyboard disconnect and
+  SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
+  reports are delivered in BIOS QEMU.
+- USB keyboard and mouse delivery is verified in QEMU only. Physical AMD USB
+  controllers, full-speed devices, alternate HID protocols, and disconnect and
   re-enumeration remain untested.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
@@ -107,7 +107,10 @@ controller compatibility. `make xhci-hid-qemu-test` separately boots the GPT
 system disk in BIOS QEMU with `pc,i8042=off` and `qemu-xhci` plus `usb-kbd`.
 It presses and releases `a` through QMP, requires successful transfer events
 for both reports, and checks that the kernel delivered a keyboard input event.
-The test proves this path in the QEMU model only. Its current run passed BIOS;
+The test proves this path in the QEMU model only. `make xhci-mouse-qemu-test`
+uses `usb-mouse`, waits for the desktop compositor, and verifies relative X/Y
+motion plus left-button state through the same foreground input queue. Both
+keyboard and mouse tests passed in BIOS QEMU;
 the separate BIOS/UEFI setup target could not finish its UEFI phase in the
 current environment because OVMF variable-store firmware is absent.
 

@@ -157,6 +157,13 @@ static void serial_put_u64(uint64_t value) {
     while (count != 0) serial_putc(digits[--count]);
 }
 
+static void serial_put_i64(int64_t value) {
+    if (value < 0) {
+        serial_putc('-');
+        serial_put_u64((uint64_t)(-(value + 1)) + 1u);
+    } else serial_put_u64((uint64_t)value);
+}
+
 static void serial_put_hex_u64(uint64_t value) {
     static const char digits[] = "0123456789abcdef";
     for (int shift = 60; shift >= 0; shift -= 4)
@@ -179,6 +186,7 @@ static void serial_put_register(const char *name, uint64_t value) {
 static bool dispatch_xhci_hid_input(void) {
     static uint8_t report[1024];
     static bool observed_key;
+    static bool observed_mouse;
     static bool observed_report;
     static bool polling_reported;
     static uint32_t seen_completions;
@@ -209,14 +217,30 @@ static bool dispatch_xhci_hid_input(void) {
         serial_put_u64(length); serial_puts("\n");
         observed_report = true;
     }
-    if (protocol != 1u) return false; /* USB mouse delivery follows separately. */
     uint64_t owner = aether_task_graphics_input_owner();
-    bool received = aether_keyboard_handle_hid_report(owner, report, length);
+    bool received;
+    if (protocol == 1u) {
+        received = aether_keyboard_handle_hid_report(owner, report, length);
+    } else if (protocol == 2u) {
+        received = aether_mouse_handle_hid_report(owner, report, length);
+        if (received && !observed_mouse) {
+            serial_puts("AETHER XHCI HID mouse input observed dx=");
+            serial_put_i64((int8_t)report[1]);
+            serial_puts(" dy=");
+            serial_put_i64(-(int16_t)(int8_t)report[2]);
+            serial_puts(" buttons=");
+            serial_put_u64(report[0] & 7u);
+            serial_puts("\n");
+            observed_mouse = true;
+        }
+    } else return false;
     if (received) {
-        aether_task_console_input_ready();
-        if (!observed_key) {
-            serial_puts("AETHER XHCI HID keyboard input observed\n");
-            observed_key = true;
+        if (protocol == 1u) {
+            aether_task_console_input_ready();
+            if (!observed_key) {
+                serial_puts("AETHER XHCI HID keyboard input observed\n");
+                observed_key = true;
+            }
         }
     }
     return received;

@@ -140,7 +140,7 @@ Useful serial logs and images are under the ignored `build/` directory. The curr
 - Only `#UD`, `#DE`, `#PF`, and `#DF` paths were exercised; other exception vectors remain untested.
 - OVMF `#PF`/`#DF` now report through the kernel handlers and the double-fault IST after the kernel switches to its own page tables. Other exception vectors and recovery behavior remain untested.
 - IDT vector 32 handles PIT IRQ0, vector 33 handles PS/2 IRQ1, and vector 36 handles COM1 IRQ4 during normal AFS sessions. APIC, ACPI, storage interrupts, and physical AMD interrupt stability remain untested.
-- No physical AMD hardware test, complete process-facing desktop or advanced ANSI attributes, system-wide process listing, or complete network protocol stack exists yet. The kernel has bounded Ethernet, IPv4, and IPv6 parsing and QEMU-tested VirtIO-net RX/TX; the Ring 3 control service covers stable SLAAC, neighbor discovery, DHCPv6, DNS, UDP and TCP with the specific limits in [NETWORKING.md](NETWORKING.md). Interactive and client-requested window resizing are implemented and covered in OVMF/QEMU. AEX tasks can create one kernel-owned GOP surface each; the kernel routes translated PS/2 keys and relative mouse packets to the foreground surface owner. The user-space compositor draws a pointer and title bars, supports title-bar dragging and interactive resizing, routes input to bounded windows using hit-testing and a focused owner, reports focus changes, and cleans up on client exit through the revoked-grant status query; the input event queue is limited. GOP text still draws directly to the framebuffer and may overwrite app pixels. The GOP boot console supports a static caret and only basic 16-color SGR foreground/background plus reset; the windowed terminal caret blinks. The PS/2 drivers support translated set-1 US keyboard input and standard three-byte mouse packets; extended keys, alternate layouts, wheel/five-button packets, absolute devices, and USB input remain unsupported. Hardware without an 8042 remains serial-only. GOP support is limited to 32-bit RGBX/BGRX framebuffers fully below 4 GiB; the runtime framebuffer shell is UEFI-only while BIOS remains VGA at boot and serial for AEX text. The kernel does not configure PAT/write-combining for framebuffer memory, so throughput and memory-type compatibility outside OVMF remain unverified. PIT preemption still occurs only while code runs at CPL3, not during ordinary kernel syscalls. The initial `init.aex` is trusted with global AFS rights; filename capabilities are limited to eight root-level names per task, do not support directories, and can be revoked across a child and its descendants with syscall 61. AFS calls are serialized by the kernel lock, with read-ahead available in the block driver, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
+- No physical AMD hardware test, complete process-facing desktop or advanced ANSI attributes, system-wide process listing, or complete network protocol stack exists yet. The kernel has bounded Ethernet, IPv4, and IPv6 parsing and QEMU-tested VirtIO-net RX/TX; the Ring 3 control service covers stable SLAAC, neighbor discovery, DHCPv6, DNS, UDP and TCP with the specific limits in [NETWORKING.md](NETWORKING.md). Interactive and client-requested window resizing are implemented and covered in OVMF/QEMU. AEX tasks can create one kernel-owned GOP surface each; the kernel routes translated PS/2 keys and relative mouse packets to the foreground surface owner. The user-space compositor draws a pointer and title bars, supports title-bar dragging and interactive resizing, routes input to bounded windows using hit-testing and a focused owner, reports focus changes, and cleans up on client exit through the revoked-grant status query; the input event queue is limited. GOP text still draws directly to the framebuffer and may overwrite app pixels. The GOP boot console supports a static caret and only basic 16-color SGR foreground/background plus reset; the windowed terminal caret blinks. The PS/2 drivers support translated set-1 US keyboard input and standard three-byte mouse packets; extended keys, alternate layouts, wheel/five-button packets, absolute devices, and USB HID remains limited to boot keyboard and mouse reports verified in BIOS QEMU; physical USB support is untested. Hardware without an 8042 remains serial-only. GOP support is limited to 32-bit RGBX/BGRX framebuffers fully below 4 GiB; the runtime framebuffer shell is UEFI-only while BIOS remains VGA at boot and serial for AEX text. The kernel does not configure PAT/write-combining for framebuffer memory, so throughput and memory-type compatibility outside OVMF remain unverified. PIT preemption still occurs only while code runs at CPL3, not during ordinary kernel syscalls. The initial `init.aex` is trusted with global AFS rights; filename capabilities are limited to eight root-level names per task, do not support directories, and can be revoked across a child and its descendants with syscall 61. AFS calls are serialized by the kernel lock, with read-ahead available in the block driver, and storage has QEMU evidence but no real power-loss or physical-disk test. AEX has no arguments, runtime, or dynamic linking.
 - NX is a boot requirement: CPUs without the CPUID NX bit are rejected. The allocator and VM manager are single-CPU and unsynchronized. Physical memory management stops at 4 GiB, while the kernel identity map covers 0–4 GiB. User regions are bounded to 32 entries and the kernel high arena to 16 entries; the kernel arena covers 64 MiB and also backs the heap. Kernel regions support read-only or read/write and remain NX; there is no general kernel executable allocator. `int 0x80` implements ABI v1 for built-in and AEX tasks. The scheduler is single-CPU and switches cooperatively on yield/wait/exit or preempts AEX tasks at PIT ticks while in user mode. IPC uses copied eight-message FIFOs capped at 64 bytes per message, with optional sender reporting and parent-granted sibling send capabilities. Each task can launch up to four direct children from AFS, and active handles are not reused during a boot. The optional user-space supervisor provides a registry for its managed services. BIOS collection caps at 64 entries and disables the allocator if truncated.
 - The BIOS image reserves a 252 KiB slot for the embedded kernel. See the build output for the current binary size.
 - VirtIO block and network support both legacy and modern PCI interfaces in QEMU. Block uses one queue with MSI-X completion and read-ahead, and network uses one RX/TX pair. Additional queues, asynchronous writes and physical storage remain open. Network RX uses MSI-X where available. Reset recovery is covered by the tests below.
@@ -1100,27 +1100,35 @@ passed on BIOS and UEFI and configured the QEMU boot keyboard at endpoint
 checks xHCI events from the LAPIC timer, and re-arms the transfer after a
 successful or short-packet completion. Boot-keyboard report translation is
 covered by `make keyboard-hid-test`, including modifiers, duplicate held keys
-and rollover reports. QMP key injection did not produce a verified Transfer
-Event, so USB report delivery is not claimed yet; physical AMD USB compatibility
-remains unverified. On 2026-12-29, the local rerun passed the BIOS setup
+and rollover reports. The first QMP delivery attempt did not produce a
+Transfer Event; that diagnosis was superseded by the endpoint-context
+correction documented below. Physical AMD USB compatibility remains
+unverified. On 2026-12-29, the local rerun passed the BIOS setup
 path and both host test targets (`make xhci-test keyboard-hid-test`). UEFI
 setup was not re-run because this environment has no OVMF CODE or VARS firmware
 files installed. This does not change the earlier BIOS/UEFI results above.
 
-## 2026-12-29 — xHCI USB keyboard report delivery
+## 2026-12-29 — xHCI USB keyboard and mouse report delivery
 
 The HID endpoint context now places interval in DW0 and endpoint type, CErr,
 and maximum packet size in DW1. The previous layout let endpoint setup appear
-successful without a working interrupt-IN configuration. The driver retries
-leaves one interrupt-IN TD outstanding and re-arms it after completion.
-`make test` passed all host checks. `make xhci-hid-qemu-test` passed in BIOS
-QEMU with `pc,i8042=off`: QMP pressed and released `a`, xHCI completed both
-boot reports, and the kernel observed input through the existing keyboard
-queue. This is emulated keyboard evidence only.
+successful without a working interrupt-IN configuration. The driver leaves
+one interrupt-IN TD outstanding and re-arms it after completion. `make test`
+passed all host checks. `make xhci-hid-qemu-test` passed in BIOS QEMU with
+`pc,i8042=off`: QMP pressed and released `a`, xHCI completed both boot reports,
+and the kernel observed input through the existing keyboard queue.
+
+The mouse path normalizes the three-byte boot report and publishes signed X/Y
+and button state through the queue consumed by the desktop compositor. The
+host test covers movement, button transitions, owner isolation, duplicate
+stationary reports, and queue capacity. `make xhci-mouse-qemu-test` passed in
+BIOS QEMU after the compositor reported ready; QMP injected relative movement
+and a left-button press, and the kernel observed `dx=12`, `dy=7`, `buttons=1`.
+These are emulated input results only.
 The existing `make xhci-qemu-test` passed its BIOS setup case but stopped
 before UEFI because `/usr/share/edk2/ovmf/OVMF_VARS.fd` is absent in this
-runtime. `make system-image-verify-test` passed. Physical AMD USB, USB mouse,
-and UEFI HID delivery remain unverified.
+runtime. `make system-image-verify-test` passed. Physical AMD USB and UEFI HID
+delivery remain unverified.
 
 ## 2026-12-29 — Pipeline variable expansion
 

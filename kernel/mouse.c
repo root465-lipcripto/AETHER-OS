@@ -16,6 +16,7 @@ static uint8_t packet[3];
 static uint8_t packet_length;
 static uint64_t packet_owner;
 static volatile uint64_t packet_count;
+static uint8_t hid_buttons;
 static bool initialized;
 
 static inline void outb(uint16_t port, uint8_t value) {
@@ -141,9 +142,31 @@ bool aether_mouse_handle_irq(uint64_t input_owner) {
     return received;
 }
 
+bool aether_mouse_handle_hid_report(uint64_t input_owner,
+                                    const uint8_t *report, uint16_t length) {
+    if (!report || length < 3u) return false;
+    uint8_t buttons = (uint8_t)(report[0] & 0x07u);
+    int16_t dx = (int8_t)report[1];
+    int16_t dy = -(int16_t)(int8_t)report[2];
+    if (dx == 0 && dy == 0 && buttons == hid_buttons) return false;
+    uint16_t next = next_index(event_write);
+    if (next == event_read) return false;
+    events[event_write].owner = input_owner;
+    events[event_write].event.delta_x = dx;
+    events[event_write].event.delta_y = dy;
+    events[event_write].event.buttons = buttons;
+    events[event_write].event.reserved[0] = 0;
+    events[event_write].event.reserved[1] = 0;
+    events[event_write].event.reserved[2] = 0;
+    event_write = next;
+    hid_buttons = buttons;
+    ++packet_count;
+    return true;
+}
+
 bool aether_mouse_try_read_event(uint64_t input_owner,
                                  struct aether_mouse_event *event) {
-    if (!initialized || !event) return false;
+    if (!event) return false;
     uint16_t index = event_read;
     while (index != event_write) {
         if (events[index].owner == input_owner) {
