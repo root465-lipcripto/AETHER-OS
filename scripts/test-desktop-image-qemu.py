@@ -248,6 +248,9 @@ def main():
                         type_text("ps")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PROCESS LIST READY")
+                        type_text("run task-list-denied")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK")
                         type_text("mkdir termtest")
                         key("ret")
                         wait_for(b"AETHER TERMINAL DIRECTORY CREATED")
@@ -258,21 +261,21 @@ def main():
                         wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 2)
                         type_text("run hello world")
                         key("ret")
-                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK")
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 2)
                         # The first glyph of the captured word "world" is painted
                         # in the output row after the submitted command.
                         wait_color(111, 196, (216, 227, 239))
                         save_capture("aether-terminal")
                         key("up")
                         key("ret")
-                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 2)
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 3)
                         type_text("run readline")
                         key("ret")
                         type_text("samplx")
                         key("backspace")
                         key("e")
                         key("ret")
-                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 3)
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 4)
                         # Match the rendered word after "You entered: " to prove
                         # that the child received the edited input.
                         glyphs = {
@@ -302,7 +305,7 @@ def main():
                         type_text("run readline")
                         key("ret")
                         chord("ctrl", "d")
-                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 4)
+                        wait_for(b"AETHER TERMINAL PROGRAM EXIT OK", 5)
                         type_text("run stream generate 100000 | run stream copy | run stream check 100000")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PIPELINE OK", 1)
