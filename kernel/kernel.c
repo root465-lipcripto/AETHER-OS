@@ -188,6 +188,11 @@ static void report_xhci_controller(void) {
         serial_puts(" bar="); serial_put_hex_u64(xhci.bar_base);
         serial_puts(" length="); serial_put_u64(xhci.bar_length);
         serial_puts("\n");
+        if (!aether_xhci_initialize(&xhci)) {
+            serial_puts("AETHER XHCI INITIALIZATION FAILED; USB INPUT DISABLED\n");
+            return;
+        }
+        serial_puts("AETHER XHCI INITIALIZED command-ring=256 event-ring=256 polling\n");
         uint32_t connected = 0;
         for (uint16_t port = 1; port <= xhci.max_ports; ++port) {
             struct aether_xhci_port_status status;

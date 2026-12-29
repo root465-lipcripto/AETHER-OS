@@ -19,6 +19,12 @@ struct aether_xhci_capabilities {
     uint32_t ports_offset;
     uint64_t bar_base, bar_length;
     uintptr_t mapped_address;
+    struct aether_pci_device pci_device;
+};
+
+struct aether_xhci_event {
+    uint64_t parameter;
+    uint32_t status, control;
 };
 
 struct aether_xhci_port_status {
@@ -34,6 +40,12 @@ bool aether_xhci_parse_capabilities(const uint8_t *bar, uint64_t length,
 /* Locate the first PCI xHCI controller and inspect its capability registers. */
 enum aether_xhci_probe_result aether_xhci_probe(
     struct aether_xhci_capabilities *out);
+
+/* Take controller ownership, install bounded DMA rings, and start the xHC.
+   Event processing is polling based until an interrupt route is configured. */
+bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps);
+bool aether_xhci_ready(void);
+bool aether_xhci_poll_event(struct aether_xhci_event *out);
 
 /* Read one root-port status register (one-based), without acknowledging changes. */
 bool aether_xhci_read_port(const volatile uint8_t *bar, uint64_t length,

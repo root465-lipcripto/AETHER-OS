@@ -1,36 +1,55 @@
-# xHCI discovery and root-port status
+# xHCI controller foundation
 
-AETHER detects a PCI xHCI host controller, validates its capability-register
-layout and reads the root-port status registers. It does not initialize the
-controller or enumerate USB devices.
+AETHER now initializes and starts a PCI xHCI controller with a bounded DMA
+layout. If USB Legacy Support is advertised, the kernel requests the OS-owned
+semaphore and waits for BIOS ownership to clear. This is the first operational
+stage of the USB input path; it does not yet enumerate USB devices or deliver
+HID reports.
 
-The probe matches PCI class `0c:03:30`, sizes BAR0 while I/O and memory decode
-are disabled, restores the original BAR and command register, enables memory
-decode, and maps the controller range through the kernel MMIO mapper. It does
-not enable PCI bus mastering, reset the xHC, allocate DMA rings, or ring a
-doorbell. Capability registers are read as aligned 32-bit accesses. The parser
-checks the version, operational-register extent, interrupter and port counts,
-runtime-register extent, doorbell-array extent for every reported slot, the
-entire root-port register array, and all regions against the BAR length. Once
-the controller is found, startup reads each Port Status and Control register
-using aligned 32-bit accesses. It reports connected ports, enable state, link
-speed code and overcurrent state. This is a snapshot only: it does not write
-PortSC change bits, reset a port, enable bus mastering, or start DMA.
+## Startup sequence
 
-`make xhci-test` covers valid layouts, truncated BARs, invalid versions,
-misaligned offsets, overlapping regions, out-of-range doorbells, port bounds
-and status decoding. The BIOS/UEFI `make xhci-qemu-test` target attaches QEMU's
-`qemu-xhci`, `usb-kbd` and `usb-mouse` models and requires at least one root
-port to report a connection. The UEFI case places the BAR above 4 GiB. This
-proves MMIO discovery and a read-only root-port snapshot, not HID enumeration,
-keyboard or pointer input.
+The kernel validates the capability, operational, runtime, doorbell, and root
+port ranges before touching controller state. It prepares zeroed, page-aligned
+DMA pages for the Device Context Base Address Array (DCBAA), command ring,
+event ring, and Event Ring Segment Table (ERST). It allocates the controller's
+advertised scratchpad buffers when needed. A command ring has 255 usable
+entries and a Link TRB in entry 255. The event ring has 256 entries in one
+segment.
 
-The next driver stage must perform controller ownership and reset safely,
-allocate bounded DMA-visible command and event rings, observe port changes,
-enumerate devices and descriptors, configure interrupt-IN endpoints for HID,
-and route validated reports into the existing kernel input queues. Each stage
-needs malformed-completion, timeout and controller-reset coverage before the
-following stage is enabled.
+If the controller advertises the USB Legacy Support extended capability, the
+kernel requests the OS-owned semaphore with a byte write and waits up to a
+bounded interval for BIOS ownership to clear. It waits for the controller to
+be ready, stops a running controller and waits for HCHalted, then requests
+HCRST and waits for reset completion and CNR to clear. It enables PCI memory
+and bus mastering, writes the DCBAA and command-ring pointers, configures the
+polling event ring and slot limit, then sets Run/Stop. If initialization fails
+after DMA pointers are installed, the kernel halts the controller before
+releasing those pages; pages remain reserved if the halt cannot be confirmed.
 
-References: [Intel xHCI specification 1.2](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf),
-[QEMU USB emulation](https://www.qemu.org/docs/master/system/devices/usb.html).
+Event consumption is currently polling based. The bounded poll helper checks
+the Event Ring Cycle bit, advances its one-segment dequeue pointer, toggles the
+consumer cycle at wrap, and updates ERDP. The command ring is ready, but the
+kernel does not yet submit commands.
+
+## Current limits
+
+- No Enable Slot or Address Device commands are issued.
+- USB2 port reset, endpoint setup, control transfers, and HID report parsing
+  are not implemented.
+- Keyboard and mouse input still comes from the existing PS/2 path or COM1.
+- xHCI interrupts are not enabled; event-ring polling is the current mode.
+- The QEMU test does not establish support for physical AMD USB controllers.
+
+## Verification
+
+`make xhci-qemu-test` boots BIOS and UEFI/OVMF QEMU with a `qemu-xhci`,
+`usb-kbd`, and `usb-mouse`. It checks the controller's PCI identity and BAR,
+the initialized DMA-ring marker, and connected root ports. The host test covers
+capability bounds and root-port status parsing. These checks confirm controller
+startup only; they do not claim USB input delivery.
+
+## Specification references
+
+- [Intel xHCI specification, controller initialization and USB device
+  enumeration](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf)
+- [Linux xHCI register definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h)

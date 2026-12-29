@@ -1,9 +1,274 @@
 #include "xhci.h"
+#include "memory.h"
 #include "vm.h"
 
 #define PCI_CLASS_SERIAL_BUS 0x0cu
 #define PCI_SUBCLASS_USB 0x03u
 #define PCI_USB_XHCI 0x30u
+#define XHCI_PAGE_SIZE 4096u
+#define XHCI_RING_TRBS 256u
+#define XHCI_MAX_OWNED_PAGES 1030u
+#define XHCI_USBSTS_HCHALTED (1u << 0)
+#define XHCI_USBSTS_CNR (1u << 11)
+#define XHCI_USBCMD_RUN (1u << 0)
+#define XHCI_USBCMD_RESET (1u << 1)
+#define XHCI_TRB_LINK 6u
+#define XHCI_TRB_EVENT_CYCLE (1u << 0)
+
+struct xhci_trb {
+    uint64_t parameter;
+    uint32_t status;
+    uint32_t control;
+};
+
+struct xhci_erst_entry {
+    uint64_t base;
+    uint32_t size;
+    uint32_t reserved;
+};
+
+_Static_assert(sizeof(struct xhci_trb) == 16u, "xHCI TRB size");
+_Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
+
+static struct {
+    bool ready, quarantined, dma_configured;
+    uintptr_t bar;
+    uint32_t runtime_offset;
+    uint64_t pages[XHCI_MAX_OWNED_PAGES];
+    uint32_t page_count;
+    uint64_t dcbaa, command_ring, event_ring, erst, scratchpad_array;
+    uint16_t event_dequeue;
+    uint8_t event_cycle;
+} controller;
+
+static uint32_t get32(const uint8_t *p, uint64_t offset);
+static bool range(uint64_t length, uint64_t offset, uint64_t bytes);
+
+static uint32_t mmio_read32(uintptr_t base, uint32_t offset) {
+    return *(volatile uint32_t *)(base + offset);
+}
+
+static void mmio_write32(uintptr_t base, uint32_t offset, uint32_t value) {
+    *(volatile uint32_t *)(base + offset) = value;
+}
+
+static void mmio_write64(uintptr_t base, uint32_t offset, uint64_t value) {
+    mmio_write32(base, offset, (uint32_t)value);
+    mmio_write32(base, offset + 4u, (uint32_t)(value >> 32));
+}
+
+static bool wait_register(uintptr_t base, uint32_t offset, uint32_t mask,
+                          uint32_t expected, uint32_t attempts) {
+    for (uint32_t i = 0; i < attempts; ++i) {
+        if ((mmio_read32(base, offset) & mask) == expected) return true;
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static bool xhci_take_ownership(uintptr_t bar, uint64_t length) {
+    uint32_t hcc1 = get32((const uint8_t *)bar, 0x10u);
+    uint32_t offset = ((hcc1 >> 16) & 0xffffu) * 4u;
+    uint32_t entries = 0;
+    while (offset != 0 && range(length, offset, 4u) && entries++ < length / 4u) {
+        uint32_t capability = mmio_read32(bar, offset);
+        uint8_t id = (uint8_t)capability;
+        uint32_t next = ((capability >> 8) & 0xffu) * 4u;
+        if (id == 1u) {
+            if (!range(length, offset, 8u)) return false;
+            /* The OS semaphore occupies the top byte. A byte write preserves
+               the adjacent BIOS semaphore as required by the xHCI handoff. */
+            *(volatile uint8_t *)(bar + offset + 3u) = 1u;
+            __asm__ volatile("mfence" ::: "memory");
+            for (uint32_t i = 0; i < 1000000u; ++i) {
+                if ((mmio_read32(bar, offset) & (1u << 16)) == 0) return true;
+                __asm__ volatile("pause");
+            }
+            return false;
+        }
+        if (next == 0) return true;
+        if ((next & 3u) != 0 || next > length - offset) return false;
+        offset += next;
+    }
+    return offset == 0;
+}
+
+static void zero_dma_page(uint64_t physical) {
+    volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)physical;
+    for (uint32_t i = 0; i < XHCI_PAGE_SIZE / sizeof(uint64_t); ++i) words[i] = 0;
+}
+
+static uint64_t alloc_dma_page(uint64_t hcc1) {
+    if (controller.page_count >= XHCI_MAX_OWNED_PAGES) return 0;
+    uint64_t page = aether_page_alloc();
+    if (page == 0 || (!(hcc1 & 1u) && page > UINT32_MAX - (XHCI_PAGE_SIZE - 1u))) {
+        if (page != 0) (void)aether_page_free(page);
+        return 0;
+    }
+    controller.pages[controller.page_count++] = page;
+    zero_dma_page(page);
+    return page;
+}
+
+static uint64_t alloc_dma_pages(uint32_t count, uint64_t hcc1) {
+    if (count == 0 || count > XHCI_MAX_OWNED_PAGES - controller.page_count) return 0;
+    uint64_t base = aether_page_alloc_contiguous(count);
+    if (base == 0 || (!(hcc1 & 1u) &&
+        base > UINT32_MAX - ((uint64_t)count * XHCI_PAGE_SIZE - 1u))) {
+        if (base != 0)
+            for (uint32_t i = 0; i < count; ++i)
+                (void)aether_page_free(base + (uint64_t)i * XHCI_PAGE_SIZE);
+        return 0;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t page = base + (uint64_t)i * XHCI_PAGE_SIZE;
+        controller.pages[controller.page_count++] = page;
+        zero_dma_page(page);
+    }
+    return base;
+}
+
+static void release_dma_pages(void) {
+    while (controller.page_count != 0)
+        (void)aether_page_free(controller.pages[--controller.page_count]);
+    controller.dcbaa = controller.command_ring = 0;
+    controller.event_ring = controller.erst = controller.scratchpad_array = 0;
+}
+
+bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
+    if (!caps || !caps->mapped_address || caps->bar_length < 0x1000u ||
+        caps->max_slots == 0 || !range(caps->bar_length, 0x08u, 0x0cu) ||
+        !range(caps->bar_length, caps->operational_offset, 0x40u) ||
+        !range(caps->bar_length, (uint64_t)caps->runtime_offset + 0x20u, 0x20u))
+        return false;
+    if (controller.ready) return controller.bar == caps->mapped_address;
+    if (controller.quarantined) return false;
+    controller.bar = caps->mapped_address;
+    controller.runtime_offset = caps->runtime_offset;
+    uint32_t hcc1 = mmio_read32(controller.bar, 0x10u);
+    uint32_t hcs2 = mmio_read32(controller.bar, 0x08u);
+    uint32_t scratchpads = ((hcs2 >> 27) & 0x1fu) << 5 |
+                           ((hcs2 >> 21) & 0x1fu);
+
+    controller.dcbaa = alloc_dma_page(hcc1);
+    controller.command_ring = alloc_dma_page(hcc1);
+    controller.event_ring = alloc_dma_page(hcc1);
+    controller.erst = alloc_dma_page(hcc1);
+    if (!controller.dcbaa || !controller.command_ring || !controller.event_ring ||
+        !controller.erst) goto fail;
+    if (scratchpads != 0) {
+        uint32_t list_pages = (scratchpads * sizeof(uint64_t) + XHCI_PAGE_SIZE - 1u) /
+                              XHCI_PAGE_SIZE;
+        controller.scratchpad_array = alloc_dma_pages(list_pages, hcc1);
+        if (!controller.scratchpad_array) goto fail;
+        uint64_t *list = (uint64_t *)(uintptr_t)controller.scratchpad_array;
+        for (uint32_t i = 0; i < scratchpads; ++i) {
+            uint64_t page = alloc_dma_page(hcc1);
+            if (!page) goto fail;
+            list[i] = page;
+        }
+        ((uint64_t *)(uintptr_t)controller.dcbaa)[0] = controller.scratchpad_array;
+    }
+
+    struct xhci_trb *command = (struct xhci_trb *)(uintptr_t)controller.command_ring;
+    command[XHCI_RING_TRBS - 1u] = (struct xhci_trb) {
+        .parameter = controller.command_ring,
+        .control = XHCI_TRB_EVENT_CYCLE | (1u << 1) | (XHCI_TRB_LINK << 10),
+    };
+    struct xhci_erst_entry *erst =
+        (struct xhci_erst_entry *)(uintptr_t)controller.erst;
+    erst[0] = (struct xhci_erst_entry) {
+        .base = controller.event_ring,
+        .size = XHCI_RING_TRBS,
+    };
+    __asm__ volatile("mfence" ::: "memory");
+
+    if (!xhci_take_ownership(controller.bar, caps->bar_length)) goto fail;
+    uint32_t operational = caps->operational_offset;
+    uint32_t command_register = operational;
+    uint32_t status_register = operational + 4u;
+    if (!wait_register(controller.bar, status_register, XHCI_USBSTS_CNR, 0, 1000000u))
+        goto fail;
+    if (!(mmio_read32(controller.bar, status_register) & XHCI_USBSTS_HCHALTED)) {
+        mmio_write32(controller.bar, command_register,
+                     mmio_read32(controller.bar, command_register) & ~XHCI_USBCMD_RUN);
+        if (!wait_register(controller.bar, status_register, XHCI_USBSTS_HCHALTED,
+                           XHCI_USBSTS_HCHALTED, 1000000u)) goto fail;
+    }
+    mmio_write32(controller.bar, command_register, XHCI_USBCMD_RESET);
+    if (!wait_register(controller.bar, command_register, XHCI_USBCMD_RESET, 0,
+                       10000000u) ||
+        !wait_register(controller.bar, status_register, XHCI_USBSTS_CNR, 0,
+                       10000000u)) goto fail;
+    if ((mmio_read32(controller.bar, operational + 8u) & 1u) == 0) goto fail;
+
+    uint32_t pci_command;
+    if (!aether_pci_read_config32(&caps->pci_device, 4u, &pci_command) ||
+        !aether_pci_write_config16(&caps->pci_device, 4u,
+                                   (uint16_t)pci_command | 0x0006u)) goto fail;
+    mmio_write32(controller.bar, operational + 0x38u, caps->max_slots);
+    mmio_write64(controller.bar, operational + 0x30u, controller.dcbaa);
+    mmio_write64(controller.bar, operational + 0x18u,
+                 controller.command_ring | 1u);
+    uint32_t interrupter = caps->runtime_offset + 0x20u;
+    mmio_write32(controller.bar, interrupter + 0x00u, 0);
+    mmio_write32(controller.bar, interrupter + 0x04u, 0);
+    mmio_write32(controller.bar, interrupter + 0x08u, 1u);
+    mmio_write64(controller.bar, interrupter + 0x10u, controller.erst);
+    mmio_write64(controller.bar, interrupter + 0x18u, controller.event_ring);
+    controller.dma_configured = true;
+    __asm__ volatile("mfence" ::: "memory");
+    controller.event_dequeue = 0;
+    controller.event_cycle = 1;
+    mmio_write32(controller.bar, command_register, XHCI_USBCMD_RUN);
+    if (!wait_register(controller.bar, status_register, XHCI_USBSTS_HCHALTED,
+                       0, 1000000u)) goto fail;
+    controller.ready = true;
+    return true;
+
+fail:
+    if (controller.dma_configured &&
+        caps->operational_offset + 8u <= caps->bar_length) {
+        mmio_write32(controller.bar, caps->operational_offset,
+                     mmio_read32(controller.bar, caps->operational_offset) &
+                         ~XHCI_USBCMD_RUN);
+        if (!wait_register(controller.bar, caps->operational_offset + 4u,
+                           XHCI_USBSTS_HCHALTED, XHCI_USBSTS_HCHALTED, 1000000u)) {
+            /* Never return DMA memory while a controller might still own it. */
+            controller.quarantined = true;
+            return false;
+        }
+    }
+    controller.dma_configured = false;
+    release_dma_pages();
+    return false;
+}
+
+bool aether_xhci_ready(void) {
+    return controller.ready;
+}
+
+bool aether_xhci_poll_event(struct aether_xhci_event *out) {
+    if (!controller.ready || !out) return false;
+    struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)controller.event_ring;
+    __asm__ volatile("lfence" ::: "memory");
+    struct xhci_trb event = ring[controller.event_dequeue];
+    if ((event.control & XHCI_TRB_EVENT_CYCLE) != controller.event_cycle) return false;
+    *out = (struct aether_xhci_event) {
+        .parameter = event.parameter,
+        .status = event.status,
+        .control = event.control,
+    };
+    if (++controller.event_dequeue == XHCI_RING_TRBS) {
+        controller.event_dequeue = 0;
+        controller.event_cycle ^= 1u;
+    }
+    uint32_t interrupter = controller.runtime_offset + 0x20u;
+    mmio_write64(controller.bar, interrupter + 0x18u,
+                 (controller.event_ring +
+                  (uint64_t)controller.event_dequeue * sizeof(struct xhci_trb)) | 8u);
+    return true;
+}
 
 static uint32_t get32(const uint8_t *p, uint64_t offset) {
     return *(const volatile uint32_t *)(const void *)(p + offset);
@@ -91,6 +356,7 @@ enum aether_xhci_probe_result aether_xhci_probe(
         if (!aether_pci_memory_bar(&dev, 0, &base, &length)) return AETHER_XHCI_INVALID;
         out->bar_base = base;
         out->bar_length = length;
+        out->pci_device = dev;
         uint32_t command;
         uint32_t enabled;
         if (!aether_pci_read_config32(&dev, 4, &command) ||
@@ -107,6 +373,7 @@ enum aether_xhci_probe_result aether_xhci_probe(
         out->bar_base = base;
         out->bar_length = length;
         out->mapped_address = mapped;
+        out->pci_device = dev;
         return AETHER_XHCI_FOUND;
     }
     return AETHER_XHCI_ABSENT;
