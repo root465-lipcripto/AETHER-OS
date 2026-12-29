@@ -1,0 +1,8 @@
+# Small AETHER shell script used by the desktop image test.
+set MESSAGE hello from an AETHER script
+set TARGET script-created
+mkdir $TARGET
+cd script-created
+mkdir nested
+echo $MESSAGE
+unset MESSAGE

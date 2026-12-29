@@ -388,6 +388,17 @@ also exercised. RFC 3168 extensions and full TCP conformance remain open.
 - [x] Add bounded pipelines and file redirection with streaming child I/O.
 - [x] Add a native arcade collection with three interactive games and a desktop launcher.
 
+## 2026-12-29 — Terminal session variables and AFS scripts
+
+The terminal now stores up to 16 variables for the current session and expands
+`$NAME` and `${NAME}` in ordinary command arguments. `source PATH` reads bounded
+AFS scripts with comments, line-length checks and four-level nesting. Scripts
+run in the same working directory and variable table as the terminal. They stop
+and report an error if a command leaves a child or pipeline active. Host tests
+cover variable bounds and malformed references; the desktop QEMU test exercises
+variable expansion and a script from the development volume. Pipeline-variable
+expansion and control flow remain open.
+
 ## 2026-12-28 — AEX lifecycle and signed update regression
 
 Corrected the multi-child AEX fixture to use an actually unknown task-right

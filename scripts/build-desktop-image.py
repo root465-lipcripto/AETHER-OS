@@ -72,6 +72,7 @@ def main():
             afs.put_file(image, name, work / (name + ".aex"))
         for name in ("index.html", "about.html"):
             afs.put_file(image, name, args.web_root / name)
+        afs.put_file(image, "terminal-demo.aesh", ROOT / "examples/terminal-demo.aesh")
         if args.replace:
             os.replace(image, output)
         else:

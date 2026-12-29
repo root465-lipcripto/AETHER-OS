@@ -1,6 +1,7 @@
 #include "include/window_client.h"
 #include "include/input_keys.h"
 #include "terminal_core.h"
+#include "terminal_env.h"
 #include "terminal_job.h"
 
 #define BG 0xff101923u
@@ -32,6 +33,8 @@ static char pending_input[TERMINAL_INPUT_MAX + 1u];
 static unsigned pending_length;
 static bool pending_eof;
 static char io[4096];
+static struct terminal_env environment;
+static unsigned script_depth;
 static bool full_redraw = true;
 static bool running(void) { return child != 0 || terminal_job_active(); }
 
@@ -171,6 +174,76 @@ static bool path_for(const char *s, char *path) {
     if (terminal_path(cwd, s, path)) return true;
     output("Invalid path.\n"); return false;
 }
+static void execute(void);
+static bool source_script(const char *name) {
+    if (script_depth == 4u) { output("Script nesting limit reached.\n"); return false; }
+    char path[AETHER_AFS_PATH_MAX + 1u];
+    if (!path_for(name, path)) return false;
+    char saved[TERMINAL_INPUT_MAX + 1u]; copy(saved, input);
+    char chunk[256], line[TERMINAL_INPUT_MAX + 1u];
+    unsigned used = 0; uint64_t offset = 0; bool ok = true, ended = false;
+    ++script_depth;
+    while (!ended) {
+        int64_t n = aether_syscall6(AETHER_SYS_AFS_PATH_READ, (uintptr_t)path, length(path),
+                                    offset, (uintptr_t)chunk, sizeof(chunk), 0);
+        if (n < 0) { error_code(n); ok = false; break; }
+        if (!n) ended = true;
+        for (int64_t i = 0; i < n; ++i) {
+            ++offset;
+            char c = chunk[i];
+            if (c == '\n' || c == '\r') {
+                if (!used) continue;
+                line[used] = 0;
+                unsigned start = 0; while (line[start] == ' ' || line[start] == '\t') ++start;
+                if (line[start] && line[start] != '#') {
+                    copy(input, line + start); execute();
+                    if (child && child != UINT64_MAX) {
+                        output("Scripts cannot leave an asynchronous command running.\n");
+                        (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
+                        (void)aether_call1(AETHER_SYS_TASK_WAIT, child);
+                        child = 0; ok = false; ended = true; break;
+                    }
+                    if (terminal_job_active()) {
+                        output("Scripts cannot leave an asynchronous command running.\n");
+                        terminal_job_cancel();
+                        ok = false; ended = true; break;
+                    }
+                    if (child == UINT64_MAX) { ended = true; break; }
+                }
+                used = 0;
+            } else {
+                if (used == TERMINAL_INPUT_MAX) {
+                    output("Script line exceeds terminal limit.\n"); ok = false; ended = true; break;
+                }
+                line[used++] = c;
+            }
+        }
+        if (n < (int64_t)sizeof(chunk)) ended = true;
+    }
+    if (used && ok && child != UINT64_MAX) {
+        line[used] = 0;
+        unsigned start = 0; while (line[start] == ' ' || line[start] == '\t') ++start;
+        if (line[start] && line[start] != '#') {
+            copy(input, line + start); execute();
+            if (child && child != UINT64_MAX) {
+                output("Scripts cannot leave an asynchronous command running.\n");
+                (void)aether_call1(AETHER_SYS_TASK_TERMINATE, child);
+                (void)aether_call1(AETHER_SYS_TASK_WAIT, child);
+                child = 0; ok = false;
+            } else if (terminal_job_active()) {
+                output("Scripts cannot leave an asynchronous command running.\n");
+                terminal_job_cancel(); ok = false;
+            }
+        }
+    }
+    --script_depth;
+    if (child != UINT64_MAX) copy(input, saved);
+    if (ok) {
+        output("Script complete.\n");
+        aether_write("AETHER TERMINAL SCRIPT COMPLETE\n", sizeof("AETHER TERMINAL SCRIPT COMPLETE\n") - 1u);
+    }
+    return ok;
+}
 static int64_t list_path(const char *path) {
     return aether_call4(AETHER_SYS_AFS_PATH_LIST, (uintptr_t)path, length(path),
                         (uintptr_t)io, sizeof(io));
@@ -193,11 +266,27 @@ static void execute(void) {
     int argc = terminal_words(line, words);
     if (argc < 0) { output("Invalid quoting or too many arguments.\n"); return; }
     if (!argc) return;
+    char expanded_line[TERMINAL_INPUT_MAX + 1u];
+    char *expanded_words[TERMINAL_WORDS_MAX];
+    size_t expanded_used = 0;
+    for (int i = 0; i < argc; ++i) {
+        char expanded[TERMINAL_EXPANDED_MAX + 1u];
+        if (!terminal_env_expand(&environment, words[i], expanded)) {
+            output("Invalid or oversized variable expansion.\n"); return;
+        }
+        size_t n = length(expanded);
+        if (n + 1u > sizeof(expanded_line) - expanded_used) { output("Expanded command too long.\n"); return; }
+        expanded_words[i] = expanded_line + expanded_used;
+        for (size_t j = 0; j < n; ++j) expanded_line[expanded_used++] = expanded[j];
+        expanded_line[expanded_used++] = 0;
+    }
+    for (int i = 0; i < argc; ++i) words[i] = expanded_words[i];
     const char *cmd = words[0];
     if (equal(cmd, "help")) {
         output("help  version  pwd  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
-               "echo [TEXT]  clear  run NAME [ARGS]  exit\n"
+               "echo [TEXT]  set NAME VALUE  unset NAME  env  source PATH\n"
+               "clear  run NAME [ARGS]  exit\n"
                "Pipes | and redirection < > >> for run, echo, cat.\n"
                "Up/Down history, PgUp/PgDn scroll, Ctrl+C stop.\n");
         return;
@@ -208,6 +297,34 @@ static void execute(void) {
     if (equal(cmd, "echo")) {
         for (int i = 1; i < argc; ++i) { if (i > 1) put(' '); output(words[i]); }
         put('\n'); return;
+    }
+    if (equal(cmd, "set")) {
+        if (argc < 3) { output("Usage: set NAME VALUE\n"); return; }
+        char value[TERMINAL_ENV_VALUE_MAX + 1u]; size_t n = 0;
+        for (int i = 2; i < argc; ++i) {
+            if (i > 2) { if (n == TERMINAL_ENV_VALUE_MAX) { output("Value too long.\n"); return; } value[n++] = ' '; }
+            size_t part = length(words[i]);
+            if (part > TERMINAL_ENV_VALUE_MAX - n) { output("Value too long.\n"); return; }
+            for (size_t j = 0; j < part; ++j) value[n++] = words[i][j];
+        }
+        value[n] = 0;
+        if (!terminal_env_set(&environment, words[1], value)) output("Invalid name, value or full environment.\n");
+        return;
+    }
+    if (equal(cmd, "unset")) {
+        if (argc != 2) { output("Usage: unset NAME\n"); return; }
+        (void)terminal_env_unset(&environment, words[1]); return;
+    }
+    if (equal(cmd, "env")) {
+        if (argc != 1) { output("Usage: env\n"); return; }
+        for (unsigned i = 0; i < TERMINAL_ENV_COUNT; ++i) if (environment.entries[i].used) {
+            output(environment.entries[i].name); put('='); output(environment.entries[i].value); put('\n');
+        }
+        return;
+    }
+    if (equal(cmd, "source")) {
+        if (argc != 2) { output("Usage: source PATH\n"); return; }
+        (void)source_script(words[1]); return;
     }
     if (equal(cmd, "cd") || equal(cmd, "ls")) {
         char path[AETHER_AFS_PATH_MAX + 1u];

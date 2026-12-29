@@ -210,7 +210,9 @@ def main():
                         key("f5")
                         wait_for(b"AETHER TERMINAL READY")
                         def type_text(text):
-                            special = {"|": ("shift", "backslash"), ">": ("shift", "dot"),
+                            special = {"-": ("minus",), ".": ("dot",), "/": ("slash",),
+                                       "|": ("shift", "backslash"), "$": ("shift", "4"),
+                                       ">": ("shift", "dot"),
                                        "<": ("shift", "comma")}
                             previous = None
                             for character in text:
@@ -297,6 +299,14 @@ def main():
                         type_text("cat notes | run stream count")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PIPELINE OK", 6)
+                        type_text("set prompt hello terminal")
+                        key("ret")
+                        type_text("echo $prompt")
+                        key("ret")
+                        type_text("source /terminal-demo.aesh")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL SCRIPT COMPLETE")
+                        wait_for(b"AETHER TERMINAL DIRECTORY CREATED", 4)
                         key("up")
                         key("down")
                         chord("ctrl", "d")

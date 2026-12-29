@@ -980,3 +980,18 @@ files, host validation, remount persistence, journal recovery and corrupt
 image rejection). QEMU used the local Fedora 45 extracted binary with the
 EPYC-v4 CPU model under TCG; these results do not establish bare-metal AMD,
 physical display, network-card, or NVMe behavior.
+
+## 2026-12-29 — Terminal variables, scripts, and desktop integration
+
+The terminal now holds 16 session-local variables, validates names and value
+limits, expands `$NAME` and `${NAME}` in ordinary command arguments, and reads
+bounded nested scripts from AFS. Scripts share the terminal's working
+directory and variables. The QEMU development-volume fixture sets a variable,
+expands it into a directory-creation command, changes into that directory, and
+continues with another command. `make terminal-test terminal-env-test
+terminal-pipeline-test` passed, as did the full `make test` suite and
+`make desktop-image-qemu-test`. The desktop test boots through OVMF/QEMU with
+the EPYC-v4 CPU model and exercises the desktop, launchers, Files, Settings,
+Editor, browser, games, terminal, AFS changes and close/taskbar controls.
+Pipeline variable expansion, script conditionals and loops remain open.
+These are host and emulator checks, not bare-metal AMD results.

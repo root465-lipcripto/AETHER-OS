@@ -20,6 +20,8 @@ paths begin with `/`.
 | `cat PATH` | Display file contents as text. Nonprintable bytes appear as question marks. |
 | `mkdir PATH`, `rm PATH`, `mv OLD NEW` | Create a directory, delete an entry, or rename or move an entry. |
 | `echo [TEXT]`, `clear` | Print arguments or clear the scrollback. |
+| `set NAME VALUE`, `unset NAME`, `env` | Set, remove, or list session-local variables. |
+| `source PATH` | Run a bounded line-based AFS script in the current terminal session. |
 | `run NAME [ARGS]` | Launch a root-level AEX and display its console output. |
 | `exit` | Close the terminal. |
 
@@ -61,9 +63,24 @@ stages exit successfully. Appending takes a snapshot of the existing file
 when the command starts. Concurrent changes to that file are not merged.
 AFS limits the resulting file to 64 KiB.
 
+## Variables and scripts
+
+Variable names start with a letter or underscore and contain letters, digits,
+or underscores. Set a value with `set NAME VALUE`; remaining arguments are
+joined with spaces. Use `$NAME` or `${NAME}` in command arguments. Undefined
+variables expand to an empty string. Values are local to the terminal session,
+with a 16-entry table and a 127-byte limit per value. Expansion applies to
+ordinary commands; pipeline parsing currently happens before variable expansion.
+
+`source PATH` reads an AFS text file and runs one command per line. Empty lines
+and lines whose first non-space character is `#` are ignored. Lines are limited
+to 255 bytes and nested sources to four levels. Scripts can use the terminal's
+AFS commands and variables. A script cannot leave a child or pipeline running;
+such a command is stopped and reported as an error. Scripts do not yet have
+conditionals, loops, positional parameters, or an independent exit status.
+
 ## Current limits
 
-The shell supports pipes and file redirection. Environment variables and scripting remain open.
 Interactive child input is line-oriented and echoed by the terminal. Password masking
 and raw keyboard input are not supported. A plain `run` uses the older
 capture interface, which reports truncation if its 4096-byte queue fills.
@@ -81,11 +98,13 @@ closes the stream. The older capture interface remains available through
 syscall 56. See the [syscall ABI](SYSCALL_ABI.md).
 
 `make terminal-test` checks path resolution and argument parsing.
+`make terminal-env-test` checks variable validation, updates, removal, expansion,
+table limits and malformed references.
 `make terminal-pipeline-test` checks operator parsing and invalid syntax.
 `make task-input-test` checks queue capacity, wraparound and EOF.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
 launcher, directory creation, child execution, edited input, EOF, pipelines, redirection and close
-controls in QEMU. The input test compares rendered glyphs with the expected
-child output.
+controls in QEMU. It also checks session variable expansion and an AFS script.
+The input test compares rendered glyphs with the expected child output.
 The desktop test also accepts `--system-disk` and `--bios` to exercise the
 GPT image through UEFI and BIOS. Physical hardware remains untested.
