@@ -110,9 +110,14 @@ int main(void) {
         assert(aether_xhci_encode_interrupt_interval(1u, (uint8_t)interval,
                                                      &interval_field));
         assert(interval_field == expected);
-        assert(aether_xhci_encode_interrupt_interval(2u, (uint8_t)interval,
-                                                     &interval_field));
-        assert(interval_field == expected);
+        if (interval < 10u) {
+            assert(!aether_xhci_encode_interrupt_interval(
+                2u, (uint8_t)interval, &interval_field));
+        } else {
+            assert(aether_xhci_encode_interrupt_interval(
+                2u, (uint8_t)interval, &interval_field));
+            assert(interval_field == expected);
+        }
     }
     for (uint8_t interval = 1; interval <= 16u; ++interval) {
         assert(aether_xhci_encode_interrupt_interval(3u, interval,
@@ -125,6 +130,9 @@ int main(void) {
     assert(aether_xhci_encode_interrupt_interval(1u, 1u, &interval_field) &&
            interval_field == 3u);
     assert(aether_xhci_encode_interrupt_interval(1u, 10u, &interval_field) &&
+           interval_field == 6u);
+    assert(!aether_xhci_encode_interrupt_interval(2u, 9u, &interval_field));
+    assert(aether_xhci_encode_interrupt_interval(2u, 10u, &interval_field) &&
            interval_field == 6u);
     assert(aether_xhci_encode_interrupt_interval(2u, 255u, &interval_field) &&
            interval_field == 10u);

@@ -147,10 +147,12 @@ keyboard layouts or cover physical controllers.
 
 ## 2026-12-29 — Exhaustive xHCI interrupt interval encoding
 
-The xHCI host test now checks every `bInterval` input from 1 through 255 for
-low/full-speed devices and 1 through 16 for high/SuperSpeed devices, including
-the encoded xHCI interval for each value. Runtime HID reports remain verified
-only at the intervals supplied by QEMU's current keyboard and mouse models;
+The xHCI host test checks full-speed `bInterval` inputs from 1 through 255 ms,
+USB-valid low-speed values from 10 through 255 ms, and high/SuperSpeed values
+from 1 through 16, including the encoded xHCI interval for each value. It
+rejects the invalid low-speed values from 1 through 9 ms. Runtime HID reports
+remain verified only at the intervals supplied by QEMU's current keyboard and
+mouse models;
 QEMU 11.1.4 does not expose a low-speed HID case and rejects
 `usb-mouse,usb_version=3` with `Invalid usb version 3 for usb hid device`. This
 is encoder unit coverage, not runtime USB evidence.
@@ -270,6 +272,16 @@ injected relative motion/button report. The new Make targets
 `xhci-multi-full-speed-hotplug-qemu-test` and
 `xhci-multi-full-speed-hotplug-uefi-qemu-test` cover these runs. Low-speed and
 SuperSpeed device reports and physical AMD controllers remain unverified.
+
+## 2026-12-29 — Reject invalid low-speed HID polling intervals
+
+The xHCI interrupt interval encoder now rejects low-speed HID endpoint
+`bInterval` values below 10 ms, matching USB 2.0's low-speed interrupt range.
+Full-speed values 1 through 255 ms and low-speed values 10 through 255 ms are
+covered exhaustively by the host test, including their xHCI exponent encoding;
+the boundary at 9/10 ms is asserted directly. `make xhci-test` and the full
+`make test` host suite passed. QEMU still does not provide a low-speed HID
+runtime case, so this change is validated at the encoder boundary only.
 
 ## Goal
 

@@ -138,10 +138,12 @@ relative-motion/button report reaches the input queue. The BIOS
 `make xhci-full-speed-keyboard-qemu-test` and
 `make xhci-full-speed-keyboard-uefi-qemu-test` check a full-speed boot keyboard
 and keydown/keyup reports under BIOS and UEFI. Host tests exhaustively check
-every descriptor interval value for low/full speed (1 through 255) and
-high-/SuperSpeed (1 through 16), along with invalid speed, zero and out-of-range
-values. This proves the interval-field encoder across its input domain; it does
-not provide runtime coverage for every encoded field. The local QEMU 11.1.3 HID
+full-speed intervals from 1 through 255 ms, low-speed intervals in the USB-valid
+range from 10 through 255 ms, and high-/SuperSpeed intervals from 1 through 16.
+Invalid low-speed values below 10, invalid speed, zero and out-of-range values
+are rejected. This proves the interval-field encoder across valid and invalid
+input domains; it does not provide runtime coverage for every encoded field.
+The local QEMU 11.1.3 HID
 models accept USB 1.1 (`usb_version=1`)
 as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
 input evidence; the suite currently has no low-speed device case.

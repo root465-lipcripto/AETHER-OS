@@ -501,6 +501,8 @@ bool aether_xhci_encode_interrupt_interval(uint8_t speed, uint8_t b_interval,
                                            uint8_t *interval_field) {
     if (!interval_field || b_interval == 0) return false;
     if (speed == 1u || speed == 2u) {
+        /* USB 2.0 restricts low-speed interrupt endpoints to 10-255 ms. */
+        if (speed == 2u && b_interval < 10u) return false;
         /* Full/low-speed bInterval is in 1 ms frames. xHCI stores the
            interval in 125 us units rounded down to a power of two. */
         uint16_t microframes = (uint16_t)b_interval * 8u;
