@@ -74,6 +74,7 @@
 #define AETHER_SYSCALL_AFS_SPACE 64u
 #define AETHER_SYSCALL_REBOOT 65u
 #define AETHER_SYSCALL_POWEROFF 66u
+#define AETHER_SYSCALL_TASK_SYSTEM_LIST 67u
 #define AETHER_TASK_CAPTURE_CAPACITY 4096u
 #define AETHER_TASK_INPUT_CAPACITY 512u
 #define AETHER_SYSCALL_MAX_AFS_PATH 912u
@@ -87,6 +88,7 @@
 #define AETHER_TASK_STATUS_BLOCKED 3u
 #define AETHER_TASK_STATUS_EXITED 4u
 #define AETHER_TASK_CHILDREN_MAX 4u
+#define AETHER_TASK_SYSTEM_MAX 12u
 
 struct aether_task_child_info {
     uint64_t handle;
@@ -104,6 +106,7 @@ _Static_assert(sizeof(struct aether_task_child_info) == 24u,
 #define AETHER_TASK_RIGHT_AFS_DELETE 0x20u
 #define AETHER_TASK_RIGHT_AFS_SPACE 0x40u
 #define AETHER_TASK_RIGHT_SYSTEM_CONTROL 0x80u
+#define AETHER_TASK_RIGHT_SYSTEM_TASKS 0x100u
 #define AETHER_TASK_RIGHT_AFS_FILE_ALL \
     (AETHER_TASK_RIGHT_AFS_READ | AETHER_TASK_RIGHT_AFS_WRITE | \
      AETHER_TASK_RIGHT_AFS_EXECUTE | AETHER_TASK_RIGHT_AFS_RENAME | \
@@ -111,7 +114,8 @@ _Static_assert(sizeof(struct aether_task_child_info) == 24u,
 #define AETHER_TASK_RIGHT_AFS_ALL \
     (AETHER_TASK_RIGHT_AFS_FILE_ALL | AETHER_TASK_RIGHT_AFS_SPACE)
 #define AETHER_TASK_RIGHT_ALL \
-    (AETHER_TASK_RIGHT_AFS_ALL | AETHER_TASK_RIGHT_NET | AETHER_TASK_RIGHT_SYSTEM_CONTROL)
+    (AETHER_TASK_RIGHT_AFS_ALL | AETHER_TASK_RIGHT_NET | \
+     AETHER_TASK_RIGHT_SYSTEM_CONTROL | AETHER_TASK_RIGHT_SYSTEM_TASKS)
 #define AETHER_TASK_FILE_CAPS_MAX 8u
 #define AETHER_TASK_FILE_CAP_NAME_MAX 56u
 
@@ -144,6 +148,17 @@ _Static_assert(sizeof(struct aether_mouse_event) == 8u,
 #define AETHER_SYSCALL_MAX_AFS_LIST 4096u
 #define AETHER_SYSCALL_MAX_MESSAGE 64u
 #define AETHER_SYSCALL_MAX_TASK_NAME 56u
+
+struct aether_task_system_info {
+    uint64_t handle;
+    uint64_t parent_handle;
+    uint32_t state;
+    uint32_t name_length;
+    int64_t exit_status;
+    char name[AETHER_SYSCALL_MAX_TASK_NAME];
+};
+_Static_assert(sizeof(struct aether_task_system_info) == 88u,
+               "system task information ABI size");
 #define AETHER_SYSCALL_MAX_AFS_IO 65536u
 #define AETHER_SYSCALL_MAX_NET_FRAME 1514u
 #define AETHER_SYSCALL_MAX_SURFACE_UPDATE 65536u

@@ -306,7 +306,7 @@ static void execute(void) {
     for (int i = 0; i < argc; ++i) words[i] = expanded_words[i];
     const char *cmd = words[0];
     if (equal(cmd, "help")) {
-        output("help  version  pwd  df  cd [PATH]  ls [PATH]\n"
+        output("help  version  ps  pwd  df  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
                "echo [TEXT]  set NAME VALUE  unset NAME  env  source PATH\n"
                "clear  run NAME [ARGS]  reboot  poweroff  exit\n"
@@ -315,6 +315,42 @@ static void execute(void) {
         return;
     }
     if (equal(cmd, "version")) { output("AETHER OS x86_64\n"); return; }
+    if (equal(cmd, "ps")) {
+        if (argc != 1) { output("Usage: ps\n"); return; }
+        struct aether_task_system_info entries[AETHER_TASK_SYSTEM_MAX];
+        int64_t result = aether_task_system_list(entries, AETHER_TASK_SYSTEM_MAX);
+        if (result < 0) { error_code(result); return; }
+        if ((uint64_t)result > AETHER_TASK_SYSTEM_MAX) {
+            output("Process list invalid.\n"); return;
+        }
+        output("PID      STATE    COMMAND\n");
+        for (int64_t i = 0; i < result; ++i) {
+            const struct aether_task_system_info *entry = &entries[i];
+            if (entry->name_length > sizeof(entry->name)) {
+                output("Process name invalid.\n"); return;
+            }
+            output_u64(entry->handle);
+            output("  ");
+            if (entry->state == AETHER_TASK_STATUS_READY) output("READY   ");
+            else if (entry->state == AETHER_TASK_STATUS_RUNNING) output("RUNNING ");
+            else if (entry->state == AETHER_TASK_STATUS_BLOCKED) output("BLOCKED ");
+            else if (entry->state == AETHER_TASK_STATUS_EXITED) output("EXITED  ");
+            else { output("UNKNOWN "); }
+            for (uint32_t j = 0; j < entry->name_length; ++j) put(entry->name[j]);
+            put('\n');
+        }
+        bool saw_init = false, saw_terminal = false;
+        for (int64_t i = 0; i < result; ++i) {
+            const struct aether_task_system_info *entry = &entries[i];
+            if (entry->name_length == 8u && equal(entry->name, "init.aex")) saw_init = true;
+            if (entry->name_length == 8u && equal(entry->name, "terminal")) saw_terminal = true;
+        }
+        if (saw_init && saw_terminal)
+            aether_write("AETHER TERMINAL PROCESS LIST READY\n",
+                         sizeof("AETHER TERMINAL PROCESS LIST READY\n") - 1u);
+        else output("Process table incomplete.\n");
+        return;
+    }
     if (equal(cmd, "reboot")) {
         if (argc != 1) { output("Usage: reboot\n"); return; }
         int64_t result = aether_call0(AETHER_SYS_REBOOT);

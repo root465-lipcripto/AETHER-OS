@@ -245,6 +245,9 @@ def main():
                         def chord(*names):
                             action("send-key", {"keys": [{"type": "qcode", "data": name}
                                                         for name in names], "hold-time": 80})
+                        type_text("ps")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL PROCESS LIST READY")
                         type_text("mkdir termtest")
                         key("ret")
                         wait_for(b"AETHER TERMINAL DIRECTORY CREATED")

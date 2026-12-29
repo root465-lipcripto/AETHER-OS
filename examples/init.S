@@ -896,7 +896,7 @@ _start:
     movq $13, %rax
     movabsq $0x0000000100050000 + (terminal_name - data_start), %rdi
     movq $8, %rsi
-    movq $247, %rdx
+    movq $503, %rdx
     int $0x80
     jmp .Lstart_created
 .Lstart_settings:

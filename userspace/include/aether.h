@@ -20,6 +20,7 @@
 #define AETHER_TASK_STATUS_BLOCKED 3u
 #define AETHER_TASK_STATUS_EXITED 4u
 #define AETHER_TASK_CHILDREN_MAX 4u
+#define AETHER_TASK_SYSTEM_MAX 12u
 
 struct aether_task_child_info {
     uint64_t handle;
@@ -29,6 +30,16 @@ struct aether_task_child_info {
 };
 _Static_assert(sizeof(struct aether_task_child_info) == 24u,
                "task child information ABI size");
+struct aether_task_system_info {
+    uint64_t handle;
+    uint64_t parent_handle;
+    uint32_t state;
+    uint32_t name_length;
+    int64_t exit_status;
+    char name[56];
+};
+_Static_assert(sizeof(struct aether_task_system_info) == 88u,
+               "system task information ABI size");
 struct aether_afs_space_info {
     uint64_t total_blocks;
     uint64_t free_blocks;
@@ -94,6 +105,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_SYS_AFS_SPACE 64u
 #define AETHER_SYS_REBOOT 65u
 #define AETHER_SYS_POWEROFF 66u
+#define AETHER_SYS_TASK_SYSTEM_LIST 67u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -109,6 +121,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_TASK_RIGHT_AFS_DELETE 32u
 #define AETHER_TASK_RIGHT_AFS_SPACE 64u
 #define AETHER_TASK_RIGHT_SYSTEM_CONTROL 128u
+#define AETHER_TASK_RIGHT_SYSTEM_TASKS 256u
 struct aether_task_args {
     uint32_t count, reserved;
     char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];
@@ -186,6 +199,10 @@ static inline int64_t aether_call4(uint64_t number, uint64_t arg1, uint64_t arg2
 static inline int64_t aether_task_children(struct aether_task_child_info *entries,
                                            size_t capacity) {
     return aether_call2(AETHER_SYS_TASK_CHILDREN, (uintptr_t)entries, capacity);
+}
+static inline int64_t aether_task_system_list(struct aether_task_system_info *entries,
+                                              size_t capacity) {
+    return aether_call2(AETHER_SYS_TASK_SYSTEM_LIST, (uintptr_t)entries, capacity);
 }
 
 static inline void aether_write(const char *text, size_t length) {

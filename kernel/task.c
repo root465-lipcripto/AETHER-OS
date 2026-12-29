@@ -108,6 +108,9 @@ struct task_control {
     uint32_t afs_rights;
     bool network_right;
     bool system_control_right;
+    bool system_task_list_right;
+    uint32_t executable_name_length;
+    char executable_name[AETHER_SYSCALL_MAX_TASK_NAME];
     struct storage_operation storage;
     bool fs_wait, fs_wait_driver;
     uint64_t fs_wait_deadline;
@@ -750,6 +753,22 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     task->parent_handle = parent_handle;
     task->afs_rights = afs_rights;
     task->network_right = network_right;
+    uint32_t executable_name_length = 0;
+    while (executable_name_length < AETHER_SYSCALL_MAX_TASK_NAME &&
+           name[executable_name_length]) ++executable_name_length;
+    if (executable_name_length == 0) {
+        clear_bytes(task, sizeof(*task));
+        (void)aether_heap_free(bytes);
+        return -(int64_t)AETHER_SYSERR_EINVAL;
+    }
+    task->executable_name_length = executable_name_length;
+    for (uint32_t i = 0; i < executable_name_length; ++i)
+        task->executable_name[i] = name[i];
+    /* Only the boot init process receives global task visibility. */
+    task->system_task_list_right = parent_handle == 0 &&
+        executable_name_length == 8u && name[0] == 'i' && name[1] == 'n' &&
+        name[2] == 'i' && name[3] == 't' && name[4] == '.' && name[5] == 'a' &&
+        name[6] == 'e' && name[7] == 'x';
     /* Only the boot init process receives the system-control capability. */
     task->system_control_right = system_control_right ||
                                  (parent_handle == 0 && name[0] == 'i' &&
@@ -1026,6 +1045,7 @@ static int32_t find_free_child_slot(const struct task_control *parent) {
 static bool task_can_revoke_right(const struct task_control *task, uint32_t right) {
     if (right == AETHER_TASK_RIGHT_NET) return task->network_right;
     if (right == AETHER_TASK_RIGHT_SYSTEM_CONTROL) return task->system_control_right;
+    if (right == AETHER_TASK_RIGHT_SYSTEM_TASKS) return task->system_task_list_right;
     return task_has_any_afs_right(task, right) || (task->afs_path_rights & right) != 0;
 }
 
@@ -1035,6 +1055,7 @@ static void revoke_task_subtree_rights(uint32_t slot, uint32_t rights) {
     task->afs_path_rights &= ~rights;
     if (rights & AETHER_TASK_RIGHT_NET) task->network_right = false;
     if (rights & AETHER_TASK_RIGHT_SYSTEM_CONTROL) task->system_control_right = false;
+    if (rights & AETHER_TASK_RIGHT_SYSTEM_TASKS) task->system_task_list_right = false;
     for (uint32_t i = 0; i < task->afs_file_cap_count;) {
         task->afs_file_caps[i].rights &= ~rights;
         if (task->afs_file_caps[i].rights != 0) {
@@ -1084,6 +1105,7 @@ static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
     thread->afs_rights = parent->afs_rights;
     thread->network_right = parent->network_right;
     thread->system_control_right = parent->system_control_right;
+    thread->system_task_list_right = parent->system_task_list_right;
     thread->afs_file_cap_count = parent->afs_file_cap_count;
     for (uint32_t i = 0; i < thread->afs_file_cap_count; ++i)
         thread->afs_file_caps[i] = parent->afs_file_caps[i];
@@ -2358,6 +2380,13 @@ struct aether_exception_frame *aether_task_dispatch(
                 AETHER_SYSERR_EACCES : AETHER_SYSERR_EPERM);
             return frame;
         }
+        if ((requested & AETHER_TASK_RIGHT_SYSTEM_TASKS) &&
+            (!current->system_task_list_right ||
+             !tasks[child_slot].system_task_list_right)) {
+            frame->rax = (uint64_t)-(int64_t)(current->system_task_list_right ?
+                AETHER_SYSERR_EACCES : AETHER_SYSERR_EPERM);
+            return frame;
+        }
         revoke_task_subtree_rights((uint32_t)child_slot, (uint32_t)requested);
         frame->rax = 0;
         return frame;
@@ -2427,6 +2456,7 @@ struct aether_exception_frame *aether_task_dispatch(
         uint32_t child_afs_rights = 0;
         bool child_network_right = false;
         bool child_system_control_right = false;
+        bool child_system_task_list_right = false;
         struct aether_task_file_cap child_file_caps[TASK_FILE_CAPS_MAX];
         uint32_t child_file_cap_count = 0;
         if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
@@ -2440,9 +2470,12 @@ struct aether_exception_frame *aether_task_dispatch(
             child_network_right = (frame->rdx & AETHER_TASK_RIGHT_NET) != 0;
             child_system_control_right =
                 (frame->rdx & AETHER_TASK_RIGHT_SYSTEM_CONTROL) != 0;
+            child_system_task_list_right =
+                (frame->rdx & AETHER_TASK_RIGHT_SYSTEM_TASKS) != 0;
             if ((child_afs_rights & ~current->afs_rights) != 0 ||
                 (child_network_right && !current->network_right) ||
-                (child_system_control_right && !current->system_control_right)) {
+                (child_system_control_right && !current->system_control_right) ||
+                (child_system_task_list_right && !current->system_task_list_right)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
@@ -2453,8 +2486,11 @@ struct aether_exception_frame *aether_task_dispatch(
             }
             child_afs_rights = (uint32_t)frame->rdx & AETHER_TASK_RIGHT_AFS_ALL;
             child_network_right = (frame->rdx & AETHER_TASK_RIGHT_NET) != 0;
+            child_system_task_list_right =
+                (frame->rdx & AETHER_TASK_RIGHT_SYSTEM_TASKS) != 0;
             if ((child_afs_rights & ~current->afs_rights) != 0 ||
-                (child_network_right && !current->network_right)) {
+                (child_network_right && !current->network_right) ||
+                (child_system_task_list_right && !current->system_task_list_right)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
@@ -2500,9 +2536,10 @@ struct aether_exception_frame *aether_task_dispatch(
                                        child_file_cap_count,
                                        has_args ? &args : 0, &handle);
         if (result == 0) {
+            int32_t child = find_handle(handle);
+            if (child >= 0) tasks[child].system_task_list_right = child_system_task_list_right;
             if (syscall_number == AETHER_SYSCALL_TASK_CREATE_CAPTURE ||
                 syscall_number == AETHER_SYSCALL_TASK_CREATE_STREAM) {
-                int32_t child = find_handle(handle);
                 if (child >= 0) {
                     tasks[child].capture_output = true;
                     tasks[child].stream_output = syscall_number == AETHER_SYSCALL_TASK_CREATE_STREAM;
@@ -2717,6 +2754,68 @@ struct aether_exception_frame *aether_task_dispatch(
                 frame->rdx = 0;
                 return frame;
             }
+            entries[written++] = entry;
+        }
+        frame->rax = written;
+        frame->rdx = 0;
+        return frame;
+    }
+    case AETHER_SYSCALL_TASK_SYSTEM_LIST: {
+        if (!current->system_task_list_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            frame->rdx = 0;
+            return frame;
+        }
+        uint64_t capacity = frame->rsi;
+        if (capacity > AETHER_TASK_SYSTEM_MAX) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            frame->rdx = 0;
+            return frame;
+        }
+        uint32_t count = 0;
+        for (uint32_t i = 2; i < TASK_COUNT; ++i)
+            if (tasks[i].executable && tasks[i].state != TASK_UNUSED &&
+                tasks[i].state != TASK_DEAD) ++count;
+        if (capacity < count) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            frame->rdx = count;
+            return frame;
+        }
+        uint64_t bytes = (uint64_t)count * sizeof(struct aether_task_system_info);
+        if (bytes && !user_range(current, frame->rdi, bytes, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            frame->rdx = 0;
+            return frame;
+        }
+        struct aether_task_system_info *entries =
+            (struct aether_task_system_info *)(uintptr_t)frame->rdi;
+        uint32_t written = 0;
+        for (uint32_t i = 2; i < TASK_COUNT; ++i) {
+            const struct task_control *task = &tasks[i];
+            if (!task->executable || task->state == TASK_UNUSED ||
+                task->state == TASK_DEAD) continue;
+            struct aether_task_system_info entry = {
+                .handle = task->handle,
+                .parent_handle = task->parent_handle,
+                .state = AETHER_TASK_STATUS_READY,
+                .name_length = task->executable_name_length,
+                .exit_status = 0,
+            };
+            switch (task->state) {
+            case TASK_READY: entry.state = AETHER_TASK_STATUS_READY; break;
+            case TASK_RUNNING: entry.state = AETHER_TASK_STATUS_RUNNING; break;
+            case TASK_BLOCKED: entry.state = AETHER_TASK_STATUS_BLOCKED; break;
+            case TASK_ZOMBIE:
+                entry.state = AETHER_TASK_STATUS_EXITED;
+                entry.exit_status = (int64_t)task->exit_value;
+                break;
+            default:
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+                frame->rdx = 0;
+                return frame;
+            }
+            for (uint32_t j = 0; j < task->executable_name_length; ++j)
+                entry.name[j] = task->executable_name[j];
             entries[written++] = entry;
         }
         frame->rax = written;
