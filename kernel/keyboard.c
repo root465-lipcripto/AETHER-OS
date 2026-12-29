@@ -16,6 +16,8 @@ static volatile uint16_t read_at, write_at;
 static volatile uint64_t key_count;
 static bool shift, caps_lock, extended, control_left, control_right;
 static uint8_t function_keys_down;
+static uint8_t hid_previous[6];
+static bool hid_caps_lock;
 
 static inline void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -99,6 +101,92 @@ static uint8_t translate(uint8_t code) {
     bool use_shift = letter ? (shift ^ caps_lock) : shift;
     char c = use_shift ? shifted[code] : plain[code];
     return c > 0 ? (uint8_t)c : 0u;
+}
+
+static uint8_t hid_to_set1(uint8_t usage) {
+    static const uint8_t map[0x3a] = {
+        [0x04]=0x1e,[0x05]=0x30,[0x06]=0x2e,[0x07]=0x20,[0x08]=0x12,
+        [0x09]=0x21,[0x0a]=0x22,[0x0b]=0x23,[0x0c]=0x17,[0x0d]=0x24,
+        [0x0e]=0x25,[0x0f]=0x26,[0x10]=0x32,[0x11]=0x31,[0x12]=0x18,
+        [0x13]=0x19,[0x14]=0x10,[0x15]=0x13,[0x16]=0x1f,[0x17]=0x14,
+        [0x18]=0x16,[0x19]=0x2f,[0x1a]=0x11,[0x1b]=0x2d,[0x1c]=0x15,
+        [0x1d]=0x2c,[0x1e]=0x02,[0x1f]=0x03,[0x20]=0x04,[0x21]=0x05,
+        [0x22]=0x06,[0x23]=0x07,[0x24]=0x08,[0x25]=0x09,[0x26]=0x0a,
+        [0x27]=0x0b,[0x28]=0x1c,[0x29]=0x01,[0x2a]=0x0e,[0x2b]=0x0f,
+        [0x2c]=0x39,[0x2d]=0x0c,[0x2e]=0x0d,[0x2f]=0x1a,[0x30]=0x1b,
+        [0x31]=0x2b,[0x33]=0x27,[0x34]=0x28,[0x35]=0x29,[0x36]=0x33,
+        [0x37]=0x34,[0x38]=0x35,
+    };
+    return usage < sizeof(map) ? map[usage] : 0;
+}
+
+static bool hid_was_down(uint8_t usage) {
+    for (uint8_t i = 0; i < 6u; ++i)
+        if (hid_previous[i] == usage) return true;
+    return false;
+}
+
+static bool hid_enqueue_byte(uint64_t owner, uint8_t value) {
+    if (!value) return false;
+    uint16_t next = (uint16_t)((write_at + 1u) % KBD_BUFFER_SIZE);
+    if (next == read_at) return false;
+    buffer[write_at].owner = owner;
+    buffer[write_at].value = value;
+    write_at = next;
+    ++key_count;
+    return true;
+}
+
+bool aether_keyboard_handle_hid_report(uint64_t input_owner,
+                                       const uint8_t *report, uint16_t length) {
+    if (!report || length < 8u) return false;
+    for (uint8_t i = 2u; i < 8u; ++i)
+        if (report[i] >= 1u && report[i] <= 3u) return false;
+    bool received = false;
+    uint8_t modifiers = report[0];
+    bool use_control = (modifiers & 0x11u) != 0;
+    bool saved_shift = shift, saved_caps = caps_lock;
+    bool saved_control_left = control_left, saved_control_right = control_right;
+    shift = (modifiers & 0x22u) != 0;
+    caps_lock = hid_caps_lock;
+    control_left = use_control;
+    control_right = false;
+    for (uint8_t i = 2u; i < 8u; ++i) {
+        uint8_t usage = report[i];
+        if (usage == 0 || hid_was_down(usage)) continue;
+        if (usage == 0x39u) {
+            hid_caps_lock = !hid_caps_lock;
+            caps_lock = hid_caps_lock;
+            continue;
+        }
+        uint8_t value = 0;
+        if (usage >= 0x3au && usage <= 0x3fu)
+            value = (uint8_t)(AETHER_KEY_F1 + usage - 0x3au);
+        else if (usage == 0x4fu) value = AETHER_KEY_RIGHT;
+        else if (usage == 0x50u) value = AETHER_KEY_LEFT;
+        else if (usage == 0x51u) value = AETHER_KEY_DOWN;
+        else if (usage == 0x52u) value = AETHER_KEY_UP;
+        else if (usage == 0x4au) value = AETHER_KEY_HOME;
+        else if (usage == 0x4du) value = AETHER_KEY_END;
+        else if (usage == 0x4cu) value = AETHER_KEY_DELETE;
+        else if (usage == 0x4bu) value = AETHER_KEY_PAGE_UP;
+        else if (usage == 0x4eu) value = AETHER_KEY_PAGE_DOWN;
+        else {
+            uint8_t scan = hid_to_set1(usage);
+            if (scan) value = translate(scan);
+        }
+        if (use_control && value >= 'a' && value <= 'z')
+            value = (uint8_t)(value - 'a' + 1u);
+        if (!input_owner && value >= AETHER_KEY_F1 && value <= AETHER_KEY_F6)
+            continue;
+        received |= hid_enqueue_byte(input_owner, value);
+    }
+    for (uint8_t i = 0; i < 6u; ++i) hid_previous[i] = report[i + 2u];
+    shift = saved_shift;
+    caps_lock = saved_caps;
+    control_left = saved_control_left;
+    control_right = saved_control_right;
+    return received;
 }
 
 bool aether_keyboard_handle_irq(uint64_t input_owner) {

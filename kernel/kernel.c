@@ -176,6 +176,48 @@ static void serial_put_register(const char *name, uint64_t value) {
     serial_putc(' ');
 }
 
+static bool dispatch_xhci_hid_input(void) {
+    static uint8_t report[1024];
+    static bool observed_key;
+    static bool observed_report;
+    static bool polling_reported;
+    static uint32_t seen_completions;
+    if (!polling_reported) {
+        serial_puts("AETHER XHCI HID polling active\n");
+        polling_reported = true;
+    }
+    uint16_t length = 0;
+    uint8_t protocol = 0;
+    bool completed = aether_xhci_poll_hid_report(report, sizeof(report),
+                                                 &length, &protocol);
+    uint32_t completions = aether_xhci_hid_completion_count();
+    if (completions != seen_completions) {
+        serial_puts("AETHER XHCI HID transfer completion code=");
+        serial_put_u64(aether_xhci_hid_last_completion());
+        serial_puts(" count="); serial_put_u64(completions);
+        serial_puts("\n");
+        seen_completions = completions;
+    }
+    if (!completed)
+        return false;
+    if (!observed_report) {
+        serial_puts("AETHER XHCI HID report received bytes=");
+        serial_put_u64(length); serial_puts("\n");
+        observed_report = true;
+    }
+    if (protocol != 1u) return false; /* USB mouse delivery follows separately. */
+    uint64_t owner = aether_task_graphics_input_owner();
+    bool received = aether_keyboard_handle_hid_report(owner, report, length);
+    if (received) {
+        aether_task_console_input_ready();
+        if (!observed_key) {
+            serial_puts("AETHER XHCI HID keyboard input observed\n");
+            observed_key = true;
+        }
+    }
+    return received;
+}
+
 static void report_xhci_controller(void) {
     struct aether_xhci_capabilities xhci;
     enum aether_xhci_probe_result result = aether_xhci_probe(&xhci);
@@ -700,7 +742,11 @@ uint64_t aether_interrupt_dispatch(struct aether_exception_frame *frame) {
         }
         return (uint64_t)(uintptr_t)next;
     }
-    if (frame->vector == AETHER_LAPIC_TIMER_VECTOR) aether_lapic_eoi();
+    if (frame->vector == AETHER_LAPIC_TIMER_VECTOR) {
+        if (aether_smp_cpu_index() == 0 && aether_xhci_ready())
+            (void)dispatch_xhci_hid_input();
+        aether_lapic_eoi();
+    }
     else if (frame->vector == 32u) outb(0x20u, 0x20u);
     else return 0;
     struct aether_exception_frame *next = aether_task_timer_tick(frame);

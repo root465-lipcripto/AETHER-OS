@@ -67,6 +67,11 @@ enum aether_xhci_probe_result aether_xhci_probe(
 bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps);
 bool aether_xhci_ready(void);
 bool aether_xhci_poll_event(struct aether_xhci_event *out);
+/* Return one completed boot-HID interrupt-IN report without blocking. */
+bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
+                                 uint16_t *length, uint8_t *protocol);
+uint32_t aether_xhci_hid_completion_count(void);
+uint8_t aether_xhci_hid_last_completion(void);
 bool aether_xhci_enable_slot(uint8_t *slot_id);
 bool aether_xhci_disable_slot(uint8_t slot_id);
 

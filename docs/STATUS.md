@@ -1096,6 +1096,10 @@ interval. It adds the interrupt-IN context with `Configure Endpoint`, then
 completes `SET_CONFIGURATION` and HID `SET_PROTOCOL(boot)`. `make xhci-test`
 passed descriptor bounds and malformed-record cases. `make xhci-qemu-test`
 passed on BIOS and UEFI and configured the QEMU boot keyboard at endpoint
-`0x81`, max packet 8, interval 7. HID report polling, report parsing and input
-delivery remain unimplemented; physical AMD USB compatibility remains
-unverified.
+`0x81`, max packet 8, interval 7. The kernel now posts one interrupt-IN TRB,
+checks xHCI events from the LAPIC timer, and re-arms the transfer after a
+successful or short-packet completion. Boot-keyboard report translation is
+covered by `make keyboard-hid-test`, including modifiers, duplicate held keys
+and rollover reports. QMP key injection did not produce a verified Transfer
+Event, so USB report delivery is not claimed yet; physical AMD USB compatibility
+remains unverified.

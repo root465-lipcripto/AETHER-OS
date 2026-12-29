@@ -7,7 +7,7 @@ high-speed and SuperSpeed HID endpoints with a valid interval, it also configure
 the xHCI endpoint, sends `SET_CONFIGURATION`, and selects the HID boot protocol.
 When USB Legacy Support is advertised, the kernel requests the OS-owned
 semaphore and waits for BIOS ownership to clear. HID interrupt reports are not
-yet queued or delivered to the input subsystem.
+yet proven to complete and reach the input subsystem.
 
 ## PCI discovery and MMIO bounds
 
@@ -65,18 +65,24 @@ size, and polling interval. For high-speed or SuperSpeed endpoints with
 `bInterval` from 1 through 16, the driver adds the endpoint context with DCI
 `2 * endpoint number + 1`, submits `Configure Endpoint`, then sends
 `SET_CONFIGURATION` and HID `SET_PROTOCOL(boot)` over Endpoint 0. The current
-driver keeps a transfer ring and report buffer allocated but does not queue
-interrupt transfers or deliver reports to the input subsystem. Other
-speed/interval combinations remain unsupported.
+driver keeps one transfer ring and report buffer, posts an interrupt-IN TRB,
+and re-arms it after successful or short-packet completion. The timer polls the
+event ring without blocking and hands completed boot-keyboard reports to the
+existing input queue. A host test covers key translation, modifiers,
+de-duplication and rollover. The QEMU test currently verifies setup but has not
+observed an interrupt Transfer Event after QMP key injection, so live USB
+report delivery remains unverified. Other speed/interval combinations remain
+unsupported.
 
 ## Current limits
 
 - Only one connected device is addressed. Multi-device slot tracking and
   disconnect/re-enumeration lifecycle are not implemented.
 - Only the first boot HID endpoint is configured, and only for high-speed or
-  SuperSpeed endpoints with `bInterval` 1 through 16. The driver does not fetch
-  HID report descriptors, arm interrupt transfers, or parse reports.
-- Keyboard and mouse input still comes from the existing PS/2 path or COM1.
+  SuperSpeed endpoints with `bInterval` 1 through 16. HID report completion
+  has not been observed in QEMU; USB mouse reports are not routed.
+- Effective keyboard input is verified only through the existing PS/2 path or
+  COM1 until USB report completion is confirmed.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
 - The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
@@ -93,8 +99,9 @@ Device and Configuration Descriptor transfers, `SET_CONFIGURATION`, and HID
 The current QEMU result is port 5, slot 2, speed 3, descriptor `0627:0001`,
 and HID endpoint `0x81` with an 8-byte packet and interval 7 under both
 firmware paths. Host tests cover capability bounds, root-port status, HID
-descriptor bounds and endpoint validation. This verifies endpoint setup in
-QEMU, not report delivery or physical AMD USB controller compatibility.
+descriptor bounds, endpoint validation and boot-keyboard report translation.
+This verifies endpoint setup in QEMU, not report delivery or physical AMD USB
+controller compatibility.
 
 ## Specification references
 

@@ -56,7 +56,7 @@ _Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
 
 struct xhci_device_slot {
     bool active;
-    uint8_t port, speed;
+    uint8_t slot_id, port, speed;
     uint16_t ep0_max_packet;
     uint16_t vendor_id, product_id;
     uint64_t output_context, input_context, ep0_ring, descriptor_buffer;
@@ -64,7 +64,11 @@ struct xhci_device_slot {
     uint16_t ep0_enqueue;
     uint8_t ep0_cycle;
     uint16_t hid_enqueue;
+    uint16_t hid_wait_index;
     uint8_t hid_cycle;
+    bool hid_transfer_pending;
+    uint32_t hid_completion_count;
+    uint8_t hid_last_completion;
     struct aether_xhci_hid_interface hid;
 };
 
@@ -581,6 +585,37 @@ static bool configure_boot_hid_endpoint(uint8_t slot_id, uint64_t input_address,
     return submit_command(XHCI_TRB_CONFIGURE_ENDPOINT, slot_id, input_address, 0, 0);
 }
 
+static bool post_hid_interrupt_in(uint8_t slot_id, uint64_t ring_address,
+                                  uint16_t max_packet, uint16_t *enqueue,
+                                  uint8_t *cycle) {
+    if (slot_id == 0 || !ring_address || max_packet == 0 || max_packet > 1024u ||
+        !enqueue || !cycle || *enqueue >= XHCI_RING_TRBS - 1u) return false;
+    struct xhci_trb *ring = (struct xhci_trb *)(uintptr_t)ring_address;
+    uint16_t index = *enqueue;
+    uint32_t trb_cycle = *cycle;
+    ring[index] = (struct xhci_trb) {
+        .parameter = controller.device.hid_report,
+        .status = max_packet,
+        .control = (1u << XHCI_TRB_TYPE_SHIFT) | XHCI_TRB_IOC | trb_cycle,
+    };
+    ring[XHCI_RING_TRBS - 1u] = (struct xhci_trb) {
+        .parameter = ring_address,
+        .control = (XHCI_TRB_LINK << XHCI_TRB_TYPE_SHIFT) | (1u << 1) | trb_cycle,
+    };
+    controller.device.hid_wait_index = index;
+    controller.device.hid_transfer_pending = true;
+    if (++*enqueue == XHCI_RING_TRBS - 1u) {
+        *enqueue = 0;
+        *cycle ^= 1u;
+    }
+    __asm__ volatile("mfence" ::: "memory");
+    uint8_t endpoint_number = controller.device.hid.endpoint_address & 0x0fu;
+    uint8_t dci = (uint8_t)(endpoint_number * 2u + 1u);
+    mmio_write32(controller.bar,
+                 controller.doorbell_offset + (uint32_t)slot_id * 4u, dci);
+    return true;
+}
+
 static bool fetch_device_descriptor(uint8_t slot_id, uint64_t ring_address,
                                     uint64_t buffer_address, uint8_t speed,
                                     uint16_t *enqueue, uint8_t *cycle,
@@ -668,12 +703,13 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
                 hid_setup_stage = 3;
                 if (set_hid_boot_protocol(slot_id, ep0_ring, hid.interface_number,
                                           &ep0_enqueue, &ep0_cycle))
-                    hid_setup_stage = 4;
+                    hid_setup_stage = 4u;
             } else hid_setup_stage = (uint8_t)(20u + controller.last_transfer_code);
         }
     }
     controller.device = (struct xhci_device_slot) {
         .active = true,
+        .slot_id = slot_id,
         .port = port,
         .speed = speed,
         .ep0_max_packet = packet_size,
@@ -690,6 +726,13 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
         .hid_cycle = 1u,
         .hid = hid,
     };
+    if (hid_setup_stage == 4u &&
+        !post_hid_interrupt_in(slot_id, hid_ring, hid.max_packet_size,
+                               &controller.device.hid_enqueue,
+                               &controller.device.hid_cycle)) {
+        hid_setup_stage = 5u;
+        controller.device.hid_transfer_pending = false;
+    }
     *device = (struct aether_xhci_device) {
         .slot_id = slot_id,
         .port = port,
@@ -846,6 +889,60 @@ bool aether_xhci_poll_event(struct aether_xhci_event *out) {
         return true;
     }
     return read_event_ring(out);
+}
+
+bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
+                                 uint16_t *length, uint8_t *protocol) {
+    if (!controller.ready || !controller.device.active ||
+        !controller.device.hid_transfer_pending || !report || !length || !protocol)
+        return false;
+    struct aether_xhci_event event;
+    if (!read_event_ring(&event)) return false;
+    uint8_t type = (uint8_t)((event.control >> XHCI_TRB_TYPE_SHIFT) & 0x3fu);
+    uint8_t slot_id = (uint8_t)(event.control >> XHCI_TRB_SLOT_SHIFT);
+    uint64_t expected = controller.device.hid_ring +
+        (uint64_t)controller.device.hid_wait_index * sizeof(struct xhci_trb);
+    if (type != XHCI_TRB_TRANSFER_EVENT || slot_id != controller.device.slot_id ||
+        event.parameter != expected) {
+        if (type == XHCI_TRB_TRANSFER_EVENT && slot_id == controller.device.slot_id) {
+            ++controller.device.hid_completion_count;
+            controller.device.hid_last_completion = (uint8_t)(event.status >> 24);
+        }
+        (void)defer_event(&event);
+        return false;
+    }
+
+    controller.device.hid_transfer_pending = false;
+    uint8_t completion = (uint8_t)(event.status >> 24);
+    ++controller.device.hid_completion_count;
+    controller.device.hid_last_completion = completion;
+    uint32_t residual = event.status & 0x00ffffffu;
+    uint16_t actual = 0;
+    bool valid_report = (completion == 1u || completion == 13u) &&
+                        residual <= controller.device.hid.max_packet_size;
+    if (valid_report) {
+        actual = (uint16_t)(controller.device.hid.max_packet_size - residual);
+        if (actual <= capacity) {
+            const uint8_t *source = (const uint8_t *)(uintptr_t)controller.device.hid_report;
+            for (uint16_t i = 0; i < actual; ++i) report[i] = source[i];
+            *length = actual;
+            *protocol = controller.device.hid.protocol;
+        } else valid_report = false;
+    }
+    bool rearmed = post_hid_interrupt_in(controller.device.slot_id,
+                                         controller.device.hid_ring,
+                                         controller.device.hid.max_packet_size,
+                                         &controller.device.hid_enqueue,
+                                         &controller.device.hid_cycle);
+    return valid_report && rearmed;
+}
+
+uint32_t aether_xhci_hid_completion_count(void) {
+    return controller.device.hid_completion_count;
+}
+
+uint8_t aether_xhci_hid_last_completion(void) {
+    return controller.device.hid_last_completion;
 }
 
 static uint32_t get32(const uint8_t *p, uint64_t offset) {
