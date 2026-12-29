@@ -512,4 +512,4 @@ then verifies the stream retransmits smaller segments and reconstructs all
 `make tcp-qemu-test` passed under BIOS and UEFI. The stream host test also
 covers a small initial peer window opening after application data is queued.
 
-- [x] Discover FADT reset and static S5 sleep data; expose init-only, delegable reboot and poweroff syscalls. Validate malformed-table rejection, capability denial and end-to-end reset/shutdown in BIOS and UEFI QEMU, including poweroff through the desktop terminal. AML method execution, HW-reduced sleep and physical firmware behavior remain open.
+- [x] Discover FADT reset and static S5 sleep data; expose init-only, delegable reboot and poweroff syscalls. Support legacy PM1 and HW-reduced System I/O sleep controls. Validate malformed-table rejection, capability denial and end-to-end standard reset/shutdown in BIOS and UEFI QEMU, including poweroff through the desktop terminal; synthetic host fixtures validate HW-reduced S5 parsing. AML method execution, HW-reduced System Memory/PCI registers and physical firmware behavior remain open.

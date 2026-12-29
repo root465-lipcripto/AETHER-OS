@@ -122,6 +122,11 @@ _Noreturn void aether_acpi_reboot(void) {
 }
 _Noreturn void aether_acpi_poweroff(void) {
     if (available && discovered.shutdown_supported) {
+        if (discovered.shutdown_hw_reduced) {
+            uint8_t value = (uint8_t)((discovered.s5_type_a << 2) | (1u << 5));
+            acpi_outb((uint16_t)discovered.sleep_control_address, value);
+            for (;;) __asm__ volatile("cli; hlt" ::: "memory");
+        }
         const uint16_t sleep_mask = (uint16_t)((7u << 10) | (1u << 13));
         uint16_t value = acpi_inw((uint16_t)discovered.pm1a_control_address);
         value = (uint16_t)((value & ~sleep_mask) |

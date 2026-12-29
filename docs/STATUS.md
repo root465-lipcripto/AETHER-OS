@@ -1584,8 +1584,12 @@ or revoke it through task rights. The desktop terminal receives the right and
 provides `reboot` and `poweroff` commands.
 
 The implementation supports the 8-bit System I/O reset register, legacy 8042
-reset fallback, and the 16-bit PM1 System I/O control registers. It does not
-interpret AML methods such as `_PTS` or HW-reduced sleep control registers.
+reset fallback, the 16-bit PM1 System I/O control registers, and the
+HW-reduced 8-bit Sleep Control register in System I/O space. Host ACPI fixtures
+cover the HW-reduced one-value S5 package and reject unsupported GAS spaces.
+The QEMU machines used here exercise PM1 shutdown, not HW-reduced shutdown.
+AML methods such as `_PTS` and HW-reduced System Memory/PCI registers remain
+unsupported.
 
 `make acpi-test` passed RSDT/XSDT, MADT, supported and unsupported reset GAS,
 static S5 encodings (with and without RootChar), and malformed FADT/DSDT cases.

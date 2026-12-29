@@ -116,6 +116,26 @@ int main(void) {
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
     fixture(); put32(memory + 0x500 + 112, 1u << 20); sum(memory + 0x500, 196, 9);
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
+    fixture();
+    uint8_t *reduced_fadt = memory + 0x500;
+    uint8_t *reduced_dsdt = memory + 0x800;
+    table(reduced_fadt, "FACP", 268);
+    put32(reduced_fadt + 40, 0x800); put64(reduced_fadt + 140, 0x800);
+    put32(reduced_fadt + 112, 1u << 20);
+    reduced_fadt[244] = 1; reduced_fadt[245] = 8; reduced_fadt[247] = 1;
+    put64(reduced_fadt + 248, 0x700);
+    static const uint8_t reduced_s5[] = {0x08, 0x5c, '_', 'S', '5', '_',
+                                         0x12, 0x04, 0x01, 0x0a, 0x05};
+    memcpy(reduced_dsdt + 36, reduced_s5, sizeof(reduced_s5));
+    table(reduced_dsdt, "DSDT", 36u + sizeof(reduced_s5));
+    sum(reduced_fadt, 268, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) &&
+           t.shutdown_supported && t.shutdown_hw_reduced && t.sleep_control_space == 1 &&
+           t.sleep_control_address == 0x700 && t.s5_type_a == 5 && t.s5_type_b == 0);
+    reduced_fadt[244] = 0; sum(reduced_fadt, 268, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
+    reduced_fadt[244] = 1; reduced_fadt[245] = 16; sum(reduced_fadt, 268, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.shutdown_supported);
     puts("ACPI discovery, MADT, FADT reset and S5 control parsing passed");
     return 0;
 }

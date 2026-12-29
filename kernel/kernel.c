@@ -1505,10 +1505,15 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_put_hex_width(acpi->s5_type_a, 2);
                     serial_puts("/");
                     serial_put_hex_width(acpi->s5_type_b, 2);
-                    serial_puts(" PM1=");
-                    serial_put_hex_width((uint32_t)acpi->pm1a_control_address, 4);
-                    serial_puts("/");
-                    serial_put_hex_width((uint32_t)acpi->pm1b_control_address, 4);
+                    if (acpi->shutdown_hw_reduced) {
+                        serial_puts(" SLEEP=IO:");
+                        serial_put_hex_width((uint32_t)acpi->sleep_control_address, 4);
+                    } else {
+                        serial_puts(" PM1=");
+                        serial_put_hex_width((uint32_t)acpi->pm1a_control_address, 4);
+                        serial_puts("/");
+                        serial_put_hex_width((uint32_t)acpi->pm1b_control_address, 4);
+                    }
                 } else {
                     serial_puts(" S5=unavailable DSDT=");
                     serial_put_hex_width((uint32_t)(acpi->dsdt_address >> 32), 8);
