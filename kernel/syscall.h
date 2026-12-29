@@ -70,6 +70,7 @@
 #define AETHER_SYSCALL_TASK_CREATE_WITH_CAPS_AND_ARGS 62u
 #define AETHER_SYSCALL_TASK_STREAM_READ 60u
 #define AETHER_SYSCALL_TASK_REVOKE_RIGHTS 61u
+#define AETHER_SYSCALL_TASK_CHILDREN 63u
 #define AETHER_TASK_CAPTURE_CAPACITY 4096u
 #define AETHER_TASK_INPUT_CAPACITY 512u
 #define AETHER_SYSCALL_MAX_AFS_PATH 912u
@@ -82,6 +83,16 @@
 #define AETHER_TASK_STATUS_RUNNING 2u
 #define AETHER_TASK_STATUS_BLOCKED 3u
 #define AETHER_TASK_STATUS_EXITED 4u
+#define AETHER_TASK_CHILDREN_MAX 4u
+
+struct aether_task_child_info {
+    uint64_t handle;
+    uint32_t state;
+    uint32_t reserved;
+    int64_t exit_status;
+};
+_Static_assert(sizeof(struct aether_task_child_info) == 24u,
+               "task child information ABI size");
 #define AETHER_TASK_RIGHT_AFS_READ 0x01u
 #define AETHER_TASK_RIGHT_AFS_WRITE 0x02u
 #define AETHER_TASK_RIGHT_AFS_EXECUTE 0x04u

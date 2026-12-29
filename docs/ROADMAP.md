@@ -88,6 +88,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Add a task-creation syscall with copied filename validation, non-reused handles, four-child per-parent quota, AEX memory bounds, and exit cleanup.
 - [x] Add blocking wait for a selected immediate child; wake the parent on that child's exit and return its exit value.
 - [x] Add immediate-child status queries, including zombie exit values, and block only the caller during console input waits.
+- [x] Add a bounded task-child snapshot API for parent-owned handles, states and exit values; cover sizing, invalid user buffers, zombie visibility and reap removal in BIOS/UEFI QEMU.
 - [x] Add blocking IPC receive with caller-only sleep and wakeup from an authorized sender.
 - [x] Add send-only IPC capabilities between direct siblings and receive-side sender-handle reporting for AEX services.
 - [x] Give AFS read, write, and execute rights to tasks explicitly and allow only subset delegation.

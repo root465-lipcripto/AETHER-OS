@@ -19,6 +19,16 @@
 #define AETHER_TASK_STATUS_RUNNING 2u
 #define AETHER_TASK_STATUS_BLOCKED 3u
 #define AETHER_TASK_STATUS_EXITED 4u
+#define AETHER_TASK_CHILDREN_MAX 4u
+
+struct aether_task_child_info {
+    uint64_t handle;
+    uint32_t state;
+    uint32_t reserved;
+    int64_t exit_status;
+};
+_Static_assert(sizeof(struct aether_task_child_info) == 24u,
+               "task child information ABI size");
 #define AETHER_SYS_TASK_CREATE_WITH_RIGHTS 13u
 #define AETHER_SYS_TASK_CREATE_WITH_CAPS 14u
 #define AETHER_SYS_TASK_TERMINATE 15u
@@ -72,6 +82,7 @@
 #define AETHER_SYS_TASK_CREATE_WITH_CAPS_AND_ARGS 62u
 #define AETHER_SYS_TASK_STREAM_READ 60u
 #define AETHER_SYS_TASK_REVOKE_RIGHTS 61u
+#define AETHER_SYS_TASK_CHILDREN 63u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -155,6 +166,11 @@ static inline int64_t aether_call3(uint64_t number, uint64_t arg1, uint64_t arg2
 static inline int64_t aether_call4(uint64_t number, uint64_t arg1, uint64_t arg2,
                                    uint64_t arg3, uint64_t arg4) {
     return aether_syscall6(number, arg1, arg2, arg3, arg4, 0, 0);
+}
+
+static inline int64_t aether_task_children(struct aether_task_child_info *entries,
+                                           size_t capacity) {
+    return aether_call2(AETHER_SYS_TASK_CHILDREN, (uintptr_t)entries, capacity);
 }
 
 static inline void aether_write(const char *text, size_t length) {

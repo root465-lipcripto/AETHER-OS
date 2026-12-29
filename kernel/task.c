@@ -25,6 +25,8 @@
 
 #define TASK_COUNT 12u
 #define TASK_CHILD_COUNT_MAX 4u
+_Static_assert(TASK_CHILD_COUNT_MAX == AETHER_TASK_CHILDREN_MAX,
+               "task-child enumeration quota must match task limits");
 #define TASK_IPC_SEND_CAPS_MAX 4u
 #define TASK_KERNEL_STACK_SIZE 8192u
 #define TASK_CODE_PAGES_MAX (AETHER_AEX_MAX_CODE / AETHER_VM_PAGE_SIZE)
@@ -2605,6 +2607,64 @@ struct aether_exception_frame *aether_task_dispatch(
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
             break;
         }
+        return frame;
+    }
+    case AETHER_SYSCALL_TASK_CHILDREN: {
+        uint64_t capacity = frame->rsi;
+        if (capacity > TASK_CHILD_COUNT_MAX) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EINVAL;
+            frame->rdx = 0;
+            return frame;
+        }
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i)
+            if (current->child_handles[i] != 0) ++count;
+        if (capacity < count) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_E2BIG;
+            frame->rdx = count;
+            return frame;
+        }
+        uint64_t bytes = (uint64_t)count * sizeof(struct aether_task_child_info);
+        if (bytes && !user_range(current, frame->rdi, bytes, true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            frame->rdx = 0;
+            return frame;
+        }
+        struct aether_task_child_info *entries =
+            (struct aether_task_child_info *)(uintptr_t)frame->rdi;
+        uint32_t written = 0;
+        for (uint32_t i = 0; i < TASK_CHILD_COUNT_MAX; ++i) {
+            uint64_t handle = current->child_handles[i];
+            if (!handle) continue;
+            int32_t child = find_handle(handle);
+            if (child < 0 || tasks[child].parent_handle != current->handle) {
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+                frame->rdx = 0;
+                return frame;
+            }
+            struct aether_task_child_info entry = {
+                .handle = handle,
+                .state = AETHER_TASK_STATUS_READY,
+                .reserved = 0,
+                .exit_status = 0,
+            };
+            switch (tasks[child].state) {
+            case TASK_READY: entry.state = AETHER_TASK_STATUS_READY; break;
+            case TASK_RUNNING: entry.state = AETHER_TASK_STATUS_RUNNING; break;
+            case TASK_BLOCKED: entry.state = AETHER_TASK_STATUS_BLOCKED; break;
+            case TASK_ZOMBIE:
+                entry.state = AETHER_TASK_STATUS_EXITED;
+                entry.exit_status = (int64_t)tasks[child].exit_value;
+                break;
+            default:
+                frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EBADF;
+                frame->rdx = 0;
+                return frame;
+            }
+            entries[written++] = entry;
+        }
+        frame->rax = written;
+        frame->rdx = 0;
         return frame;
     }
     case AETHER_SYSCALL_TASK_TERMINATE: {
