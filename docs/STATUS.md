@@ -2,6 +2,16 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — Low-speed xHCI QEMU boundary checked
+
+Tried the local QEMU 11.1.3 built-in HID model with `usb_version=0` to obtain
+the still-missing low-speed runtime case. QEMU rejects the device before boot
+with `Invalid usb version 0 for usb hid device`; its accepted USB 1.1 keyboard
+and mouse models enumerate full-speed. No low-speed firmware or HID report
+behavior is claimed. Host tests continue to cover the USB-valid low-speed
+interval range and endpoint parameter encoding. Physical USB validation remains
+outside the current QEMU-only phase.
+
 ## 2026-12-29 — DHCPv4 XID fallback and ordered-list styles
 
 The DHCPv4 service now checks the random syscall result when selecting the

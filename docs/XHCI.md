@@ -157,8 +157,11 @@ high/SuperSpeed), then returns the DCI and encoded interval used for the input
 context. Host tests cover these speed boundaries and reject invalid endpoint
 addresses. The local QEMU 11.1.3 HID
 models accept USB 1.1 (`usb_version=1`)
-as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
-input evidence; the suite currently has no low-speed device case.
+as full-speed and reject `usb_version=0` and `usb_version=3`; they cannot
+provide low-speed or SuperSpeed HID input evidence. A direct low-speed QEMU
+launch with `usb-kbd,usb_version=0` exits before device enumeration with
+`Invalid usb version 0 for usb hid device`. The suite therefore has no
+low-speed device case.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies an MSI-X event plus
 keyboard and mouse input through their respective queues. The multi-device test passes in BIOS and UEFI
