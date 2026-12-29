@@ -56,7 +56,7 @@ _Static_assert(sizeof(struct xhci_trb) == 16u, "xHCI TRB size");
 _Static_assert(sizeof(struct xhci_erst_entry) == 16u, "xHCI ERST entry size");
 
 struct xhci_device_slot {
-    bool active;
+    bool active, connected, disconnect_reported;
     uint8_t slot_id, port, speed;
     uint16_t ep0_max_packet;
     uint16_t vendor_id, product_id;
@@ -76,8 +76,8 @@ struct xhci_device_slot {
 static struct {
     bool ready, quarantined, dma_configured;
     uintptr_t bar;
-    uint32_t runtime_offset, doorbell_offset;
-    uint8_t max_slots, context_size;
+    uint32_t runtime_offset, doorbell_offset, ports_offset;
+    uint8_t max_slots, max_ports, context_size;
     uint64_t pages[XHCI_MAX_OWNED_PAGES];
     uint32_t page_count;
     uint64_t dcbaa, command_ring, event_ring, erst, scratchpad_array;
@@ -716,6 +716,7 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
     struct xhci_device_slot *state = &controller.devices[slot_id];
     *state = (struct xhci_device_slot) {
         .active = true,
+        .connected = true,
         .slot_id = slot_id,
         .port = port,
         .speed = speed,
@@ -770,7 +771,9 @@ bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     controller.bar = caps->mapped_address;
     controller.runtime_offset = caps->runtime_offset;
     controller.doorbell_offset = caps->doorbell_offset;
+    controller.ports_offset = caps->ports_offset;
     controller.max_slots = caps->max_slots;
+    controller.max_ports = caps->max_ports;
     controller.context_size = (mmio_read32(controller.bar, 0x10u) & (1u << 2)) ? 64u : 32u;
     for (uint16_t slot = 0; slot < XHCI_SLOT_COUNT; ++slot)
         controller.devices[slot] = (struct xhci_device_slot){0};
@@ -970,8 +973,28 @@ bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
             *protocol = device->hid.protocol;
         } else valid_report = false;
     }
-    bool rearmed = post_hid_interrupt_in(device);
+    bool rearmed = device->connected && post_hid_interrupt_in(device);
     return valid_report && rearmed;
+}
+
+bool aether_xhci_poll_disconnect(uint8_t *slot_id, uint8_t *port) {
+    if (!controller.ready || !slot_id || !port) return false;
+    for (uint16_t id = 1; id <= controller.max_slots; ++id) {
+        struct xhci_device_slot *device = &controller.devices[id];
+        if (!device->active || device->port == 0 || device->port > controller.max_ports)
+            continue;
+        uint32_t status = mmio_read32(controller.bar,
+            controller.ports_offset + ((uint32_t)device->port - 1u) * 0x10u);
+        if ((status & XHCI_PORTSC_CONNECTED) != 0) continue;
+        device->connected = false;
+        device->hid_transfer_pending = false;
+        if (device->disconnect_reported) continue;
+        device->disconnect_reported = true;
+        *slot_id = (uint8_t)id;
+        *port = device->port;
+        return true;
+    }
+    return false;
 }
 
 uint32_t aether_xhci_hid_completion_count(void) {

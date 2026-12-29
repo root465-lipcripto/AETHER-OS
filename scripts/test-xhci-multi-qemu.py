@@ -101,8 +101,12 @@ def main() -> None:
                 action("input-send-event", {"events": [
                     {"type": "key", "data": {"down": False,
                      "key": {"type": "qcode", "data": "a"}}}]})
+                action("device_del", {"id": "hidmouse"})
+                wait_serial(b"AETHER XHCI DEVICE DISCONNECTED port=6 slot=2 DMA retained",
+                            timeout=5.0)
                 print("BIOS: separate xHCI slots delivered keyboard and mouse input "
-                      "simultaneously with i8042 disabled")
+                      "simultaneously with i8042 disabled; mouse removal was detected "
+                      "without releasing controller-owned DMA")
                 stream.close()
         finally:
             if process.poll() is None:

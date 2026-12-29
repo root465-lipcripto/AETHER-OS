@@ -2,6 +2,19 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — xHCI disconnect observation
+
+The timer poller now checks `PORTSC` for every enumerated slot. When a device
+is removed, the kernel marks that slot disconnected, stops re-arming its HID
+interrupt transfer and reports the root port and slot over serial. The
+multi-device BIOS QEMU test removes the mouse through QMP and observes port 6,
+slot 2 disconnect while the keyboard path remains independently enumerated.
+DMA pages and slot contexts are deliberately retained: safe reclamation needs
+an asynchronous Disable Slot command/completion path, which is still open.
+`make xhci-test` passed, and `make xhci-multi-qemu-test` passed with the local
+QEMU binary. Physical USB, hotplug re-enumeration and UEFI report delivery
+remain unverified.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

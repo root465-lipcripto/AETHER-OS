@@ -190,6 +190,14 @@ static bool dispatch_xhci_hid_input(void) {
     static bool observed_report;
     static bool polling_reported;
     static uint32_t seen_completions;
+    uint8_t disconnected_slot = 0, disconnected_port = 0;
+    if (aether_xhci_poll_disconnect(&disconnected_slot, &disconnected_port)) {
+        serial_puts("AETHER XHCI DEVICE DISCONNECTED port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" slot=");
+        serial_put_u64(disconnected_slot);
+        serial_puts(" DMA retained\n");
+    }
     if (!polling_reported) {
         serial_puts("AETHER XHCI HID polling active ep-state=");
         serial_put_u64(aether_xhci_hid_endpoint_state());

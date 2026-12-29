@@ -80,8 +80,9 @@ remain unsupported.
 ## Current limits
 
 - Connected devices are enumerated into independent xHCI slot state during
-  boot. Disconnect notification, slot teardown, and hotplug re-enumeration are
-  not implemented.
+  boot. Root-port disconnection is detected by the timer poller, HID reports
+  stop being re-armed for the disconnected slot, and the kernel reports the
+  port and slot. Slot teardown and hotplug re-enumeration are not implemented.
 - Only the first boot HID interface on each device is configured, and only for
   high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
@@ -119,7 +120,10 @@ keyboard and mouse tests passed in BIOS QEMU;
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
 through their respective queues. The multi-device test also passed in BIOS
-QEMU. The separate BIOS/UEFI setup target could not finish its UEFI phase in
+QEMU. It then removes the mouse with QMP `device_del` and observes port 6 / slot
+2 disconnect notification. The driver retains the slot and DMA pages because
+the controller has no asynchronous runtime Disable Slot and completion path
+yet. The separate BIOS/UEFI setup target could not finish its UEFI phase in
 the current environment because OVMF variable-store firmware is absent.
 
 ## Specification references
