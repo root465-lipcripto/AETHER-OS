@@ -1,6 +1,14 @@
 CRYPTO_SOURCES := userspace/sha256.c userspace/tls13_keys.c userspace/chacha20_poly1305.c userspace/tls13_record.c userspace/x25519.c
 .PHONY: build network-service test qemu-test e820-test uefi-build uefi-test exception-test high-memory-test virtio-blk-test virtio-net-test afs-test aex-test net-packet-test ipv4-arp-test ipv4-acd-test ipv4-route-test ipv4-neighbor-test ipv4-udp-endpoint-test ipv4-udp-socket-test ipv4-udp-test ipv4-udp-qemu-test dhcp4-test ipv6-control-test ipv6-neighbor-test ipv6-router-test ipv6-slaac-test slaac-iid-test ipv6-route-test ipv6-udp-test ipv6-tcp-test ipv6-reassembly-test tcp-stream-test udp-endpoint-test udp-qemu-test udp-large-qemu-test dns-test dns-cache-test dns-qemu-test tcp-qemu-test tcp-pmtu-qemu-test neighbor-qemu-test dhcp6-test dhcp6-qemu-test dhcp6-info-qemu-test dhcp6-dnsmasq-qemu-test dhcp6-rebind-qemu-test dhcp6-kea-qemu-test random-test siphash-test random-qemu-test afs-mount-test user-session-test preemption-test blocking-input-test runtime-console-test uefi-compositor-service-test clean
 
+build uefi-build secure-uefi-test secureboot-uefi-image firmware-secureboot-qemu-test: TMPDIR := $(CURDIR)/build/tmp
+export TMPDIR
+
+build uefi-build secure-uefi-test secureboot-uefi-image firmware-secureboot-qemu-test: | build/tmp
+
+build/tmp:
+	mkdir -p $@
+
 build:
 	./scripts/build.sh
 
@@ -67,8 +75,7 @@ e820-test:
 	./scripts/test-e820-truncation.sh
 
 uefi-build:
-	mkdir -p build/tmp
-	TMPDIR="$(CURDIR)/build/tmp" ./scripts/build-uefi.sh
+	./scripts/build-uefi.sh
 
 uefi-test: uefi-build
 	./scripts/test-uefi.sh
@@ -577,7 +584,7 @@ update-qemu-test: uefi-build update-test
 	python3 scripts/test-update-qemu.py
 
 .PHONY: boot-state-test secure-uefi-test secureboot-uefi-image firmware-secureboot-qemu-test
-boot-state-test:
+boot-state-test: | build/tmp
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared boot/boot_state.c userspace/sha256.c -o build/libaether-boot-state.so
 	python3 tests/test_boot_state.py
@@ -587,11 +594,10 @@ secure-uefi-test: boot-state-test
 	python3 scripts/test-secure-uefi.py
 
 secureboot-uefi-image:
-	mkdir -p build/tmp
-	TMPDIR="$(CURDIR)/build/tmp" python3 scripts/build-secureboot-uefi.py
+	python3 scripts/build-secureboot-uefi.py
 
 firmware-secureboot-qemu-test: uefi-build
-	TMPDIR="$(CURDIR)/build/tmp" python3 scripts/test-firmware-secureboot-qemu.py
+	python3 scripts/test-firmware-secureboot-qemu.py
 
 .PHONY: terminal-test
 terminal-test:

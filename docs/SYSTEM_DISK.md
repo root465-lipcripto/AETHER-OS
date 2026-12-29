@@ -71,9 +71,11 @@ remount and preservation of bytes outside AFS. The 4 KiB ESP has a 300 MiB
 logical size to accommodate FAT32. Generated images use sparse files where
 the host filesystem supports them.
 
-Secure Boot signing, an interactive installer and physical hardware
-validation remain open. Do not write the development image to a disk with
-valuable data.
+Physical firmware enrollment and validation, an interactive installer, and
+bare-metal hardware validation remain open. `make secureboot-uefi-image`
+builds a signed UEFI image from operator-owned keys; it does not program a
+machine's firmware. Do not write the development image to a disk with valuable
+data.
 
 For a file-only integrity check and the physical test procedure, see
 [Preparing an AMD hardware test](HARDWARE_TESTING.md). The verifier produces

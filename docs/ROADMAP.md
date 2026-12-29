@@ -256,7 +256,8 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - Extend certificate algorithm and path support and review the cryptography
   independently before general-purpose use.
 - [x] Define signed update metadata and verify packages in Ring 3 with a supplied rollback floor. Stage verified candidates in AFS and read them back. See [Signed update packages](UPDATES.md).
-- Implement trusted boot verification, persistent rollback state, trial boot confirmation and recovery before enabling automatic updates.
+- [x] Implement signed UEFI loader and kernel verification, confirmed/trial slots, durable attempt accounting, automatic trial confirmation and recovery. Verify OVMF Secure Boot accepts the signed loader and rejects an unsigned replacement; see [Signed UEFI boot slots](BOOT_SLOTS.md).
+- Implement a hardware-backed authenticated monotonic rollback floor before enabling unattended updates; the current EFI acknowledgement is not such a store.
 
 **Acceptance so far:** `make net-packet-test`, `make ipv6-control-test`, BIOS/UEFI QEMU boot checks, `make virtio-net-test`, and `make dhcp6-qemu-test` cover malformed Ethernet/IPv4/IPv6 packets, extension and fragment metadata, kernel and Ring 3 TX, host-injected RX, IPv6 control replies, and a controlled DHCPv6 IA_NA, DNS/search, malformed Advertise/Reply rejection, T1 Renew and T2 Rebind exchange through a transitional VirtIO-net device. `make ipv6-reassembly-test` checks bounded out-of-order reassembly, overlap rejection, expiry, atomic fragments, pre-fragment extension headers and ECN combinations; `make udp-qemu-test` sends a fragmented UDP datagram out of order and verifies delivery in BIOS and UEFI. `make dhcp6-info-qemu-test` verifies an O-only Router Advertisement, Information-request without IA_NA, and DNS/search IPC configuration under BIOS and UEFI. Host DHCPv6 tests cover lease expiry and restart. The stable SLAAC IID helper and bounded retry pass host tests. The normal desktop image provisions a random persistent secret at first supervisor start, verifies AFS readback, and delegates only exact-file read access to the network service; the desktop QEMU test verifies the provision marker. `make neighbor-qemu-test` verifies prefix-specific stable SLAAC, DAD conflict retry and global/link-local Neighbor resolution, cache use and timeout in BIOS and UEFI. The raw network right is shared across a single receive queue. Modern and transitional RX can wake blocked tasks through MSI-X; legacy or non-MSI-X devices use the one-tick fallback. TX remains synchronous. Physical NICs, interoperability beyond tested fixtures and DHCPv6 servers, full DNS/TCP and TLS conformance, and update transport remain open. See [NETWORKING.md](NETWORKING.md) for protocol limits.
 
@@ -354,7 +355,8 @@ copies. OVMF accepted the signed loader through to AETHER and rejected the
 unsigned loader with `Access Denied`. This proves the QEMU firmware path with
 an explicitly enrolled test key. The `secureboot-uefi-image` target now
 builds an initial signed kernel slot and Authenticode-signed loader from
-operator-owned keys. Physical firmware enrollment and AMD boot remain open.
+operator-owned keys. Key rotation, revocation, physical firmware enrollment,
+and AMD boot remain open.
 
 The UEFI loader now allows a valid signed trial to recover from a damaged
 confirmed package after persisting the reduced attempt count. On 2026-12-27,
@@ -395,7 +397,8 @@ when a child advances before its parent queries it. `make afs-mount-test` and
 attempt persistence, fallback and torn-record checks under OVMF; `make
 update-qemu-test` passed signed-package verification and AFS staging/readback
 cases under BIOS and UEFI. These remain host/QEMU results; physical AMD boot,
-firmware Secure Boot and physical power-loss behavior remain unverified.
+physical firmware Secure Boot enrollment and enforcement, and physical
+power-loss behavior remain unverified.
 
 ## 2026-12-28 — TCP path MTU feedback
 
