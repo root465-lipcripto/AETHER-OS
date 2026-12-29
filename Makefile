@@ -574,6 +574,14 @@ xhci-multi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
 xhci-multi-uefi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
 	AETHER_XHCI_FIRMWARE=UEFI python3 scripts/test-xhci-multi-qemu.py
 
+.PHONY: xhci-multi-full-speed-hotplug-qemu-test
+xhci-multi-full-speed-hotplug-qemu-test: system-disk keyboard-hid-test mouse-hid-test
+	AETHER_XHCI_HOTPLUG_SPEED=full python3 scripts/test-xhci-multi-qemu.py
+
+.PHONY: xhci-multi-full-speed-hotplug-uefi-qemu-test
+xhci-multi-full-speed-hotplug-uefi-qemu-test: system-disk keyboard-hid-test mouse-hid-test
+	AETHER_XHCI_FIRMWARE=UEFI AETHER_XHCI_HOTPLUG_SPEED=full python3 scripts/test-xhci-multi-qemu.py
+
 .PHONY: bios-system-disk-qemu-test
 bios-system-disk-qemu-test: system-disk
 	python3 scripts/test-bios-system-disk-qemu.py

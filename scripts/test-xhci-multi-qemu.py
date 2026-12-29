@@ -19,6 +19,11 @@ def main() -> None:
     firmware = os.environ.get("AETHER_XHCI_FIRMWARE", "BIOS").upper()
     if firmware not in ("BIOS", "UEFI"):
         raise SystemExit("AETHER_XHCI_FIRMWARE must be BIOS or UEFI")
+    hotplug_speed = os.environ.get("AETHER_XHCI_HOTPLUG_SPEED", "high").lower()
+    if hotplug_speed not in ("high", "full"):
+        raise SystemExit("AETHER_XHCI_HOTPLUG_SPEED must be high or full")
+    hotplug_speed_id = 3 if hotplug_speed == "high" else 1
+    hotplug_usb_version = 2 if hotplug_speed == "high" else 1
     image = ROOT / "build/AETHER-system.raw"
     if not image.is_file():
         raise SystemExit("missing GPT system disk; run make system-disk first")
@@ -146,16 +151,19 @@ def main() -> None:
                      "key": {"type": "qcode", "data": "b"}}}]})
                 wait_serial_after(start, b"AETHER XHCI HID transfer completion code=")
                 action("device_add", {"driver": "usb-mouse", "id": "hotmouse",
-                                       "bus": "xhci.0"})
+                                       "bus": "xhci.0",
+                                       "usb_version": hotplug_usb_version})
                 wait_serial(b"AETHER XHCI HOTPLUG PORT RESET READY port=",
                             timeout=5.0)
                 if b"AETHER XHCI HOTPLUG PORT RESET READY port=" not in output or \
-                        b" speed=3 enable slot pending" not in output:
-                    raise AssertionError(f"hotplug reset did not report high speed: "
+                        f" speed={hotplug_speed_id} enable slot pending".encode() not in output:
+                    raise AssertionError(f"hotplug reset did not report {hotplug_speed} speed: "
                                          f"{bytes(output[-1800:])!r}")
                 wait_serial(b"AETHER XHCI HOTPLUG SLOT ENABLED port=", timeout=5.0)
                 match = re.search(rb"AETHER XHCI HOTPLUG SLOT ENABLED port=(\d+) "
-                                  rb"slot=(\d+) speed=3 address pending", output)
+                                  rb"slot=(\d+) speed=(\d+) address pending", output)
+                if match and int(match.group(3)) != hotplug_speed_id:
+                    match = None
                 if not match:
                     raise AssertionError(f"hotplug slot was not enabled: "
                                          f"{bytes(output[-1800:])!r}")
@@ -163,14 +171,18 @@ def main() -> None:
                 wait_serial(b"AETHER XHCI HOTPLUG DEVICE ADDRESSED port=", timeout=5.0)
                 address_match = re.search(
                     rb"AETHER XHCI HOTPLUG DEVICE ADDRESSED port=(\d+) slot=(\d+) "
-                    rb"speed=3 endpoint 0 ready", output)
+                    rb"speed=(\d+) endpoint 0 ready", output)
+                if address_match and int(address_match.group(3)) != hotplug_speed_id:
+                    address_match = None
                 if not address_match or int(address_match.group(2)) != new_slot:
                     raise AssertionError(f"hotplug Address Device failed: "
                                          f"{bytes(output[-1800:])!r}")
                 wait_serial(b"AETHER XHCI HOTPLUG HID READY port=", timeout=5.0)
                 hid_match = re.search(
                     rb"AETHER XHCI HOTPLUG HID READY port=(\d+) slot=(\d+) "
-                    rb"speed=3 endpoint configured", output)
+                    rb"speed=(\d+) endpoint configured", output)
+                if hid_match and int(hid_match.group(3)) != hotplug_speed_id:
+                    hid_match = None
                 if not hid_match or int(hid_match.group(2)) != new_slot:
                     raise AssertionError(f"hotplug HID enumeration failed: "
                                          f"{bytes(output[-1800:])!r}")
@@ -187,7 +199,8 @@ def main() -> None:
                       "simultaneously with i8042 disabled; QMP mouse removal completed "
                       "Disable Slot and DMA reclamation, keyboard input continued, and "
                       "a replacement mouse completed root-port reset, Enable Slot, "
-                      "Address Device, descriptor/configuration transfers, HID setup "
+                      f"Address Device at {hotplug_speed}-speed, descriptor/configuration "
+                      "transfers, HID setup "
                       "and delivered its injected mouse report")
                 stream.close()
         finally:

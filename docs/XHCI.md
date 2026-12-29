@@ -91,9 +91,9 @@ remain unsupported.
   asynchronously. Endpoint 0 then fetches Device and Configuration Descriptors;
   a supported boot HID endpoint is configured with `Configure Endpoint`,
   `SET_CONFIGURATION`, and `SET_PROTOCOL(boot)`. Control-transfer completions
-  stay in the event queue until the enumerator consumes them. BIOS QEMU now
-  verifies a replacement mouse reaches HID-ready state and completes an
-  interrupt transfer after QMP input injection.
+  stay in the event queue until the enumerator consumes them. BIOS and UEFI
+  QEMU verify a QMP-added replacement mouse at both high and full speed reaches
+  HID-ready state and delivers input after configuration.
 - Only the first boot HID interface on each device is configured. Full-/low-
   speed interrupt intervals are translated from 1 ms units to the xHCI
   power-of-two microframe field; high-/SuperSpeed intervals 1 through 16 map
@@ -162,6 +162,11 @@ reach the foreground input queue. Enumeration control completions are retained
 by the shared event poller until the state machine consumes them. The BIOS and
 UEFI multi-device tests both verify this hotplug path; low-/SuperSpeed runtime
 coverage, broader interval values, and physical AMD devices remain open.
+`make xhci-multi-full-speed-hotplug-qemu-test` and its UEFI variant repeat the
+same removal/recovery sequence with `usb_version=1` on the replacement mouse.
+Both require the root-port reset, returned slot, `Address Device`, descriptor
+and configuration transfers, HID-ready event, and the injected relative-motion
+and button report at speed ID 1.
 
 ## Specification references
 

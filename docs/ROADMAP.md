@@ -123,6 +123,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Submit Disable Slot without blocking the timer, consume its completion, and reclaim the disconnected slot's DMA pages; verify QMP removal in BIOS QEMU.
 - [x] Reset a newly connected root port and complete `Enable Slot` through timer-driven states; verify the new slot after QMP device addition.
 - [x] Add asynchronous Address Device and USB control-transfer states to configure and deliver input from a hotplugged HID device; verified with a QMP-added mouse in BIOS QEMU.
+- [x] Repeat asynchronous xHCI hotplug enumeration at full speed through BIOS and UEFI, then verify the replacement mouse report reaches the foreground input queue.
 - [ ] Verify low-/SuperSpeed HID and more interval values, then validate USB paths on physical AMD hardware.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 

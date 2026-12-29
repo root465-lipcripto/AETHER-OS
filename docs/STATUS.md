@@ -96,6 +96,19 @@ reject `usb_version=3`, so the SuperSpeed HID report path cannot be exercised
 with these built-in models. Low-speed devices and physical AMD controllers
 remain unverified.
 
+## 2026-12-29 — Full-speed asynchronous xHCI hotplug
+
+The multi-device QMP test can select the speed of the replacement mouse. With
+QEMU USB 1.1 (`usb_version=1`), both BIOS and UEFI runs remove the original
+high-speed mouse, reclaim its slot and DMA after `Disable Slot`, keep keyboard
+input working, then reset the new port and complete `Enable Slot` and
+`Address Device` for a speed-ID 1 replacement. The async state machine fetches
+the descriptors, configures the HID endpoint/protocol, and delivers the
+injected relative motion/button report. The new Make targets
+`xhci-multi-full-speed-hotplug-qemu-test` and
+`xhci-multi-full-speed-hotplug-uefi-qemu-test` cover these runs. Low-speed and
+SuperSpeed device reports and physical AMD controllers remain unverified.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.
