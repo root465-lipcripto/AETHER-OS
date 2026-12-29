@@ -82,9 +82,10 @@ Host inventory captured read-only on 2026-12-27 with `lscpu`, `lspci -nnk`,
 This inventory is a hardware-selection aid. It does not mean AETHER has
 native drivers for these devices. Current direct device-driver coverage is
 not established by the KVM test: NVMe is verified only against QEMU devices,
-display uses firmware GOP/VBE, networking uses QEMU VirtIO, and native USB,
-Wi-Fi and audio remain unimplemented. No host block device was opened for
-writing and no physical boot was attempted.
+display uses firmware GOP/VBE, networking uses QEMU VirtIO, and USB HID input,
+Wi-Fi and audio remain unimplemented. The kernel only discovers xHCI
+capabilities in QEMU; it does not enumerate or use USB devices. No host block
+device was opened for writing and no physical boot was attempted.
 
 ## Physical test procedure
 

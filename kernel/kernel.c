@@ -15,6 +15,7 @@
 #include "heap.h"
 #include "task.h"
 #include "pci.h"
+#include "xhci.h"
 #include "virtio_blk.h"
 #include "block.h"
 #include "nvme.h"
@@ -173,6 +174,33 @@ static void serial_put_register(const char *name, uint64_t value) {
     serial_puts("=0x");
     serial_put_hex_u64(value);
     serial_putc(' ');
+}
+
+static void report_xhci_controller(void) {
+    struct aether_xhci_capabilities xhci;
+    enum aether_xhci_probe_result result = aether_xhci_probe(&xhci);
+    if (result == AETHER_XHCI_FOUND) {
+        serial_puts("AETHER XHCI CAPABILITIES version=");
+        serial_put_hex_width(xhci.version, 4);
+        serial_puts(" slots="); serial_put_u64(xhci.max_slots);
+        serial_puts(" ports="); serial_put_u64(xhci.max_ports);
+        serial_puts(" interrupters="); serial_put_u64(xhci.max_interrupters);
+        serial_puts(" bar="); serial_put_hex_u64(xhci.bar_base);
+        serial_puts(" length="); serial_put_u64(xhci.bar_length);
+        serial_puts("\n");
+    } else if (result == AETHER_XHCI_INVALID) {
+        serial_puts("AETHER XHCI CAPABILITIES INVALID bar=");
+        serial_put_hex_u64(xhci.bar_base);
+        serial_puts(" length="); serial_put_u64(xhci.bar_length);
+        serial_puts(" cap="); serial_put_hex_width(xhci.operational_offset, 2);
+        serial_puts(" ver="); serial_put_hex_width(xhci.version, 4);
+        serial_puts(" slots="); serial_put_u64(xhci.max_slots);
+        serial_puts(" ports="); serial_put_u64(xhci.max_ports);
+        serial_puts(" intr="); serial_put_u64(xhci.max_interrupters);
+        serial_puts(" rt="); serial_put_hex_width(xhci.runtime_offset, 8);
+        serial_puts(" db="); serial_put_hex_width(xhci.doorbell_offset, 8);
+        serial_puts("; controller left untouched\n");
+    } else serial_puts("AETHER XHCI CONTROLLER ABSENT\n");
 }
 
 struct aether_idt_gate {
@@ -1198,6 +1226,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
                             &layout)) {
             serial_puts("Virtual memory: NX or memory-map prerequisites unavailable\n");
         } else {
+            report_xhci_controller();
             if (aether_framebuffer_init(boot_info)) {
                 serial_puts(boot_info->firmware_type == AETHER_FIRMWARE_BIOS ?
                             "AETHER VBE framebuffer handoff: PASS " : "AETHER GOP framebuffer handoff: PASS ");

@@ -111,6 +111,8 @@ This roadmap describes a staged path toward a usable independent operating syste
 - Extend queue and feature support and add interrupt-driven operation.
 - [x] Expand contiguous VirtIO block DMA transfers to 32 sectors; verify zero-length and over-limit rejection, 32-sector read/write/read-back and host-visible persistence for legacy and modern interfaces, with BIOS/UEFI reset-recovery coverage across legacy, transitional and modern devices.
 - [x] Inventory an actual AMD development host and document its available NVMe, USB, networking, audio, and graphics devices before selecting driver targets. See [Hardware testing](HARDWARE_TESTING.md); native device support remains open.
+- [x] Discover PCI xHCI controllers and validate capability-register offsets and BAR bounds without starting the controller; verify the QEMU controller through BIOS and UEFI, including a UEFI BAR above 4 GiB.
+- [ ] Initialize xHCI transfer/event rings, enumerate USB HID keyboard and mouse endpoints, and route validated input through the existing foreground window path.
 - Use UEFI GOP first for display; native AMD GPU acceleration remains a separate long-term driver effort.
 
 **Acceptance so far:** PCI IDs are inventoried. QEMU's transitional legacy VirtIO block device (PCI 1af4:1001) passes sector read, write, read-back, negotiated flush, and host-side persistence checks. The driver uses one queue with foreground waits and optional interrupt-driven read-ahead. Ethernet, IPv4, and initial IPv6 parsing and a VirtIO-net device are covered in Milestone 8. Physical devices remain open.

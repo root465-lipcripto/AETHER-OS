@@ -205,6 +205,21 @@ range. Fixed response lengths and the distinct `AETHER_TCP_NO_STREAM` status
 remain covered by `make tcp-service-test`. These results validate QEMU only;
 physical AMD hardware and physical network devices remain untested.
 
+## 2026-12-29 — xHCI controller capability discovery
+
+The kernel now finds PCI class 0c:03:30 controllers, probes and restores BAR0,
+enables memory decoding without bus mastering, maps the MMIO range and reads
+xHCI capability registers with aligned 32-bit accesses. Bounds checks cover
+the operational, runtime and full doorbell regions against the BAR size.
+`make xhci-test` exercises valid and malformed register layouts.
+
+`make xhci-qemu-test` passed with `qemu-xhci`, `usb-kbd` and `usb-mouse`
+attached under BIOS and UEFI. The UEFI xHCI BAR was above 4 GiB, exercising the
+kernel's high-MMIO mapping. This verifies controller discovery and capability
+parsing only: AETHER does not yet reset/start xHCI, enumerate USB devices or
+receive USB HID input. The next hardware step remains transfer-ring setup and
+HID enumeration; physical AMD USB behavior is untested.
+
 ## 2026-12-16 — Router-advertised DNS
 
 The IPv6 control service maintains an ordered list of up to eight RDNSS

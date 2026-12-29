@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Probe a QEMU xHCI PCI controller without starting or reconfiguring it."""
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(firmware: str, work: Path) -> None:
+    qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
+    cpu = os.environ.get("AETHER_QEMU_CPU", "EPYC-v4")
+    command = [qemu, "-machine", "pc" if firmware == "BIOS" else "q35",
+               "-cpu", cpu, "-smp", "2", "-m", "256M", "-display", "none",
+               "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
+               "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
+               "-device", "usb-mouse,bus=xhci.0"]
+    if firmware == "UEFI":
+        code = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
+        variables = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
+        dest = work / "vars.fd"
+        shutil.copyfile(variables, dest)
+        command += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
+                    "-drive", f"if=pflash,unit=1,format=raw,file={dest}"]
+    image = ROOT / "build" / ("AETHER.img" if firmware == "BIOS" else "AETHER-UEFI.img")
+    command += ["-drive", f"format=raw,snapshot=on,file={image},if=ide"]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    output = bytearray()
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline and process.poll() is None:
+                if not selector.select(0.5):
+                    continue
+                chunk = os.read(process.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                output.extend(chunk)
+                match = re.search(
+                    rb"AETHER XHCI CAPABILITIES version=([0-9a-f]{4}) slots=(\d+) "
+                    rb"ports=(\d+) interrupters=(\d+) bar=([0-9a-f]{16}) length=(\d+)\r?\n",
+                    output)
+                if match:
+                    version, slots, ports, interrupters, base, length = match.groups()
+                    assert int(version, 16) >= 0x0100
+                    assert int(slots) > 0 and int(ports) >= 2 and int(interrupters) > 0
+                    if int(base, 16) == 0 or int(length) < 0x1000:
+                        raise AssertionError(
+                            f"{firmware}: invalid xHCI BAR base={base.decode()} "
+                            f"length={int(length)} output={output[-1200:]!r}")
+                    assert (int(base, 16) >= 0x100000000) == (firmware == "UEFI")
+                    assert b"id=1b36:000d class=0c:03" in output
+                    assert b"AETHER OS BOOT OK" in output
+                    print(f"{firmware}: xHCI v{version.decode()} slots={int(slots)} "
+                          f"ports={int(ports)} interrupters={int(interrupters)} "
+                          f"BAR={base.decode()} bytes={int(length)}")
+                    return
+                if b"; controller left untouched" in output:
+                    break
+        raise AssertionError(f"{firmware} xHCI capability probe failed: {output[-3000:]!r}")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        process.stdout.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="aether-xhci-", dir=ROOT / "build") as temp:
+        for firmware in ("BIOS", "UEFI"):
+            run(firmware, Path(temp))
