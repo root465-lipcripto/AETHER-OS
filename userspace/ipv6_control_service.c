@@ -44,6 +44,18 @@ static uint32_t random_xid(uint32_t fallback) {
     return value & 0x00ffffffu;
 }
 
+/* DHCP transaction IDs are randomized when the CPU RNG is available. On CPUs
+ * without RDRAND, retain a per-service sequence instead of reusing zero. This
+ * fallback prevents accidental reuse; it is not an entropy source. */
+static uint32_t next_dhcp4_xid(uint32_t *fallback, uint32_t current) {
+    uint32_t xid = 0;
+    if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&xid, sizeof(xid)) != sizeof(xid))
+        xid = *fallback + 1u;
+    if (xid == current) ++xid;
+    *fallback = xid;
+    return xid;
+}
+
 #define IID_SECRET_SIZE 32u
 struct stable_iid_context { const uint8_t *secret; const uint8_t *interface_id; };
 static bool stable_iid(void *opaque, const uint8_t prefix[8], uint32_t counter,
@@ -228,6 +240,7 @@ int aether_main(void) {
     uint32_t dhcp4_xid = 0;
     if (aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&dhcp4_xid, sizeof(dhcp4_xid)) != sizeof(dhcp4_xid))
         dhcp4_xid = (uint32_t)aether_call0(AETHER_SYS_CLOCK_TICKS) ^ 0xa37e4d91u;
+    uint32_t dhcp4_fallback_xid = dhcp4_xid;
     aether_dhcp4_start(&dhcp4, dhcp4_xid,
                        (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS));
     unsigned router_probes = 0;
@@ -277,11 +290,9 @@ int aether_main(void) {
             if (send_udp(&udp, mac, dhcp_multicast_mac, 1, outgoing, sizeof(outgoing)) != AETHER_UDP_OK)
                 return 1;
         }
-        uint32_t next_dhcp4_xid = 0;
-        (void)aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&next_dhcp4_xid,
-                           sizeof(next_dhcp4_xid));
+        uint32_t next_xid = next_dhcp4_xid(&dhcp4_fallback_xid, dhcp4.transaction_id);
         size_t dhcp4_length = aether_dhcp4_client_tick(&dhcp4, mac, now,
-            next_dhcp4_xid, dhcp4_message, sizeof(dhcp4_message));
+            next_xid, dhcp4_message, sizeof(dhcp4_message));
         if (dhcp4_length) {
             static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
             static const uint8_t broadcast_ipv4[4] = {255, 255, 255, 255};
@@ -669,8 +680,8 @@ int aether_main(void) {
         if (aether_ipv4_udp_parse(frame, frame_length, mac, &ipv4_udp_packet)) {
             if (ipv4_udp_packet.source_port == 67 && ipv4_udp_packet.destination_port == 68 &&
                 dhcp4.phase != AETHER_DHCP4_IDLE) {
-                uint32_t next_xid = 0;
-                (void)aether_call2(AETHER_SYS_RANDOM, (uintptr_t)&next_xid, sizeof(next_xid));
+                uint32_t next_xid = next_dhcp4_xid(&dhcp4_fallback_xid,
+                                                   dhcp4.transaction_id);
                 enum aether_dhcp4_phase previous_phase = dhcp4.phase;
                 bool accepted = aether_dhcp4_client_receive(&dhcp4, mac, ipv4_udp_packet.payload,
                     ipv4_udp_packet.length, next_xid, now);

@@ -326,15 +326,22 @@ dropped. Closing the binding discards its receive queue and transmit staging. Th
 [large client](../tests/udp_large_client.c) exercises the protocol and checks
 payload integrity.
 
-UDP uses the IPv6 pseudo-header checksum and rejects zero or invalid
+IPv6 UDP uses the IPv6 pseudo-header checksum and rejects zero or invalid
 checksums. Routing selects the source and next hop, then resolves the neighbor
 on a cache miss. The queued limit fits a 1280-byte IPv6 packet with the base
 header and UDP header. The UDP parser accepts a UDP segment up to 1460 bytes
 including its 8-byte header, while the queued endpoint caps application
 payloads at 1232 bytes. Transport processing through extension headers,
-multicast membership, full socket semantics and service-level IPv4 networking remain open. `make ipv4-arp-test` checks ARP framing, sender-MAC consistency, request/reply formats and zero-address probes. `make ipv4-udp-test` checks the standalone IPv4 UDP codec, including checksum, length, zero-checksum and fragmented-packet cases; neither target claims endpoint or QEMU integration. The
-frame codec can represent larger Ethernet payloads, but the queued interface
-does not expose them.
+multicast membership and full socket semantics remain open. IPv4 currently
+provides DHCPv4 plus bounded Ring 3 UDP endpoints; it does not provide a
+general IPv4 DNS/TCP/HTTP stack. `make ipv4-arp-test` checks ARP framing,
+sender-MAC consistency, request/reply formats and zero-address probes.
+`make ipv4-udp-test` checks codec framing and malformed inputs,
+`make ipv4-udp-endpoint-test ipv4-udp-socket-test` check endpoint and client
+queue behavior, and `make ipv4-udp-qemu-test` checks integrated DHCPv4, ARP
+resolution and bidirectional UDP under BIOS and UEFI. The frame codec can
+represent larger Ethernet payloads, but the queued interface does not expose
+them.
 
 Run `make ipv6-udp-test` for framing tests and `make udp-endpoint-test` for
 ownership, staging, expiry and queue tests. `make udp-qemu-test` checks the
@@ -373,7 +380,7 @@ lengths, and accepts replies from servers that omit OPT. TCP fallback omits
 OPT because the advertised size applies to UDP. Host tests cover valid and
 malformed OPT records; `make dns-qemu-test` verifies EDNS queries and TCP
 fallback against an independent peer in BIOS and UEFI.
-DNSSEC validation and IPv4 transport remain open. The explicit UDP API
+DNSSEC validation and DNS over IPv4 remain open. The explicit UDP API
 reports a truncated reply to the caller.
 
 The [TCP fallback](../userspace/dns_tcp.c) retries a validated UDP response

@@ -2,6 +2,24 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — DHCPv4 XID fallback and ordered-list styles
+
+The DHCPv4 service now checks the random syscall result when selecting the
+next transaction ID. CPUs without RDRAND use a per-service fallback sequence,
+so renew and rebind do not cycle through a constant zero value; the fallback
+is explicitly a freshness mechanism, not an entropy source. `make dhcp4-test`
+and `make dhcp4-qemu-test` passed, including conflict decline/reacquisition,
+T1 renewal, and T2 Rebind under BIOS and UEFI. The QEMU run used the default
+CPU model without RDRAND. The ordered-list renderer also now supports decimal,
+alphabetic and Roman `type` markers in addition to `start`, `value` and
+`reversed`; `make html-test` and `make browser-qemu-test` passed.
+
+IPv4 UDP integration is bounded to DHCPv4 and the documented Ring 3 endpoint
+API. It does not provide DNS/TCP/HTTP over IPv4. After the XID fallback change,
+`make ipv4-udp-qemu-test dhcp4-qemu-test` passed under BIOS and UEFI with the
+EPYC-v4 profile. The DHCPv4 matrix also passed under the default QEMU CPU
+profile, which does not expose RDRAND.
+
 ## 2026-12-29 — AFS space accounting and terminal `df`
 
 Added an `AFS_SPACE` syscall gated by a dedicated task right that returns total and free 4 KiB
@@ -38,12 +56,12 @@ and refresh markers. Physical storage remains untested.
 
 ## 2026-12-29 — Ordered-list rendering in AETHER Web
 
-The browser's bounded HTML layout now renders decimal markers for direct
-children of `<ol>` and bullet markers for `<ul>`. Host layout tests verify two
-consecutive ordered items and an unordered item. `make html-test` and
-`make browser-qemu-test` passed; the browser QEMU regression covers navigation,
-history, forms, IPv6 DNS/HTTP, redirect, rendering and window lifecycle. Ordered
-list `start` and per-item `value` attributes remain unsupported.
+The browser's bounded HTML layout renders decimal, alphabetic and Roman markers
+for direct children of `<ol>`, and bullet markers for `<ul>`. Ordered lists
+support signed `start`, per-item `value`, and `reversed`; out-of-range Roman
+ordinals use decimal markers. Host layout tests cover these cases. The UEFI
+browser QEMU regression covers navigation, history, forms, IPv6 DNS/HTTP,
+redirect, rendering and window lifecycle.
 
 ## 2026-12-29 — Staged IPv4 UDP datagrams
 
