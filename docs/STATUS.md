@@ -2,6 +2,17 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — Staged IPv4 UDP datagrams
+
+Queued IPv4 UDP sockets can send and receive payloads up to 1232 bytes through
+bounded staged IPC. The original 40-byte send operation remains available.
+Four endpoint slots each hold one queued datagram to keep the network service
+under the AEX data/BSS ceiling; the current network-service BSS is 255,384
+bytes of 262,144 bytes. Host endpoint coverage assembles and reads a 512-byte
+datagram, and the QEMU peer verifies a 512-byte round trip under BIOS and UEFI
+with the EPYC-v4 CPU profile. This establishes QEMU protocol behavior, not
+physical NIC compatibility.
+
 ## 2026-12-29 — Host regression suite and firmware image builds
 
 `make test` passed across the host suites for the BIOS build and CPU/ACPI/xHCI,

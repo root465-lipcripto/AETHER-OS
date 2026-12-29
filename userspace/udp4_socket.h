@@ -14,7 +14,7 @@ struct aether_udp4_datagram {
     uint8_t source[4];
     uint16_t source_port, destination_port;
     size_t length;
-    uint8_t payload[AETHER_IPV4_UDP_PAYLOAD_MAX];
+    uint8_t payload[AETHER_IPV4_UDP_QUEUED_MAX];
 };
 
 int aether_udp4_bind(struct aether_udp4_socket *socket, uint64_t service, uint16_t port);

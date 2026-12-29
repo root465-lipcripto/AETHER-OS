@@ -35,6 +35,7 @@ int64_t udp4_test_call3(uint64_t number, uint64_t arg1, uint64_t arg2, uint64_t 
         reply[1] = AETHER_UDP_OK;
         reply_size = 2;
         switch (sent[0]) {
+        case AETHER_IPV4_UDP_BIND_QUEUED: reply[0] = AETHER_IPV4_UDP_BIND_QUEUED_RESULT; break;
         case AETHER_IPV4_UDP_BIND: reply[0] = AETHER_IPV4_UDP_BIND_RESULT; break;
         case AETHER_IPV4_UDP_CLOSE: reply[0] = AETHER_IPV4_UDP_CLOSE_RESULT; break;
         case AETHER_IPV4_UDP_SEND:
@@ -50,10 +51,16 @@ int64_t udp4_test_call3(uint64_t number, uint64_t arg1, uint64_t arg2, uint64_t 
                 reply[6] = 0x23; reply[7] = 0x29;
                 reply[8] = 0x23; reply[9] = 0x28;
                 reply[10] = 0; reply[11] = 3;
-                reply[12] = 'o'; reply[13] = 'k'; reply[14] = '!';
-                reply_size = 15;
+                reply_size = 12;
             }
             break;
+        case AETHER_IPV4_UDP_READ:
+            reply[0] = AETHER_IPV4_UDP_READ_RESULT;
+            reply[1] = AETHER_UDP_OK; reply[2] = 0; reply[3] = 0;
+            reply[4] = 'o'; reply[5] = 'k'; reply[6] = '!'; reply_size = 7;
+            break;
+        case AETHER_IPV4_UDP_RELEASE:
+            reply[0] = AETHER_IPV4_UDP_RELEASE_RESULT; break;
         default: return -1;
         }
         return (int64_t)sent_size;
@@ -74,7 +81,7 @@ int main(void) {
     static const uint8_t payload[] = {'P', 'I', 'N', 'G'};
     CHECK(aether_udp4_send(&socket, remote, 9001, payload, sizeof(payload)) == AETHER_UDP_INVALID);
     CHECK(aether_udp4_bind(&socket, 17, 9000) == AETHER_UDP_OK);
-    CHECK(sent[0] == AETHER_IPV4_UDP_BIND && read16(sent + 1) == 9000);
+    CHECK(sent[0] == AETHER_IPV4_UDP_BIND_QUEUED && read16(sent + 1) == 9000);
     CHECK(aether_udp4_bind(&socket, 17, 9000) == AETHER_UDP_INVALID);
     again_count = 2;
     send_statuses[0] = AETHER_IPV4_UDP_NEIGHBOR_PENDING;
@@ -90,7 +97,7 @@ int main(void) {
     send_status_index = 0;
     CHECK(aether_udp4_send(&socket, remote, 9001, payload, sizeof(payload)) == AETHER_UDP_TIMEOUT);
     CHECK(send_status_index == 1 && ticks == 103);
-    CHECK(aether_udp4_send(&socket, remote, 9001, payload, AETHER_IPV4_UDP_PAYLOAD_MAX + 1) ==
+    CHECK(aether_udp4_send(&socket, remote, 9001, payload, AETHER_IPV4_UDP_QUEUED_MAX + 1) ==
           AETHER_UDP_INVALID);
     receive_status = AETHER_UDP_OK;
     CHECK(aether_udp4_receive(&socket, &datagram) == AETHER_UDP_OK);

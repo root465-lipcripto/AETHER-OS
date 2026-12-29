@@ -35,17 +35,20 @@ on-link neighbors, an on-link DHCP gateway, and destinations without a route.
 validated learning, 30-second reachability aging, and three one-second probes
 for pending resolutions. `ipv6-control` feeds validated ARP observations into
 the cache after DAD. Ring 3 IPv4 UDP endpoints support bind, close, bounded FIFO
-receive, local delivery, and sends up to 40 bytes. Routed sends select an
+receive, local delivery, and sends up to 1232 bytes. Routed sends select an
 on-link neighbor or DHCP gateway, start ARP resolution when needed, and retry
-the send while the neighbor is pending. The Ring 3 helper yields between
+the staged send while the neighbor is pending. The Ring 3 helper yields between
 retries and returns timeout after one second if resolution does not complete.
 The IPC operations and big-endian layouts are defined in
-`userspace/include/ipv4_udp_protocol.h`; datagrams are limited to 40 payload
-bytes per request and receive queue entry. `userspace/udp4_socket.h` exposes
+`userspace/include/ipv4_udp_protocol.h`; the original IPC send supports 40-byte
+payloads. Queued sockets use staged IPC (`BEGIN`, 61-byte `CHUNK`, `COMMIT`)
+and 60-byte receive reads for payloads up to 1232 bytes. The service currently
+reserves four IPv4 endpoint slots with one queued datagram per endpoint to fit
+the AEX memory limit. `userspace/udp4_socket.h` exposes
 bind, send, receive and close helpers for Ring 3 applications. QEMU end-to-end
 coverage for the IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it
-checks DHCP lease renewal, on-link ARP resolution and a bidirectional UDP
-datagram under BIOS and UEFI. Both the DHCPv4 and IPv4 UDP QEMU targets passed
+checks DHCP lease renewal, on-link ARP resolution and a bidirectional 512-byte
+UDP datagram under BIOS and UEFI. Both the DHCPv4 and IPv4 UDP QEMU targets passed
 with QEMU 11.1.4 and its EPYC-v4 CPU profile. The DHCPv4 peer injects a valid
 ARP claim during address probing, verifies DHCPDECLINE and reacquisition with a
 new address, then withholds T1 and checks broadcast T2 Rebind without a Server

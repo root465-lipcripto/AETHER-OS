@@ -31,9 +31,47 @@ int main(void) {
         CHECK(received.length == sizeof(payload) && !memcmp(received.data, payload, sizeof(payload)));
     }
     CHECK(!aether_ipv4_udp_receive(&endpoints, 7, &received));
+    uint8_t request[64] = {0}, reply[64], large[512];
+    struct aether_ipv4_udp_outgoing outgoing;
+    bool commit = false;
+    for (unsigned i = 0; i < sizeof(large); ++i) large[i] = (uint8_t)(i % 251u);
+    request[0] = AETHER_IPV4_UDP_BIND_QUEUED; request[1] = 0x23; request[2] = 0x29;
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 3, 1, reply, &outgoing, &commit) == 2);
+    CHECK(reply[1] == AETHER_UDP_OK && !commit);
+    request[0] = AETHER_IPV4_UDP_BEGIN; request[1] = 192; request[2] = 0; request[3] = 2;
+    request[4] = 1; request[5] = 0x23; request[6] = 0x2a;
+    request[7] = (uint8_t)(sizeof(large) >> 8); request[8] = (uint8_t)sizeof(large);
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 9, 2, reply, &outgoing, &commit) == 2 &&
+          reply[1] == AETHER_UDP_OK);
+    for (unsigned offset = 0; offset < sizeof(large); offset += AETHER_UDP_CHUNK_MAX) {
+        unsigned count = sizeof(large) - offset;
+        if (count > AETHER_UDP_CHUNK_MAX) count = AETHER_UDP_CHUNK_MAX;
+        request[0] = AETHER_IPV4_UDP_CHUNK; request[1] = (uint8_t)(offset >> 8);
+        request[2] = (uint8_t)offset; memcpy(request + 3, large + offset, count);
+        CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 3 + count, 3 + offset,
+                                      reply, &outgoing, &commit) == 2 && reply[1] == AETHER_UDP_OK);
+    }
+    request[0] = AETHER_IPV4_UDP_COMMIT;
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 1, 100, reply, &outgoing, &commit) == 2 &&
+          reply[1] == AETHER_UDP_OK && commit && outgoing.length == sizeof(large) &&
+          !memcmp(outgoing.payload, large, sizeof(large)));
+    incoming.destination_port = 9001; incoming.source_port = 9000;
+    incoming.payload = large; incoming.length = sizeof(large);
+    aether_ipv4_udp_deliver(&endpoints, &incoming);
+    request[0] = AETHER_IPV4_UDP_RECV;
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 1, 101, reply, &outgoing, &commit) == 12 &&
+          reply[1] == AETHER_UDP_OK && ((unsigned)reply[10] << 8 | reply[11]) == sizeof(large));
+    request[0] = AETHER_IPV4_UDP_READ; request[1] = 1; request[2] = 0;
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 3, 102, reply, &outgoing, &commit) == 64 &&
+          reply[1] == AETHER_UDP_OK && reply[2] == 1 && reply[3] == 0 &&
+          !memcmp(reply + 4, large + 256, 60));
+    request[0] = AETHER_IPV4_UDP_RELEASE;
+    CHECK(aether_ipv4_udp_command(&endpoints, 8, request, 1, 103, reply, &outgoing, &commit) == 2 &&
+          reply[1] == AETHER_UDP_OK);
+    CHECK(aether_ipv4_udp_close(&endpoints, 8) == AETHER_UDP_OK);
     CHECK(aether_ipv4_udp_close(&endpoints, 7) == AETHER_UDP_OK);
     CHECK(aether_ipv4_udp_close(&endpoints, 7) == AETHER_UDP_INVALID);
     CHECK(aether_ipv4_udp_port(&endpoints, 7) == 0);
-    puts("IPv4 UDP endpoint ownership, bounded receive queue and FIFO passed");
+    puts("IPv4 UDP endpoint ownership, FIFO and 512-byte staged datagram passed");
     return 0;
 }
