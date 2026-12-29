@@ -87,7 +87,9 @@ remain unsupported.
   stop being re-armed for the disconnected slot, and the kernel reports the
   port and slot. The driver submits `Disable Slot` asynchronously and releases
   the slot's six DMA pages only after a successful command completion. Hotplug
-  re-enumeration is not implemented.
+  root-port reset is timer-driven and reports a connected, enabled port, but
+  asynchronous slot allocation, device addressing, and HID configuration are
+  not implemented yet.
 - Only the first boot HID interface on each device is configured, and only for
   high-speed or SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard and mouse
   reports are delivered in BIOS QEMU.
@@ -132,8 +134,10 @@ both slot ID and command-ring TRB address. If the command fails, DMA remains
 owned and allocated. After release, the test sends keyboard keydown and keyup
 again and observes both transfer completions while i8042 remains disabled.
 Deferred events for the retired slot are discarded before its state is reset.
-Root-port reset and device enumeration still use bounded synchronous control
-paths and cannot yet run as hotplug work. The separate
+The test then attaches a replacement mouse with QMP and observes the timer
+poller start and complete root-port reset at speed 3. The replacement is not
+yet assigned an xHCI slot or enumerated. Boot-time device addressing and
+control transfers still use bounded synchronous paths. The separate
 BIOS/UEFI setup target could not finish its UEFI phase in the current
 environment because OVMF variable-store firmware is absent.
 

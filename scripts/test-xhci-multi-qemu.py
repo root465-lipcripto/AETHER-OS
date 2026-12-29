@@ -127,9 +127,18 @@ def main() -> None:
                     {"type": "key", "data": {"down": False,
                      "key": {"type": "qcode", "data": "b"}}}]})
                 wait_serial_after(start, b"AETHER XHCI HID transfer completion code=")
+                action("device_add", {"driver": "usb-mouse", "id": "hotmouse",
+                                       "bus": "xhci.0"})
+                wait_serial(b"AETHER XHCI HOTPLUG PORT RESET READY port=",
+                            timeout=5.0)
+                if b"AETHER XHCI HOTPLUG PORT RESET READY port=" not in output or \
+                        b" speed=3 slot pending" not in output:
+                    raise AssertionError(f"hotplug reset did not report high speed: "
+                                         f"{bytes(output[-1800:])!r}")
                 print("BIOS: separate xHCI slots delivered keyboard and mouse input "
                       "simultaneously with i8042 disabled; QMP mouse removal completed "
-                      "Disable Slot, reclaimed its DMA pages, and keyboard input continued")
+                      "Disable Slot and DMA reclamation, keyboard input continued, and "
+                      "a replacement device completed a nonblocking root-port reset")
                 stream.close()
         finally:
             if process.poll() is None:

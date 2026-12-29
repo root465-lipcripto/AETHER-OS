@@ -29,6 +29,18 @@ then sends another keyboard keydown and keyup and observes both completions.
 addressing and control transfers still block, so hotplug re-enumeration, UEFI
 HID delivery and physical USB remain open.
 
+## 2026-12-29 — Timer-driven xHCI hotplug port reset
+
+After a removed device's slot and DMA are reclaimed, the controller now watches
+unoccupied root ports. A QMP-added device starts a port reset without a busy
+wait; later timer polls observe reset completion, acknowledge the reset-change
+bit, and confirm connection, port enable and speed. The multi-device BIOS QEMU
+test adds a replacement mouse and observes port reset completion at speed 3
+while the original keyboard continues to deliver reports. `make xhci-test` and
+the integrated QMP test passed. The replacement device is not yet given a new
+slot, addressed or configured, so HID input from a hotplugged device is still
+unsupported.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.

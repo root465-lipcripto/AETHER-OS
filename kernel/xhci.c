@@ -76,6 +76,11 @@ struct xhci_device_slot {
     struct aether_xhci_hid_interface hid;
 };
 
+struct xhci_hotplug_port {
+    bool reset_pending, reset_reported;
+    uint8_t speed;
+};
+
 static struct {
     bool ready, quarantined, dma_configured;
     uintptr_t bar;
@@ -91,6 +96,8 @@ static struct {
     uint8_t pending_head, pending_count;
     uint8_t last_transfer_code;
     uint8_t last_hid_completion;
+    bool occupied_ports[XHCI_SLOT_COUNT];
+    struct xhci_hotplug_port hotplug_ports[XHCI_SLOT_COUNT];
 } controller;
 
 static uint32_t get32(const uint8_t *p, uint64_t offset);
@@ -426,6 +433,19 @@ static bool reset_root_port(const struct aether_xhci_capabilities *caps,
         __asm__ volatile("pause");
     }
     return false;
+}
+
+static bool begin_hotplug_port_reset(uint8_t port) {
+    uint32_t offset = controller.ports_offset + ((uint32_t)port - 1u) * 0x10u;
+    uint32_t status = mmio_read32(controller.bar, offset);
+    if (!(status & XHCI_PORTSC_CONNECTED) || (status & (1u << 3))) return false;
+    mmio_write32(controller.bar, offset,
+                 portsc_writable_state(status) | (status & XHCI_PORTSC_CHANGE_MASK));
+    status = mmio_read32(controller.bar, offset);
+    if (!(status & XHCI_PORTSC_CONNECTED) || (status & (1u << 3))) return false;
+    mmio_write32(controller.bar, offset,
+                 portsc_writable_state(status) | XHCI_PORTSC_RESET);
+    return true;
 }
 
 static uint16_t default_ep0_packet_size(uint8_t speed) {
@@ -770,6 +790,7 @@ bool aether_xhci_enumerate_port(const struct aether_xhci_capabilities *caps,
         .hid_cycle = 1u,
         .hid = hid,
     };
+    controller.occupied_ports[port] = true;
     if (hid_setup_stage == 4u &&
         !post_hid_interrupt_in(state)) {
         hid_setup_stage = 5u;
@@ -1069,9 +1090,11 @@ static void discard_slot_events(uint8_t slot_id) {
 }
 
 enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
-                                                             uint8_t *port) {
-    if (!controller.ready || !slot_id || !port)
+                                                             uint8_t *port,
+                                                             uint8_t *speed_out) {
+    if (!controller.ready || !slot_id || !port || !speed_out)
         return AETHER_XHCI_DEVICE_EVENT_NONE;
+    *speed_out = 0;
     bool event_ring_checked = false;
     for (uint16_t id = 1; id <= controller.max_slots; ++id) {
         struct xhci_device_slot *device = &controller.devices[id];
@@ -1100,6 +1123,7 @@ enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
             *slot_id = (uint8_t)id;
             *port = device->port;
             discard_slot_events((uint8_t)id);
+            controller.occupied_ports[device->port] = false;
             controller.devices[id] = (struct xhci_device_slot){0};
             return AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED;
         }
@@ -1120,6 +1144,42 @@ enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
             *port = device->port;
             return AETHER_XHCI_DEVICE_EVENT_DISCONNECTED;
         }
+    }
+    for (uint16_t port_id = 1; port_id <= controller.max_ports; ++port_id) {
+        struct xhci_hotplug_port *hotplug = &controller.hotplug_ports[port_id];
+        if (controller.occupied_ports[port_id]) continue;
+        uint32_t offset = controller.ports_offset + (port_id - 1u) * 0x10u;
+        uint32_t status = mmio_read32(controller.bar, offset);
+        if (!(status & XHCI_PORTSC_CONNECTED)) {
+            hotplug->reset_pending = false;
+            hotplug->reset_reported = false;
+            continue;
+        }
+        if (hotplug->reset_pending) {
+            if (status & XHCI_PORTSC_RESET) continue;
+            if (!(status & XHCI_PORTSC_RESET_CHANGE) ||
+                !(status & XHCI_PORTSC_ENABLED)) {
+                hotplug->reset_pending = false;
+                continue;
+            }
+            uint8_t speed = (uint8_t)((status & XHCI_PORTSC_SPEED_MASK) >> 10);
+            if (speed == 0) {
+                hotplug->reset_pending = false;
+                continue;
+            }
+            mmio_write32(controller.bar, offset,
+                         portsc_writable_state(status) | XHCI_PORTSC_RESET_CHANGE);
+            hotplug->reset_pending = false;
+            hotplug->reset_reported = true;
+            hotplug->speed = speed;
+            *slot_id = 0;
+            *port = (uint8_t)port_id;
+            *speed_out = speed;
+            return AETHER_XHCI_DEVICE_EVENT_PORT_RESET_READY;
+        }
+        if (hotplug->reset_reported) continue;
+        if (begin_hotplug_port_reset((uint8_t)port_id))
+            hotplug->reset_pending = true;
     }
     return AETHER_XHCI_DEVICE_EVENT_NONE;
 }

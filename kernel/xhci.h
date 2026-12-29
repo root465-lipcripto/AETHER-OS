@@ -58,7 +58,8 @@ enum aether_xhci_device_event {
     AETHER_XHCI_DEVICE_EVENT_NONE,
     AETHER_XHCI_DEVICE_EVENT_DISCONNECTED,
     AETHER_XHCI_DEVICE_EVENT_SLOT_RELEASED,
-    AETHER_XHCI_DEVICE_EVENT_DISABLE_FAILED
+    AETHER_XHCI_DEVICE_EVENT_DISABLE_FAILED,
+    AETHER_XHCI_DEVICE_EVENT_PORT_RESET_READY
 };
 
 /* Parse read-only xHCI capability registers from a bounded mapped BAR. */
@@ -79,7 +80,8 @@ bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
                                  uint16_t *length, uint8_t *protocol);
 /* Poll root-port removal and asynchronous Disable Slot completion. */
 enum aether_xhci_device_event aether_xhci_poll_device_event(uint8_t *slot_id,
-                                                            uint8_t *port);
+                                                            uint8_t *port,
+                                                            uint8_t *speed);
 uint32_t aether_xhci_hid_completion_count(void);
 uint8_t aether_xhci_hid_last_completion(void);
 uint8_t aether_xhci_hid_endpoint_state(void);

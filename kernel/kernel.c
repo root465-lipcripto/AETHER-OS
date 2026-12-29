@@ -190,9 +190,10 @@ static bool dispatch_xhci_hid_input(void) {
     static bool observed_report;
     static bool polling_reported;
     static uint32_t seen_completions;
-    uint8_t disconnected_slot = 0, disconnected_port = 0;
+    uint8_t disconnected_slot = 0, disconnected_port = 0, port_speed = 0;
     enum aether_xhci_device_event device_event =
-        aether_xhci_poll_device_event(&disconnected_slot, &disconnected_port);
+        aether_xhci_poll_device_event(&disconnected_slot, &disconnected_port,
+                                      &port_speed);
     if (device_event == AETHER_XHCI_DEVICE_EVENT_DISCONNECTED) {
         serial_puts("AETHER XHCI DEVICE DISCONNECTED port=");
         serial_put_u64(disconnected_port);
@@ -211,6 +212,12 @@ static bool dispatch_xhci_hid_input(void) {
         serial_puts(" slot=");
         serial_put_u64(disconnected_slot);
         serial_puts(" DMA retained\n");
+    } else if (device_event == AETHER_XHCI_DEVICE_EVENT_PORT_RESET_READY) {
+        serial_puts("AETHER XHCI HOTPLUG PORT RESET READY port=");
+        serial_put_u64(disconnected_port);
+        serial_puts(" speed=");
+        serial_put_u64(port_speed);
+        serial_puts(" slot pending\n");
     }
     if (!polling_reported) {
         serial_puts("AETHER XHCI HID polling active ep-state=");
