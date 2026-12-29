@@ -11,7 +11,12 @@
 
 /* One admin queue, one I/O queue, one outstanding command per queue. */
 #define DEPTH 16u
-#define PAGES 5u
+#define PAGE_SIZE 4096u
+#define DATA_PAGE_INDEX 4u
+#define DATA_PAGES 4u
+#define PRP_LIST_PAGE_INDEX (DATA_PAGE_INDEX + DATA_PAGES)
+#define PAGES (PRP_LIST_PAGE_INDEX + 1u)
+#define MAX_SECTORS (DATA_PAGES * (PAGE_SIZE / 512u))
 #define SPINS 100000000u
 #define SYNC_OWNER (UINT64_MAX - 1u)
 #define CC 0x14u
@@ -72,7 +77,9 @@ static uint32_t le32(const uint8_t *p) {
         (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 static uint64_t le64(const uint8_t *p) { return le32(p) | (uint64_t)le32(p + 4) << 32; }
-static uint8_t *data_page(void) { return (uint8_t *)(uintptr_t)(dma + 4u * 4096u); }
+static uint8_t *data_page(void) {
+    return (uint8_t *)(uintptr_t)(dma + DATA_PAGE_INDEX * PAGE_SIZE);
+}
 static void zero(uint8_t *p, size_t n) { for (size_t i = 0; i < n; ++i) p[i] = 0; }
 static void copy(uint8_t *dst, const uint8_t *src, size_t n) {
     for (size_t i = 0; i < n; ++i) dst[i] = src[i];
@@ -344,20 +351,34 @@ static int begin(uint64_t token, uint64_t sector, size_t count, const void *inpu
                  unsigned opcode) {
     if (!token || !ready || (opcode == 1 && (!input || read_only))) return -1;
     if (opcode != 0) {
-        if (!count || count > 8u || sector >= capacity || count > capacity - sector ||
+        if (!count || count > MAX_SECTORS || sector >= capacity || count > capacity - sector ||
             (sector % (lba_size / 512u)) || (count % (lba_size / 512u))) return -1;
     } else if (read_only) return -1;
     if (owner || pending) return 0;
+    transfer_bytes = count * 512u;
     struct command cmd = {0};
     cmd.dw[0] = opcode; cmd.dw[1] = nsid;
     if (opcode != 0) {
         uint64_t lba = sector / (lba_size / 512u);
-        cmd.dw[6] = (uint32_t)(dma + 4u * 4096u);
-        cmd.dw[7] = (uint32_t)((dma + 4u * 4096u) >> 32);
+        uint64_t prp1 = (uint64_t)(uintptr_t)data_page();
+        cmd.dw[6] = (uint32_t)prp1;
+        cmd.dw[7] = (uint32_t)(prp1 >> 32);
+        size_t pages = (transfer_bytes + PAGE_SIZE - 1u) / PAGE_SIZE;
+        if (pages == 2u) {
+            uint64_t prp2 = dma + (DATA_PAGE_INDEX + 1u) * PAGE_SIZE;
+            cmd.dw[8] = (uint32_t)prp2;
+            cmd.dw[9] = (uint32_t)(prp2 >> 32);
+        } else if (pages > 2u) {
+            uint64_t *prp_list = (uint64_t *)(uintptr_t)(dma + PRP_LIST_PAGE_INDEX * PAGE_SIZE);
+            for (size_t i = 1; i < pages; ++i)
+                prp_list[i - 1u] = dma + (DATA_PAGE_INDEX + i) * PAGE_SIZE;
+            uint64_t prp2 = (uint64_t)(uintptr_t)prp_list;
+            cmd.dw[8] = (uint32_t)prp2;
+            cmd.dw[9] = (uint32_t)(prp2 >> 32);
+        }
         cmd.dw[10] = (uint32_t)lba; cmd.dw[11] = (uint32_t)(lba >> 32);
         cmd.dw[12] = (uint32_t)(count / (lba_size / 512u) - 1u);
     }
-    transfer_bytes = count * 512u;
     if (opcode == 1) copy(data_page(), input, transfer_bytes);
     owner = token; reading = opcode == 2; pending = true; done = success = false;
 #if AETHER_TEST_NVME_FAULT != 0

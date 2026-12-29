@@ -955,3 +955,28 @@ claims the offered address during ACD probing; the guest sends DHCPDECLINE,
 waits through the cooldown, starts a fresh Discover, and accepts a different
 address. The IPv4 UDP fixture ends after its round trip, so it retains DORA/T1
 and UDP coverage without the long T2 wait.
+
+## 2026-12-29 — Boot validation, NVMe DMA, desktop, and network checks
+
+The boot-failure harness now mutates each of the nine kernel-image header
+fields plus its checksum under BIOS and UEFI. It also checks a header ending
+one byte early, an empty kernel file, a missing kernel file, BIOS disk failure,
+and the required-CPU-feature failure. `make boot-failure-test` passed with the
+expected stable code for every case. The test reuses one disposable disk image
+per firmware so its matrix stays within the available filesystem space.
+
+The NVMe integration run exposed that AFS can request a four-block, 16 KiB
+read while the driver only held a single DMA page. The driver now reserves a
+bounded contiguous data area, forms PRP2 for two-page transfers, and supplies a
+PRP list for larger transfers. `make nvme-qemu-test` passed the full BIOS/UEFI
+matrix: 512-byte and 4 KiB namespace LBAs, 64 KiB AFS write/readback/remount,
+namespace ID 7, unsupported-LBA rejection, controller identity and recovery
+faults, journal recovery, delayed concurrent reads, and MSI-X/polling paths.
+
+Cross-area integration also passed: `make test`; `make
+uefi-compositor-service-test`; `make virtio-net-test` (BIOS and UEFI TX/RX,
+IPv6 control replies and rejection); and `make afs-mount-test` (guest-created
+files, host validation, remount persistence, journal recovery and corrupt
+image rejection). QEMU used the local Fedora 45 extracted binary with the
+EPYC-v4 CPU model under TCG; these results do not establish bare-metal AMD,
+physical display, network-card, or NVMe behavior.

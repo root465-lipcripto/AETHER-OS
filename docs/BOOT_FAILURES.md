@@ -25,7 +25,9 @@ The checksum detects accidental corruption and does not authenticate the
 image. These codes cover loader failures detected before kernel entry.
 Kernel exceptions use their own diagnostic output.
 
-Run `make boot-failure-test` to check BIOS disk, CPU, header and checksum
-failures, and UEFI header, checksum, empty and missing kernel files. The test
-uses disposable images and checks that the kernel did not start. Allocation,
-memory-map and ExitBootServices failures have no injected QEMU coverage yet.
+Run `make boot-failure-test` to check BIOS disk and CPU failures, then corrupt
+each kernel-header field and the checksum under both BIOS and UEFI. UEFI also
+checks a header cut one byte short, an empty kernel file, and a missing kernel
+file. The test reuses disposable images to bound disk use and verifies that the
+kernel did not start. Allocation, memory-map and ExitBootServices failures
+have no injected QEMU coverage yet.

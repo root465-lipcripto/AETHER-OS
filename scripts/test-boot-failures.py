@@ -2,6 +2,7 @@
 """Check stable boot failure records with disposable QEMU images."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,20 @@ QEMU = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
 CPU = os.environ.get("AETHER_QEMU_CPU", "qemu64")
 CODE = os.environ.get("AETHER_OVMF_CODE", "/usr/share/edk2/ovmf/OVMF_CODE.fd")
 VARS = os.environ.get("AETHER_OVMF_VARS", "/usr/share/edk2/ovmf/OVMF_VARS.fd")
+KERNEL_HEADER_SIZE = struct.calcsize("<QIIIIQQQII")
+if KERNEL_HEADER_SIZE != 56:
+    raise RuntimeError("unexpected AETHER kernel image header size")
+KERNEL_HEADER_FIELDS = (
+    ("magic", 0),
+    ("version", 8),
+    ("header-size", 12),
+    ("architecture", 16),
+    ("flags", 20),
+    ("file-size", 24),
+    ("memory-size", 32),
+    ("entry-offset", 40),
+    ("reserved", 52),
+)
 
 
 def observe(work, name, image, code, uefi=False, cpu=None):
@@ -61,33 +76,44 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         original = (BUILD / "AETHER.img").read_bytes()
-        for name, offset, code in (("header", header, 3), ("checksum", header + 56, 4)):
-            disk = work / ("bios-" + name + ".img")
+        bios_disk = work / "bios-malformed.img"
+        bios_cases = [(name, header + field_offset, 3)
+                      for name, field_offset in KERNEL_HEADER_FIELDS]
+        bios_cases.append(("checksum", header + 48, 4))
+        for name, offset, code in bios_cases:
             data = bytearray(original)
-            data[512 + payload + offset] ^= 1
-            disk.write_bytes(data)
-            observe(work, "bios-" + name, disk, code)
+            data[512 + payload + offset] ^= 0xff
+            bios_disk.write_bytes(data)
+            observe(work, "bios-" + name, bios_disk, code)
         truncated = work / "bios-disk.img"
         truncated.write_bytes(original[:512])
         observe(work, "bios-disk", truncated, 1)
         observe(work, "bios-cpu", BUILD / "AETHER.img", 2, cpu="qemu64,-lm")
-        for name, offset, code in (("header", header, 3), ("checksum", header + 56, 4)):
-            disk = work / ("uefi-" + name + ".img")
-            disk.write_bytes((BUILD / "AETHER-UEFI.img").read_bytes())
+        uefi_disk = work / "uefi-malformed.img"
+        base_uefi = (BUILD / "AETHER-UEFI.img").read_bytes()
+        cases = [(name, header + field_offset, 3)
+                 for name, field_offset in KERNEL_HEADER_FIELDS]
+        cases.append(("checksum", header + 48, 4))
+        for name, offset, code in cases:
+            uefi_disk.write_bytes(base_uefi)
             source = work / "kernel.bin"
             data = bytearray(kernel)
-            data[offset] ^= 1
+            data[offset] ^= 0xff
             source.write_bytes(data)
-            subprocess.run(["mcopy", "-o", "-i", disk, source, "::/AETHER/KERNEL.BIN"], check=True)
-            observe(work, "uefi-" + name, disk, code, uefi=True)
-        disk = work / "uefi-empty.img"
-        disk.write_bytes((BUILD / "AETHER-UEFI.img").read_bytes())
+            subprocess.run(["mcopy", "-o", "-i", uefi_disk, source, "::/AETHER/KERNEL.BIN"], check=True)
+            observe(work, "uefi-" + name, uefi_disk, code, uefi=True)
+        uefi_disk.write_bytes(base_uefi)
+        source = work / "short-header.bin"
+        source.write_bytes(kernel[:header + KERNEL_HEADER_SIZE - 1])
+        subprocess.run(["mcopy", "-o", "-i", uefi_disk, source, "::/AETHER/KERNEL.BIN"], check=True)
+        observe(work, "uefi-short-header", uefi_disk, 3, uefi=True)
+        uefi_disk.write_bytes(base_uefi)
         source = work / "empty.bin"
         source.touch()
-        subprocess.run(["mcopy", "-o", "-i", disk, source, "::/AETHER/KERNEL.BIN"], check=True)
-        observe(work, "uefi-empty", disk, 3, uefi=True)
-        subprocess.run(["mdel", "-i", disk, "::/AETHER/KERNEL.BIN"], check=True)
-        observe(work, "uefi-missing", disk, 8, uefi=True)
+        subprocess.run(["mcopy", "-o", "-i", uefi_disk, source, "::/AETHER/KERNEL.BIN"], check=True)
+        observe(work, "uefi-empty", uefi_disk, 3, uefi=True)
+        subprocess.run(["mdel", "-i", uefi_disk, "::/AETHER/KERNEL.BIN"], check=True)
+        observe(work, "uefi-missing", uefi_disk, 8, uefi=True)
 
 
 if __name__ == "__main__":

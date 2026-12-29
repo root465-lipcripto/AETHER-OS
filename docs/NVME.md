@@ -15,6 +15,8 @@ BIOS or UEFI boot path.
 
 - 512-byte and 4096-byte logical blocks without metadata or protection
   information. A 4 KiB namespace requires aligned requests.
+- Transfers up to 32 512-byte sectors (16 KiB) per command. Multi-page DMA
+  uses PRP2 and a bounded PRP list, matching the AFS four-block read batch.
 - One outstanding command and one I/O queue pair. Completion uses MSI-X when
   the bootstrap APIC is available; otherwise the bootstrap timer polls the
   completion queue. Multiple outstanding commands and queues remain open.
@@ -45,7 +47,9 @@ compiled only into test images.
 The normal BIOS and UEFI runs verify MSI-X completion delivery and wakeup of a
 blocked storage task. Delayed concurrent reads exercise the timer polling path;
 test-only builds also disable MSI-X setup to verify the polling fallback in
-both firmware paths.
+both firmware paths. AFS reads use batches of up to four adjacent 4 KiB blocks;
+the NVMe suite verifies that 16 KiB DMA path for both namespace LBA sizes under
+BIOS and UEFI.
 
 `make system-disk-4k-qemu-test` additionally boots the UEFI GPT desktop image
 from a 4 KiB-logical-sector NVMe namespace, writes and remounts AFS, and checks

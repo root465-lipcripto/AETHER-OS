@@ -30,7 +30,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 - [x] Hand off validated UEFI GOP metadata and draw the initial kernel status console in the framebuffer; retain VGA text output as the BIOS fallback.
 - [x] Keep the BIOS image for compatibility and BIOS-only regression testing.
 
-**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean boots and broader malformed-header cases remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
+**Acceptance so far:** QEMU/OVMF boots the kernel, validates boot-info v4 and a 1280x800 BGRX8 GOP framebuffer, renders the initial status console, and rejects empty, truncated, and altered kernel files. `make boot-failure-test` now mutates each kernel-header field and the checksum under BIOS and UEFI, checks the short-header, empty-file and missing-file cases, and verifies stable failure codes before kernel entry. Host tests reject malformed framebuffer extents, stride, formats, alignment, and ranges. Repeated clean normal boots and firmware allocation, memory-map and ExitBootServices failure injection remain open. BIOS QEMU also rejects an altered embedded kernel before the jump.
 
 ## Milestone 2 — CPU foundation
 
