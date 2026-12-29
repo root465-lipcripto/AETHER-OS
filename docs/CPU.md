@@ -34,8 +34,12 @@ mode, invariant TSC, AMD SVM, AVX, RDSEED and PSE.
 
 Run `make cpu-test` for synthetic AMD and Intel CPUID fixtures, missing
 features, malformed topology and fallback. Run `make cpu-qemu-test` for
-BIOS and UEFI boots with EPYC-v4 and Nehalem CPU models and a BIOS boot
-without NX. On an AMD Linux host with KVM, `make host-kvm-test` checks that
+BIOS and UEFI boots with EPYC-v1 through EPYC-v4 and EPYC-Genoa-v1 profiles,
+plus Nehalem, and a BIOS boot without NX. QEMU reports family 23 for the
+EPYC-v1 through v4 profiles and family 25 for its Genoa profile. These are
+QEMU-defined CPUID profiles; they do not identify or emulate a specific
+physical Ryzen or EPYC processor. On an AMD Linux host with KVM,
+`make host-kvm-test` checks that
 BIOS and UEFI boots receive the host's brand, family, model and stepping and
 bring four virtual CPUs online. It enables `topoext` and configures a
 two-core/two-thread guest topology to exercise the AMD leaf decoder. QEMU

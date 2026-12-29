@@ -2,6 +2,15 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — AMD CPU profile coverage
+
+Expanded the CPU QEMU matrix to boot BIOS and UEFI with EPYC-v1 through
+EPYC-v4 plus QEMU's EPYC-Genoa-v1 model, retaining Nehalem coverage and the
+BIOS rejection check for a CPU profile without NX. The assertions verify
+reported vendor, family, baseline feature mask, topology and successful boot.
+This coverage uses QEMU-defined CPU models and does not establish physical
+AMD compatibility.
+
 ## 2026-12-29 — xHCI disconnect observation
 
 The timer poller now checks `PORTSC` for every enumerated slot. When a device

@@ -70,6 +70,8 @@ def run(work, firmware, model, vendor, family=None):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aether-cpu-", dir=ROOT / "build") as temp:
         for firmware in ("BIOS", "UEFI"):
-            run(Path(temp), firmware, "EPYC-v4", "AuthenticAMD", 23)
+            for model in ("EPYC-v1", "EPYC-v2", "EPYC-v3", "EPYC-v4"):
+                run(Path(temp), firmware, model, "AuthenticAMD", 23)
+            run(Path(temp), firmware, "EPYC-Genoa-v1", "AuthenticAMD", 25)
             run(Path(temp), firmware, "Nehalem", "GenuineIntel", 6)
         run(Path(temp), "BIOS", "qemu64,-nx", None)
