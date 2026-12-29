@@ -2,6 +2,15 @@
 
 Date: 2026-12-28
 
+## 2026-12-29 — Exhaustive xHCI interrupt interval encoding
+
+The xHCI host test now checks every `bInterval` input from 1 through 255 for
+low/full-speed devices and 1 through 16 for high/SuperSpeed devices, including
+the encoded xHCI interval for each value. Runtime HID reports remain verified
+only at the intervals supplied by QEMU's current keyboard and mouse models;
+QEMU 11.1.3 does not expose a low-speed HID case and rejects a SuperSpeed HID
+version. This is encoder unit coverage, not runtime USB evidence.
+
 ## 2026-12-29 — AMD CPU profile coverage
 
 Expanded the CPU QEMU matrix to boot BIOS and UEFI with EPYC-v1 through

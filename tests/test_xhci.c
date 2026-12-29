@@ -100,6 +100,28 @@ int main(void) {
     assert(hid.protocol == 2 && hid.endpoint_address == 0x82 &&
            hid.max_packet_size == 3 && hid.interval == 4);
     uint8_t interval_field = 0xffu;
+    for (uint16_t interval = 1; interval <= 255u; ++interval) {
+        uint16_t microframes = interval * 8u;
+        uint8_t expected = 0;
+        while (microframes > 1u) {
+            microframes >>= 1;
+            ++expected;
+        }
+        assert(aether_xhci_encode_interrupt_interval(1u, (uint8_t)interval,
+                                                     &interval_field));
+        assert(interval_field == expected);
+        assert(aether_xhci_encode_interrupt_interval(2u, (uint8_t)interval,
+                                                     &interval_field));
+        assert(interval_field == expected);
+    }
+    for (uint8_t interval = 1; interval <= 16u; ++interval) {
+        assert(aether_xhci_encode_interrupt_interval(3u, interval,
+                                                     &interval_field));
+        assert(interval_field == interval - 1u);
+        assert(aether_xhci_encode_interrupt_interval(4u, interval,
+                                                     &interval_field));
+        assert(interval_field == interval - 1u);
+    }
     assert(aether_xhci_encode_interrupt_interval(1u, 1u, &interval_field) &&
            interval_field == 3u);
     assert(aether_xhci_encode_interrupt_interval(1u, 10u, &interval_field) &&

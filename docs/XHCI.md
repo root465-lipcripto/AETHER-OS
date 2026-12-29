@@ -137,9 +137,12 @@ full-speed mouse, check speed ID 1 and descriptor `bInterval=10`, and verify a
 relative-motion/button report reaches the input queue. The BIOS
 `make xhci-full-speed-keyboard-qemu-test` and
 `make xhci-full-speed-keyboard-uefi-qemu-test` check a full-speed boot keyboard
-and keydown/keyup reports under BIOS and UEFI. Host tests check the xHCI interval
-encoding at full-speed boundaries, low-speed maximum interval, high-/SuperSpeed
-bounds, and invalid inputs. The local QEMU 11.1.3 HID models accept USB 1.1 (`usb_version=1`)
+and keydown/keyup reports under BIOS and UEFI. Host tests exhaustively check
+every descriptor interval value for low/full speed (1 through 255) and
+high-/SuperSpeed (1 through 16), along with invalid speed, zero and out-of-range
+values. This proves the interval-field encoder across its input domain; it does
+not provide runtime coverage for every encoded field. The local QEMU 11.1.3 HID
+models accept USB 1.1 (`usb_version=1`)
 as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
 input evidence; the suite currently has no low-speed device case.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
@@ -161,7 +164,9 @@ motion and a button press and the test requires the matching mouse report to
 reach the foreground input queue. Enumeration control completions are retained
 by the shared event poller until the state machine consumes them. The BIOS and
 UEFI multi-device tests both verify this hotplug path; low-/SuperSpeed runtime
-coverage, broader interval values, and physical AMD devices remain open.
+coverage and physical AMD devices remain open. Encoder unit coverage is
+exhaustive across all interval inputs; runtime reports still use only the
+intervals supplied by the available QEMU HID models.
 `make xhci-multi-full-speed-hotplug-qemu-test` and its UEFI variant repeat the
 same removal/recovery sequence with `usb_version=1` on the replacement mouse.
 Both require the root-port reset, returned slot, `Address Device`, descriptor
