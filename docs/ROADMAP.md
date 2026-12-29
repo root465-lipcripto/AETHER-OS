@@ -293,6 +293,7 @@ quote ICMPv6 PTB resegmentation under BIOS and UEFI.
 - [x] Add bounded interactive HTML text, checkbox and submit controls with GET form encoding and HTTP/HTTPS integration tests.
 - [x] Add mutually exclusive radio groups, required-group checks, arrow-key selection and successful-control GET encoding; verify end-to-end browser HTTP/HTTPS in UEFI QEMU.
 - [x] Verify bounded browser redirects over HTTP and HTTPS in UEFI QEMU; host tests cover fragment inheritance, supported statuses and the five-hop limit.
+- [x] Render ordered-list decimal markers separately from unordered-list bullets; verify host layout output and retain the browser QEMU regression path.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.
 

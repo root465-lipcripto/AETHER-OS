@@ -88,9 +88,12 @@ authenticated origin.
 
 The document parser separates elements and text, decodes a small set of named
 and numeric character references, and skips script content. Supported elements
-include headings, paragraphs, divisions, spans, links, line breaks, lists,
-preformatted text, bold and italic text. Forms support text and search inputs,
-checkboxes, radio groups, hidden inputs and submit buttons. Radio choices are
+include headings, paragraphs, divisions, spans, links, line breaks, ordered
+lists with decimal markers, unordered lists with bullet markers, preformatted
+text, bold and italic text. Ordered lists currently start at one; the HTML
+`start` and per-item `value` attributes are not implemented. Forms support text
+and search inputs, checkboxes, radio groups, hidden inputs and submit buttons.
+Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and
 the selected value is the only radio value sent. GET submissions encode names
 and values as UTF-8 form data, omit disabled and unchecked controls, and

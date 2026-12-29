@@ -47,6 +47,9 @@ int main(void) {
     assert(layout.glyphs[0].color==0xffaabbccu);
     parse("<head><title>T</title><body><p>first<p>second",40);
     rendered(text,sizeof(text)); assert(strstr(text,"first\nsecond"));
+    parse("<ol><li>first</li><li>second</li></ol><ul><li>third</li></ul>",40);
+    rendered(text,sizeof(text));
+    assert(strstr(text,"1. first") && strstr(text,"2. second") && strstr(text,"* third"));
     parse("<custom><span>ok</span></custom><p>after</p>",40);
     rendered(text,sizeof(text)); assert(strstr(text,"ok\nafter"));
     parse("<script>ignored </scriptx><p>also hidden</p></script><p>visible</p>",40);

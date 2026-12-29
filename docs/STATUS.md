@@ -2,6 +2,15 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — Ordered-list rendering in AETHER Web
+
+The browser's bounded HTML layout now renders decimal markers for direct
+children of `<ol>` and bullet markers for `<ul>`. Host layout tests verify two
+consecutive ordered items and an unordered item. `make html-test` and
+`make browser-qemu-test` passed; the browser QEMU regression covers navigation,
+history, forms, IPv6 DNS/HTTP, redirect, rendering and window lifecycle. Ordered
+list `start` and per-item `value` attributes remain unsupported.
+
 ## 2026-12-29 — Staged IPv4 UDP datagrams
 
 Queued IPv4 UDP sockets can send and receive payloads up to 1232 bytes through

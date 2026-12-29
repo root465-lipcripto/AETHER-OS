@@ -308,6 +308,27 @@ static bool control(struct flow *f, const struct aether_html_document *d,
     return true;
 }
 
+static unsigned list_item_number(const struct aether_html_document *d, uint16_t id) {
+    const struct aether_html_node *item = &d->nodes[id];
+    if (!item->parent || d->nodes[item->parent].tag != AETHER_HTML_OL) return 0;
+    unsigned number = 0;
+    for (uint16_t sibling = d->nodes[item->parent].first; sibling; sibling = d->nodes[sibling].next) {
+        if (d->nodes[sibling].tag == AETHER_HTML_LI) ++number;
+        if (sibling == id) return number;
+    }
+    return 0;
+}
+
+static bool list_marker(struct flow *f, struct aether_html_style st, uint16_t link,
+                        unsigned number) {
+    if (!number) return glyph(f, '*', st, link);
+    char digits[5]; unsigned count = 0;
+    do { digits[count++] = (char)('0' + number % 10u); number /= 10u; }
+    while (number && count < sizeof(digits));
+    while (count) if (!glyph(f, (uint8_t)digits[--count], st, link)) return false;
+    return glyph(f, '.', st, link);
+}
+
 enum aether_html_result aether_html_layout_forms(const struct aether_html_document *d,
     uint16_t columns, struct aether_html_layout *out, const struct aether_html_forms *forms) {
     if (!d || !out || !d->node_count || columns<4 || columns>256) return AETHER_HTML_INVALID;
@@ -339,7 +360,7 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
             out->node_y[id]=(uint16_t)f.y;
             if (n->tag==AETHER_HTML_BR || n->tag==AETHER_HTML_HR) newline(&f,true);
             if (n->tag==AETHER_HTML_LI) {
-                if (!glyph(&f,'*',st,link)) return AETHER_HTML_LIMIT;
+                if (!list_marker(&f,st,link,list_item_number(d,id))) return AETHER_HTML_LIMIT;
                 f.pending=true;
             }
             stack[depth++]=(struct frame){st,id,link};
