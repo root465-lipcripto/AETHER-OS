@@ -9,6 +9,15 @@ static void path_is(const char *cwd, const char *path, const char *expected) {
     assert(strcmp(result, expected) == 0);
 }
 int main(void) {
+    struct terminal_caret_blink caret = {.changed_at = UINT64_MAX - 10u, .visible = true};
+    assert(!terminal_caret_blink_tick(&caret, UINT64_MAX - 5u, 10u));
+    assert(terminal_caret_blink_tick(&caret, 4u, 10u));
+    assert(!caret.visible && caret.changed_at == 4u);
+    assert(!terminal_caret_blink_tick(&caret, 13u, 10u));
+    assert(terminal_caret_blink_tick(&caret, 14u, 10u));
+    assert(caret.visible && caret.changed_at == 14u);
+    assert(!terminal_caret_blink_tick(0, 20u, 10u));
+    assert(!terminal_caret_blink_tick(&caret, 30u, 0));
     path_is("/", ".", "/");
     path_is("/", "../../a//b/./c/..", "/a/b");
     path_is("/one/two", "../three", "/one/three");
@@ -30,5 +39,5 @@ int main(void) {
     assert(terminal_words(broken, words) < 0);
     char empty[] = "echo ''";
     assert(terminal_words(empty, words) == 2 && !*words[1]);
-    puts("terminal path and command parsing tests passed");
+    puts("terminal caret timing, path and command parsing tests passed");
 }

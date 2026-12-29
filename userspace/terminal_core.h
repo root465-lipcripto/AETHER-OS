@@ -8,6 +8,20 @@
 #define TERMINAL_INPUT_MAX 255u
 #define TERMINAL_WORDS_MAX (AETHER_TASK_ARGS_MAX + 1u)
 
+struct terminal_caret_blink {
+    uint64_t changed_at;
+    bool visible;
+};
+
+/* Advance a terminal caret blink without depending on wall-clock time. */
+static inline bool terminal_caret_blink_tick(struct terminal_caret_blink *caret,
+                                             uint64_t now, uint64_t interval) {
+    if (!caret || !interval || now - caret->changed_at < interval) return false;
+    caret->changed_at = now;
+    caret->visible = !caret->visible;
+    return true;
+}
+
 /* Resolve a path against an absolute working directory. AFS accepts at most
    16 components of 56 bytes each. The root is represented by a single slash. */
 static inline bool terminal_path(const char *cwd, const char *path,

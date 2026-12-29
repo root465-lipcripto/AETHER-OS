@@ -30,7 +30,8 @@ arrow keys to edit the line and recall history. Home and End move to the
 line boundaries. Page Up and Page Down scroll the output. Ctrl+A and Ctrl+E
 also move to the boundaries, Ctrl+L clears the screen, and Ctrl+C cancels
 the current line or requests termination of a running child. Ctrl+D closes
-an empty prompt.
+an empty prompt. The input caret blinks while the window is idle and becomes
+visible again when a key arrives.
 
 For example, `run hello "hello from AETHER"` runs the included example
 program and displays its argument. `run readline` starts a program that

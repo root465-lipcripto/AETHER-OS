@@ -403,6 +403,14 @@ cover variable bounds and malformed references; the desktop QEMU test exercises
 variable expansion and a script from the development volume. Pipeline-variable
 expansion and control flow remain open.
 
+## 2026-12-29 — Window terminal caret blink
+
+The windowed terminal caret now blinks against monotonic kernel ticks and
+returns to the visible phase whenever a key arrives. Idle input waits use a
+bounded event timeout so redraws continue without losing compositor messages.
+Host tests cover interval boundaries and tick-counter wraparound; the desktop
+QEMU test exercises terminal input, child processes and window close.
+
 ## 2026-12-29 — UEFI firmware failure injection
 
 `make boot-failure-test` now uses disposable UEFI loader builds with test-only

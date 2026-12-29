@@ -15,6 +15,7 @@
 #define LINE_MAX 255u
 #define PROMPT_MAX (AETHER_AFS_PATH_MAX + TERMINAL_INPUT_MAX + 5u)
 #define ROW_HEIGHT 15u
+#define CARET_BLINK_TICKS 50u
 
 struct line { char text[LINE_MAX + 1u]; size_t length; };
 struct screen_row { char text[COL_MAX + 1u]; int cursor; bool prompt; };
@@ -34,6 +35,7 @@ static unsigned pending_length;
 static bool pending_eof;
 static char io[4096];
 static struct terminal_env environment;
+static struct terminal_caret_blink caret_blink;
 static unsigned script_depth;
 static bool full_redraw = true;
 static bool running(void) { return child != 0 || terminal_job_active(); }
@@ -137,7 +139,8 @@ static bool draw(void) {
             for (unsigned k = 0; k < take; ++k) row->text[k] = s[offset+k];
             row->text[take] = 0; row->prompt = is_prompt;
             size_t caret = (running() ? tail()->length : length(cwd) + 3u) + cursor;
-            if (is_prompt && caret / columns == j) row->cursor = (int)(caret % columns);
+            if (is_prompt && caret_blink.visible && caret / columns == j)
+                row->cursor = (int)(caret % columns);
         }
     }
     if (full_redraw) {
@@ -436,6 +439,8 @@ static bool send_child_input(void) {
     return true;
 }
 static void key(uint32_t c) {
+    caret_blink.changed_at = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    caret_blink.visible = true;
     if (c == 3) {
         if (terminal_job_active()) {
             terminal_job_cancel();
@@ -512,6 +517,8 @@ static bool drain(void) {
     return true;
 }
 int64_t aether_main(void) {
+    caret_blink.changed_at = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS);
+    caret_blink.visible = true;
     if (!aether_window_client_connect(&client) ||
         !aether_window_client_open(&client, 100, 55, width, height, &window, &reply)) return 1;
     (void)aether_window_client_title(&client, window, "TERMINAL", &reply);
@@ -520,6 +527,9 @@ int64_t aether_main(void) {
     aether_write("AETHER TERMINAL READY\n", sizeof("AETHER TERMINAL READY\n") - 1);
     for (;;) {
         if (child == UINT64_MAX) break;
+        if (terminal_caret_blink_tick(&caret_blink,
+                (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS), CARET_BLINK_TICKS) &&
+            !draw()) return 2;
         bool job_progress = false;
         if (terminal_job_active()) {
             (void)send_child_input();
@@ -560,7 +570,14 @@ int64_t aether_main(void) {
                 if (!job_progress) (void)aether_call1(AETHER_SYS_WAIT_EVENT, 2);
                 continue;
             }
-        } else if (!aether_window_client_event(&client, &event)) return 4;
+        } else {
+            if (!client.event_count) {
+                int64_t wake = aether_call1(AETHER_SYS_WAIT_EVENT, 25);
+                if (wake == 0) continue;
+                if (wake < 0) return 4;
+            }
+            if (!aether_window_client_event(&client, &event)) return 4;
+        }
         if (event.type == AETHER_WINDOW_EVENT_CLOSE_REQUEST) break;
         if (event.type == AETHER_WINDOW_EVENT_RESIZE) {
             width = event.code & 0xffffu; height = event.code >> 16;
