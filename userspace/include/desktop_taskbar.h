@@ -9,10 +9,71 @@
 #define AETHER_BAR_BUTTON_WIDTH 115
 #define AETHER_MENU_LEFT 5
 #define AETHER_MENU_TOP 192
-#define AETHER_MENU_RIGHT 166
+#define AETHER_MENU_RIGHT 205
 #define AETHER_MENU_BOTTOM 365
-#define AETHER_MENU_ITEM_TOP 211
-#define AETHER_MENU_ITEM_HEIGHT 25
+#define AETHER_MENU_ITEM_TOP 219
+#define AETHER_MENU_ITEM_HEIGHT 24
+
+static inline const char *aether_menu_app_name(int app) {
+    static const char *const names[AETHER_DESKTOP_ICON_COUNT] = {
+        "FILES", "SETTINGS", "EDITOR", "WEB", "TERMINAL", "GAMES"
+    };
+    return app >= 0 && app < AETHER_DESKTOP_ICON_COUNT ? names[app] : "";
+}
+
+static inline char aether_menu_upper(char value) {
+    return value >= 'a' && value <= 'z' ? (char)(value - ('a' - 'A')) : value;
+}
+
+static inline unsigned aether_menu_query_length(const char *query) {
+    unsigned length = 0;
+    while (query && query[length]) ++length;
+    return length;
+}
+
+static inline bool aether_menu_app_matches(int app, const char *query) {
+    if (!query || !*query) return app >= 0 && app < AETHER_DESKTOP_ICON_COUNT;
+    const char *name = aether_menu_app_name(app);
+    for (const char *start = name; *start; ++start) {
+        const char *left = start;
+        const char *right = query;
+        while (*left && *right && aether_menu_upper(*left) == aether_menu_upper(*right)) {
+            ++left;
+            ++right;
+        }
+        if (!*right) return true;
+    }
+    return false;
+}
+
+static inline int aether_menu_visible_count(const char *query) {
+    int count = 0;
+    for (int app = 0; app < AETHER_DESKTOP_ICON_COUNT; ++app)
+        if (aether_menu_app_matches(app, query)) ++count;
+    return count;
+}
+
+static inline int aether_menu_app_for_row(int row, const char *query) {
+    if (row < 0) return -1;
+    for (int app = 0; app < AETHER_DESKTOP_ICON_COUNT; ++app) {
+        if (!aether_menu_app_matches(app, query)) continue;
+        if (row-- == 0) return app;
+    }
+    return -1;
+}
+
+static inline int aether_menu_move_selection(int selected, int direction,
+                                              const char *query) {
+    int count = aether_menu_visible_count(query);
+    if (count == 0) return -1;
+    int row = 0;
+    if (selected >= 0) {
+        while (row < count && aether_menu_app_for_row(row, query) != selected) ++row;
+    }
+    if (row == count) row = direction > 0 ? -1 : 0;
+    row = (row + (direction > 0 ? 1 : -1) + count) % count;
+    return aether_menu_app_for_row(row, query);
+}
 
 /* All rectangles use exclusive right and bottom edges. */
 static inline int aether_bar_window_at(int x, int y) {
@@ -22,11 +83,15 @@ static inline int aether_bar_window_at(int x, int y) {
     return slot < 4 && (x - AETHER_BAR_BUTTON_LEFT) % AETHER_BAR_BUTTON_WIDTH < 110
            ? slot : -1;
 }
-static inline int aether_menu_app_at(int x, int y) {
+static inline int aether_menu_app_at_query(int x, int y, const char *query) {
     if (x < AETHER_MENU_LEFT + 4 || x >= AETHER_MENU_RIGHT - 4 ||
-        y < AETHER_MENU_ITEM_TOP || y >= AETHER_MENU_ITEM_TOP + AETHER_DESKTOP_ICON_COUNT * AETHER_MENU_ITEM_HEIGHT)
+        y < AETHER_MENU_ITEM_TOP || y >= AETHER_MENU_ITEM_TOP + aether_menu_visible_count(query) * AETHER_MENU_ITEM_HEIGHT)
         return -1;
-    return (y - AETHER_MENU_ITEM_TOP) / AETHER_MENU_ITEM_HEIGHT;
+    return aether_menu_app_for_row((y - AETHER_MENU_ITEM_TOP) / AETHER_MENU_ITEM_HEIGHT,
+                                   query);
+}
+static inline int aether_menu_app_at(int x, int y) {
+    return aether_menu_app_at_query(x, y, "");
 }
 static inline bool aether_menu_contains(int x, int y) {
     return x >= AETHER_MENU_LEFT && x < AETHER_MENU_RIGHT &&
@@ -48,23 +113,38 @@ static inline uint32_t aether_bar_text_pixel(int x, int y, int left, int top,
 }
 static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
                                        unsigned active_mask, unsigned minimized_mask, unsigned focused,
-                                       const char titles[4][17], const char clock[6]) {
+                                       const char titles[4][17], const char clock[6],
+                                       const char *query, int selected_app) {
     if (menu && aether_menu_contains(x, y)) {
         if (x == AETHER_MENU_LEFT || x == AETHER_MENU_RIGHT - 1 ||
             y == AETHER_MENU_TOP || y == AETHER_MENU_BOTTOM - 1) return 0xff42657du;
         uint32_t color = 0xff142b3du;
-        int app = aether_menu_app_at(x, y);
+        int app = aether_menu_app_at_query(x, y, query);
         if (app >= 0) {
-            if (app == hover_app) color = 0xff245574u;
-            int iy = AETHER_MENU_ITEM_TOP + app * AETHER_MENU_ITEM_HEIGHT;
+            int row = 0;
+            while (row < AETHER_DESKTOP_ICON_COUNT &&
+                   aether_menu_app_for_row(row, query) != app) ++row;
+            if (app == hover_app || app == selected_app) color = 0xff245574u;
+            int iy = AETHER_MENU_ITEM_TOP + row * AETHER_MENU_ITEM_HEIGHT;
             uint32_t art = aether_desktop_icon_art(app, x - 13, y - iy - 3, 0);
             if (art) return art;
-            static const char *const labels[] = {"FILES", "SETTINGS", "EDITOR", "WEB", "TERMINAL", "GAMES"};
-            uint32_t text = aether_bar_text_pixel(x, y, 45, iy + 8, labels[app], 2);
+            uint32_t text = aether_bar_text_pixel(x, y, 49, iy + 8,
+                                                   aether_menu_app_name(app), 2);
             if (text) return text;
         } else {
             uint32_t text = aether_bar_text_pixel(x, y, 13, 199, "AETHER", 1);
             if (text) return text;
+            if (y >= 204 && y < 217) {
+                if (x == 12 || x == AETHER_MENU_RIGHT - 7 || y == 203 || y == 217)
+                    return 0xff42657du;
+                uint32_t query_pixel = aether_bar_text_pixel(x, y, 17, 207,
+                                                             *query ? query : "SEARCH APP",
+                                                             *query ? 1u : 1u);
+                if (query_pixel) return query_pixel;
+                if (*query && x == 18 + (int)aether_menu_query_length(query) * 4 &&
+                    y >= 207 && y < 212)
+                    return 0xff80d6f4u;
+            }
         }
         return color;
     }

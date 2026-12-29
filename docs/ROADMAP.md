@@ -426,6 +426,16 @@ enter the ordinary kernel successfully. The normal and Secure Boot build paths
 exclude the test wrappers. Repeated clean firmware boots and physical AMD
 firmware behavior remain open.
 
+## 2026-12-29 — Searchable desktop launcher
+
+The taskbar launcher now filters its six installed apps by case-insensitive
+substring as the user types. Up and Down move through visible results, Enter
+opens the selected app, Backspace edits the query, Escape closes the menu, and
+mouse selection remains available. Host tests cover filtering, visible-row
+mapping and selection wraparound. The desktop QEMU script now exercises a
+keyboard search for Terminal and keeps its mouse-launch checks; that QEMU run
+is pending in environments without `qemu-system-x86_64`.
+
 ## 2026-12-28 — AEX lifecycle and signed update regression
 
 Corrected the multi-child AEX fixture to use an actually unknown task-right

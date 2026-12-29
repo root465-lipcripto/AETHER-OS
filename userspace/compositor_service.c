@@ -109,6 +109,8 @@ static unsigned icon_phase;
 static uint64_t hover_started;
 static bool menu_open, bar_capture, bar_dirty;
 static int menu_hover = -1;
+static int menu_selected = -1;
+static char menu_query[16];
 static char bar_clock[6] = "--:--";
 static uint64_t clock_second = UINT64_MAX;
 static uint64_t next_z_order;
@@ -489,6 +491,8 @@ static void deliver_key(uint8_t key) {
     if (key == 27u && menu_open) {
         menu_open = false;
         menu_hover = -1;
+        menu_selected = -1;
+        menu_query[0] = '\0';
         bar_dirty = true;
         return;
     }
@@ -496,6 +500,44 @@ static void deliver_key(uint8_t key) {
         if (menu_open) { menu_open = false; bar_dirty = true; }
         if (controller && pending_launch < 0)
             pending_launch = (int)(key - AETHER_KEY_F1);
+        return;
+    }
+    if (menu_open) {
+        if (key == '\n' || key == '\r') {
+            int app = menu_selected >= 0 ? menu_selected :
+                      aether_menu_app_for_row(0, menu_query);
+            if (app >= 0 && controller && pending_launch < 0) pending_launch = app;
+            menu_open = false;
+            menu_hover = menu_selected = -1;
+            menu_query[0] = '\0';
+            bar_dirty = true;
+            return;
+        }
+        if (key == 8u || key == 127u) {
+            size_t length = 0;
+            while (menu_query[length]) ++length;
+            if (length != 0) menu_query[length - 1u] = '\0';
+            menu_selected = aether_menu_app_for_row(0, menu_query);
+            bar_dirty = true;
+            return;
+        }
+        if (key == AETHER_KEY_UP || key == AETHER_KEY_DOWN) {
+            menu_selected = aether_menu_move_selection(menu_selected,
+                key == AETHER_KEY_DOWN ? 1 : -1, menu_query);
+            bar_dirty = true;
+            return;
+        }
+        if (key >= 0x20u && key <= 0x7eu) {
+            size_t length = 0;
+            while (menu_query[length]) ++length;
+            if (length + 1u < sizeof(menu_query)) {
+                menu_query[length] = (char)key;
+                menu_query[length + 1u] = '\0';
+                menu_selected = aether_menu_app_for_row(0, menu_query);
+                bar_dirty = true;
+            }
+            return;
+        }
         return;
     }
     if (focused_window >= AETHER_WINDOW_MAX_COUNT ||
@@ -537,16 +579,26 @@ static void deliver_mouse(const struct aether_mouse_event *mouse) {
     }
     if (bar_capture || (drag_window == NO_WINDOW && resize_window == NO_WINDOW &&
         (over_bar || over_menu || (menu_open && left_pressed)))) {
-        int app = over_menu ? aether_menu_app_at(pointer_x, pointer_y) : -1;
+        int app = over_menu ? aether_menu_app_at_query(pointer_x, pointer_y,
+                                                        menu_query) : -1;
         if (menu_hover != app) { menu_hover = app; bar_dirty = true; }
         if (left_pressed) {
             bar_capture = true;
             if (over_bar && pointer_x < AETHER_BAR_LAUNCH_WIDTH) {
                 menu_open = !menu_open;
+                if (menu_open) {
+                    menu_query[0] = '\0';
+                    menu_selected = aether_menu_app_for_row(0, menu_query);
+                } else {
+                    menu_query[0] = '\0';
+                    menu_selected = -1;
+                }
                 bar_dirty = true;
             } else if (over_menu && app >= 0) {
                 if (controller && pending_launch < 0) pending_launch = app;
                 menu_open = false;
+                menu_query[0] = '\0';
+                menu_selected = -1;
                 bar_dirty = true;
             } else if (over_bar) {
                 int slot = aether_bar_window_at(pointer_x, pointer_y);
@@ -858,7 +910,8 @@ static bool repaint_region(struct repaint_rect region,
                         if (windows[slot].active && windows[slot].minimized) minimized_mask |= 1u << slot;
                     }
                     uint32_t bar = aether_bar_pixel((int)x, (int)y, menu_open, menu_hover,
-                        active_mask, minimized_mask, focused_window, titles, bar_clock);
+                        active_mask, minimized_mask, focused_window, titles, bar_clock,
+                        menu_query, menu_selected);
                     if (bar) pixel = bar;
                 }
                 int64_t cursor_column = x - pointer_x;

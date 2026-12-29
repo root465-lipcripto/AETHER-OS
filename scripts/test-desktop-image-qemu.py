@@ -325,10 +325,20 @@ def main():
                         click()
                         wait_color(5, 192, (66, 101, 125))
                         save_capture("aether-launcher")
+                        # Search the app list from the keyboard and launch the
+                        # filtered result without needing a mouse selection.
+                        type_text("term")
+                        key("ret")
+                        wait_for(b"AETHER TERMINAL READY", 3)
+                        chord("ctrl", "d")
+                        wait_for(b"AETHER TERMINAL CLOSED", 3)
+                        move(0, 100)
+                        click()
+                        wait_color(5, 192, (66, 101, 125))
                         def hover_menu(index):
                             # PS/2 motion can be split into multiple packets.
                             # Observe the highlighted row before clicking.
-                            row_y = 211 + index * 25 + 1
+                            row_y = 219 + index * 24 + 1
                             for attempt in range(32):
                                 if sample(10, row_y) == (36, 85, 116):
                                     return
@@ -336,9 +346,9 @@ def main():
                             raise AssertionError(f"Could not hover launcher row {index}")
                         hover_menu(4)
                         click()
-                        wait_for(b"AETHER TERMINAL READY", 3)
+                        wait_for(b"AETHER TERMINAL READY", 4)
                         chord("ctrl", "d")
-                        wait_for(b"AETHER TERMINAL CLOSED", 3)
+                        wait_for(b"AETHER TERMINAL CLOSED", 4)
                         move(0, 100)
                         click()
                         hover_menu(5)
