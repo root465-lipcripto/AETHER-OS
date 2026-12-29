@@ -98,6 +98,29 @@ int main(void) {
     assert(aether_html_forms_edit(&forms,'x'));
     assert(aether_html_forms_query(&doc,&forms,forms.controls[3].node,query,sizeof(query),&form));
     assert(!strcmp(query,"q=x&empty=&default=on"));
+    const char select_html[]="<form><select name='color' required>"
+        "<option value='red'>Red</option><option disabled value='skip'>Skip</option>"
+        "<option value='blue sky' selected>Blue sky</option></select>"
+        "<select name='label'><option> Green &amp; Gold </option><option>Other</option></select>"
+        "<button name='go' value='1'>Go</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)select_html,strlen(select_html))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==3);
+    uint16_t color=node("color"), label=node("label"); go=forms.controls[2].node;
+    assert(color && label && !strcmp(aether_html_control(&forms,color)->value,"blue sky"));
+    assert(!strcmp(aether_html_control(&forms,label)->value,"Green & Gold"));
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"color=blue+sky&label=Green+%26+Gold&go=1"));
+    assert(aether_html_forms_select(&doc,&forms,color,1));
+    assert(!strcmp(aether_html_control(&forms,color)->value,"red"));
+    assert(aether_html_forms_select(&doc,&forms,color,-1));
+    assert(!strcmp(aether_html_control(&forms,color)->value,"blue sky"));
+    assert(aether_html_layout_forms(&doc,40,&layout,&forms)==AETHER_HTML_OK);
+    found=false;
+    for (unsigned i=0; i<layout.count; ++i) {
+        struct aether_html_glyph g=layout.glyphs[i];
+        if (g.control==color && g.codepoint=='[') { found=true; break; }
+    }
+    assert(found);
     char many[1024]="<form>";
     for (unsigned i=0; i<=AETHER_HTML_CONTROLS_MAX; ++i) strcat(many,"<input>");
     strcat(many,"</form>");

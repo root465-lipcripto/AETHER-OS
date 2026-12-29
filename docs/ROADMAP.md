@@ -299,6 +299,7 @@ quote ICMPv6 PTB resegmentation under BIOS and UEFI.
 - [x] Honor bounded signed HTML ordered-list `start` and list-item `value` attributes; test invalid, negative and zero ordinals.
 - [x] Support reversed HTML ordered lists, deriving the initial ordinal from list length unless `start` is supplied; preserve per-item overrides.
 - [x] Render ordered-list decimal, alphabetic and Roman marker styles from the HTML `type` attribute, with bounded decimal fallback.
+- [x] Add single-selection HTML lists with enabled-option keyboard navigation and selected-value GET encoding; verify the browser flow against an independent HTTP peer.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.
 

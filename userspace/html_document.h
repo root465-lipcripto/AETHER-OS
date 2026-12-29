@@ -20,7 +20,8 @@ enum aether_html_tag {
     AETHER_HTML_HR, AETHER_HTML_UL, AETHER_HTML_OL, AETHER_HTML_LI,
     AETHER_HTML_PRE, AETHER_HTML_B, AETHER_HTML_STRONG, AETHER_HTML_I,
     AETHER_HTML_EM, AETHER_HTML_META, AETHER_HTML_LINK, AETHER_HTML_IMG,
-    AETHER_HTML_FORM, AETHER_HTML_INPUT, AETHER_HTML_BUTTON
+    AETHER_HTML_FORM, AETHER_HTML_INPUT, AETHER_HTML_BUTTON,
+    AETHER_HTML_SELECT, AETHER_HTML_OPTION
 };
 
 struct aether_html_slice { uint32_t offset, length; };
@@ -62,6 +63,7 @@ struct aether_html_document {
 #define AETHER_HTML_ATTR_CHECKED 2u
 #define AETHER_HTML_ATTR_REQUIRED 4u
 #define AETHER_HTML_ATTR_VALUE_PRESENT 8u
+#define AETHER_HTML_ATTR_SELECTED 16u
 struct aether_html_glyph {
     uint32_t codepoint;
     uint16_t x, y, link, control;

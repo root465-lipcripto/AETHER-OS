@@ -401,6 +401,8 @@ static bool activate_control(uint16_t node) {
     if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
     else if (c->kind==AETHER_CONTROL_RADIO)
         (void)aether_html_forms_radio(&page->document,&page->forms,node,0);
+    else if (c->kind==AETHER_CONTROL_SELECT)
+        (void)aether_html_forms_select(&page->document,&page->forms,node,1);
     else if (c->kind==AETHER_CONTROL_SUBMIT) submit_form(node);
     else c->cursor=c->length;
     return true;
@@ -434,16 +436,27 @@ static bool form_key(uint32_t key) {
             key==AETHER_KEY_UP || key==AETHER_KEY_LEFT ? -1 : 1);
         return true;
     }
+    if (c->kind==AETHER_CONTROL_SELECT &&
+        (key==AETHER_KEY_UP || key==AETHER_KEY_LEFT ||
+         key==AETHER_KEY_DOWN || key==AETHER_KEY_RIGHT)) {
+        (void)aether_html_forms_select(&page->document,&page->forms,c->node,
+            key==AETHER_KEY_UP || key==AETHER_KEY_LEFT ? -1 : 1);
+        return true;
+    }
     if (key=='\r' || key=='\n') {
         if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
         else if (c->kind==AETHER_CONTROL_RADIO)
             (void)aether_html_forms_radio(&page->document,&page->forms,c->node,0);
+        else if (c->kind==AETHER_CONTROL_SELECT) return true;
         else submit_form(c->node);
         return true;
     }
     if (key==' ' && c->kind==AETHER_CONTROL_CHECKBOX) { c->checked=!c->checked; return true; }
     if (key==' ' && c->kind==AETHER_CONTROL_RADIO) {
         (void)aether_html_forms_radio(&page->document,&page->forms,c->node,0); return true;
+    }
+    if (key==' ' && c->kind==AETHER_CONTROL_SELECT) {
+        (void)aether_html_forms_select(&page->document,&page->forms,c->node,1); return true;
     }
     if (key==' ' && c->kind==AETHER_CONTROL_SUBMIT) { submit_form(c->node); return true; }
     if (c->kind==AETHER_CONTROL_TEXT) { (void)aether_html_forms_edit(&page->forms,key); return true; }

@@ -68,6 +68,8 @@ device.
   the arrow, Home, End, Backspace or Delete keys to edit it.
 - Space toggles a checkbox or activates a submit button. Enter submits a
   form from a text field or submit button. Escape leaves the focused control.
+- Use the arrow keys in a single-selection list to choose an option; disabled
+  options are skipped.
 - `q` closes the browser when no form control is focused.
 
 HTTP supports hostnames resolved through the system's advertised IPv6 DNS
@@ -94,8 +96,12 @@ text, bold and italic text. Ordered lists support bounded signed `start` and
 per-item `value` attributes; invalid or out-of-range values are ignored.
 The `reversed` attribute and ordered-list `type` values `1`, `a`, `A`, `i` and
 `I` are supported. Roman markers are used for ordinals 1 through 3999;
-unsupported ordinals fall back to decimal. Forms support text
-and search inputs, checkboxes, radio groups, hidden inputs and submit buttons.
+unsupported ordinals fall back to decimal. Forms support text and search
+inputs, checkboxes, radio groups, single-selection lists, hidden inputs and
+submit buttons. A list uses the first enabled option unless an option has
+`selected`; arrow keys wrap across enabled options. Option values come from
+`value` when present or collapsed option text otherwise. GET submissions
+include only the selected option and omit a disabled selection.
 Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and
 the selected value is the only radio value sent. GET submissions encode names
@@ -104,8 +110,8 @@ validate required text fields and checkboxes. A form may contain up to 32
 supported controls per document. Individual values are limited to 127 bytes
 and the resulting address must fit the browser URL limit.
 
-POST, password inputs, selection lists, text areas, external form ownership
-and other HTML form features remain open. Local AFS documents can be opened
+POST, password inputs, multiple-selection lists, text areas, external form
+ownership and other HTML form features remain open. Local AFS documents can be opened
 with a query string. The file reader ignores that query when selecting the
 file. Images, scripting and a full
 HTML tree-construction algorithm remain open.
@@ -131,7 +137,8 @@ needed for stable IPv6 address derivation. It does not grant general AFS access.
 ## Verification
 
 `make html-test` checks parsing, entities, styling, layout, links, limits and
-URL resolution, including radio grouping, required validation and GET encoding.
+URL resolution, including radio grouping, required validation, select keyboard
+navigation and GET encoding.
 `make browser-qemu-test` builds a desktop volume with test
 documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6

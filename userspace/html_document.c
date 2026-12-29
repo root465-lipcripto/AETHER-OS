@@ -33,7 +33,8 @@ static enum aether_html_tag tag_name(const uint8_t *s, size_t n) {
         {"pre",AETHER_HTML_PRE},{"b",AETHER_HTML_B},{"strong",AETHER_HTML_STRONG},
         {"i",AETHER_HTML_I},{"em",AETHER_HTML_EM},{"meta",AETHER_HTML_META},
         {"link",AETHER_HTML_LINK},{"img",AETHER_HTML_IMG},
-        {"form",AETHER_HTML_FORM},{"input",AETHER_HTML_INPUT},{"button",AETHER_HTML_BUTTON}
+        {"form",AETHER_HTML_FORM},{"input",AETHER_HTML_INPUT},{"button",AETHER_HTML_BUTTON},
+        {"select",AETHER_HTML_SELECT},{"option",AETHER_HTML_OPTION}
     };
     for (size_t i = 0; i < sizeof(tags)/sizeof(tags[0]); ++i)
         if (equal(s, n, tags[i].name)) return tags[i].tag;
@@ -188,6 +189,7 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"disabled")) node->form_flags |= AETHER_HTML_ATTR_DISABLED;
         else if (equal(s+start,name_len,"checked")) node->form_flags |= AETHER_HTML_ATTR_CHECKED;
         else if (equal(s+start,name_len,"required")) node->form_flags |= AETHER_HTML_ATTR_REQUIRED;
+        else if (equal(s+start,name_len,"selected")) node->form_flags |= AETHER_HTML_ATTR_SELECTED;
         else if (equal(s+start,name_len,"reversed") && node->tag == AETHER_HTML_OL)
             node->list_reversed = true;
         else if (equal(s+start,name_len,"start") && node->tag == AETHER_HTML_OL) {
@@ -259,7 +261,8 @@ enum aether_html_result aether_html_parse(struct aether_html_document *d,
         }
         if ((tag == AETHER_HTML_BODY && d->nodes[current].tag == AETHER_HTML_HEAD) ||
             (tag == AETHER_HTML_P && d->nodes[current].tag == AETHER_HTML_P) ||
-            (tag == AETHER_HTML_LI && d->nodes[current].tag == AETHER_HTML_LI)) {
+            (tag == AETHER_HTML_LI && d->nodes[current].tag == AETHER_HTML_LI) ||
+            (tag == AETHER_HTML_OPTION && d->nodes[current].tag == AETHER_HTML_OPTION)) {
             current=d->nodes[current].parent; --depth;
         }
         if (depth >= AETHER_HTML_DEPTH_MAX) return AETHER_HTML_LIMIT;

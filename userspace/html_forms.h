@@ -6,12 +6,13 @@
 #define AETHER_HTML_VALUE_MAX 128u
 enum aether_control_kind {
     AETHER_CONTROL_TEXT, AETHER_CONTROL_CHECKBOX, AETHER_CONTROL_SUBMIT,
-    AETHER_CONTROL_HIDDEN, AETHER_CONTROL_RADIO
+    AETHER_CONTROL_HIDDEN, AETHER_CONTROL_RADIO, AETHER_CONTROL_SELECT
 };
 struct aether_html_control {
     uint16_t node, form;
     uint8_t kind, flags;
     bool checked;
+    uint16_t selected_option;
     unsigned length, cursor;
     char value[AETHER_HTML_VALUE_MAX];
 };
@@ -27,6 +28,8 @@ const struct aether_html_control *aether_html_control_const(const struct aether_
 uint16_t aether_html_forms_next(struct aether_html_forms *forms);
 bool aether_html_forms_edit(struct aether_html_forms *forms, uint32_t key);
 bool aether_html_forms_radio(const struct aether_html_document *doc,
+    struct aether_html_forms *forms, uint16_t node, int direction);
+bool aether_html_forms_select(const struct aether_html_document *doc,
     struct aether_html_forms *forms, uint16_t node, int direction);
 /* Encodes successful controls and validates required fields. Only GET is supported. */
 bool aether_html_forms_query(const struct aether_html_document *doc, const struct aether_html_forms *forms,
