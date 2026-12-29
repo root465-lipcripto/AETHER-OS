@@ -115,6 +115,9 @@ title-bar close, and the editor’s unsaved-change confirmation in OVMF.
 The system-disk test also runs through BIOS/VBE. The system-disk variant also exercises BIOS/VBE.
 `make uefi-compositor-service-test` exercises window composition,
 focus, input, application behavior and saved settings across reboot.
+The test verifies framebuffer pixels directly and removes its temporary PPM
+captures after success. Set `AETHER_USER_COMPOSITOR_CAPTURE` to a directory to
+retain the main and restarted desktop frames as PPM files.
 `make desktop-art-qemu-test` checks imported transparent animated art.
 The system disk test scripts also support BIOS/VBE.
 

@@ -1546,6 +1546,20 @@ repeated multiple-selection parameters, passed the independent HTTP and HTTPS
 peer tests. These are QEMU/KVM results; bare-metal boot, physical storage and
 peripheral behavior remain unverified.
 
+## 2026-12-29 — Compositor test permissions and capture retention
+
+The UEFI compositor test's unprivileged `start settings` case now expects the
+storage-capacity denial marker: Settings checks the dedicated AFS-space right
+before reading its configuration file. `make uefi-compositor-service-test`
+passed both without capture output and with `AETHER_USER_COMPOSITOR_CAPTURE`
+set, exporting the main and restarted desktop frames on request. Successful
+runs now remove their temporary AEX build directory, disk image, variable copy,
+serial log, and PPM frames; failed runs keep diagnostic artifacts. The cleanup
+removed 58 accumulated generated PPMs and stale UUID-named compositor outputs,
+recovering about 183 MiB on the Datos filesystem. Published PNG evidence under
+`docs/assets/` was retained. This changes test-artifact retention only; desktop
+runtime behavior is unchanged.
+
 ## 2026-12-29 — GPT system-disk boot and desktop interaction
 
 Using the existing `build/AETHER-system.raw` as a read-only source with QEMU

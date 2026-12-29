@@ -204,7 +204,7 @@ def main() -> int:
     image = BUILD / f"user-compositor-{suffix}.raw"
     vars_copy = BUILD / f"user-compositor-{suffix}.vars.fd"
     log = BUILD / f"user-compositor-{suffix}.serial.log"
-    screenshot = BUILD / f"user-compositor-{suffix}.ppm"
+    screenshot = output_dir / "user-compositor.ppm"
     serial_path = BUILD / f"uc-{suffix[:8]}.s"
     qmp_path = BUILD / f"uc-{suffix[:8]}.q"
 
@@ -679,7 +679,7 @@ def main() -> int:
             wait_serial(b"xabc", 10, 2)
 
             serial.sendall(b"start settings\n")
-            wait_serial(b"AETHER SETTINGS ACCESS FAILED", 10)
+            wait_serial(b"AETHER SETTINGS STORAGE FAILED", 10)
             serial.sendall(b"wait 2\n")
             wait_serial(b"wait failed", 8, 2)
             serial.sendall(b"settings\n")
@@ -739,9 +739,20 @@ def main() -> int:
                 path.unlink()
             except FileNotFoundError:
                 pass
-    verify_desktop_restart(qemu_command, serial_path, qmp_path,
-                           BUILD / f"desktop-restart-{suffix}.ppm")
-    print(f"UEFI user compositor service passed; screenshot: {screenshot}")
+    restart_screenshot = output_dir / "desktop-restart.ppm"
+    verify_desktop_restart(qemu_command, serial_path, qmp_path, restart_screenshot)
+    capture_dir = os.environ.get("AETHER_USER_COMPOSITOR_CAPTURE")
+    if capture_dir:
+        destination = Path(capture_dir)
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(screenshot, destination / "user-compositor.ppm")
+        shutil.copyfile(restart_screenshot, destination / "desktop-restart.ppm")
+        print(f"UEFI user compositor service passed; screenshots saved in {destination}")
+    else:
+        print("UEFI user compositor service passed; framebuffer checks completed")
+    for path in (image, vars_copy, log):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(output_dir)
     return 0
 
 
