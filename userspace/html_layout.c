@@ -289,7 +289,10 @@ static bool control(struct flow *f, const struct aether_html_document *d,
         }
     } else if (c->kind==AETHER_CONTROL_SELECT) {
         size_t at=0;
-        for (unsigned i=0; i<width-2u; ++i) {
+        bool multiple=(c->flags&AETHER_HTML_ATTR_MULTIPLE)!=0;
+        if (multiple && width>2u && !glyph(f,c->checked ? '+' : '-',st,0)) return false;
+        unsigned text_width=width-(multiple ? 3u : 2u);
+        for (unsigned i=0; i<text_width; ++i) {
             uint32_t cp=' ';
             if (at<c->length) {
                 size_t used;

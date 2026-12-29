@@ -70,6 +70,8 @@ device.
   form from a text field or submit button. Escape leaves the focused control.
 - Use the arrow keys in a single-selection list to choose an option; disabled
   options are skipped.
+- In a multiple-selection list, use arrows to move the active option and Space
+  to toggle it. The leading `+` or `-` shows whether that option is selected.
 - `q` closes the browser when no form control is focused.
 
 HTTP supports hostnames resolved through the system's advertised IPv6 DNS
@@ -97,11 +99,15 @@ per-item `value` attributes; invalid or out-of-range values are ignored.
 The `reversed` attribute and ordered-list `type` values `1`, `a`, `A`, `i` and
 `I` are supported. Roman markers are used for ordinals 1 through 3999;
 unsupported ordinals fall back to decimal. Forms support text and search
-inputs, checkboxes, radio groups, single-selection lists, hidden inputs and
+inputs, checkboxes, radio groups, single- and multiple-selection lists, hidden inputs and
 submit buttons. A list uses the first enabled option unless an option has
 `selected`; arrow keys wrap across enabled options. Option values come from
 `value` when present or collapsed option text otherwise. GET submissions
-include only the selected option and omit a disabled selection.
+include only the selected option and omit a disabled selection. In a `multiple`
+list, arrow keys move the active option and Space toggles that option; each
+selected value is sent as a repeated name/value pair in option order. Disabled
+options cannot be selected. A required multiple list needs at least one
+selected nonempty value.
 Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and
 the selected value is the only radio value sent. GET submissions encode names
@@ -110,7 +116,7 @@ validate required text fields and checkboxes. A form may contain up to 32
 supported controls per document. Individual values are limited to 127 bytes
 and the resulting address must fit the browser URL limit.
 
-POST, password inputs, multiple-selection lists, text areas, external form
+POST, password inputs, text areas, external form
 ownership and other HTML form features remain open. Local AFS documents can be opened
 with a query string. The file reader ignores that query when selecting the
 file. Images, scripting and a full
@@ -143,12 +149,13 @@ navigation and GET encoding.
 documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6
 DNS peer, submits a GET form to an independent HTTP peer and verifies the
-request query including the selected radio value, checks framebuffer colors,
-resizes the window and closes the browser. Physical AMD hardware remains
-unverified.
+request query including the selected radio and both values from the multiple
+list as repeated ordered parameters, checks framebuffer colors, resizes the
+window and closes the browser. Physical AMD hardware remains unverified.
 
 `make https-browser-qemu-test` repeats the graphical flow with a live TLS
-peer and a temporary, explicitly provisioned test CA. Both QEMU browser tests
+peer and a temporary, explicitly provisioned test CA. It also verifies the
+repeated multiple-list parameters in the encrypted request. Both QEMU browser tests
 default to `EPYC-v4` so the guest exposes RDRAND for system-generated DNS IDs,
 ports and TLS nonces. Set `AETHER_QEMU_CPU` to override the model; a model with
 no random instruction makes DNS and HTTPS fail with a visible entropy error.

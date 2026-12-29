@@ -7,6 +7,14 @@ static bool equal(const char *s, const char *word) {
     return !s[i] && !word[i];
 }
 static unsigned length(const char *s) { unsigned n=0; while (s[n]) ++n; return n; }
+static bool option_is_selected(const struct aether_html_forms *f, uint16_t node) {
+    return (f->option_selected[node>>3] & (uint8_t)(1u<<(node&7u))) != 0;
+}
+static void option_set_selected(struct aether_html_forms *f, uint16_t node, bool selected) {
+    uint8_t mask=(uint8_t)(1u<<(node&7u));
+    if (selected) f->option_selected[node>>3] |= mask;
+    else f->option_selected[node>>3] &= (uint8_t)~mask;
+}
 static bool same_name(const char *a, const char *b) {
     unsigned i=0;
     while (a[i] && b[i] && a[i]==b[i]) ++i;
@@ -81,6 +89,7 @@ struct aether_html_control *aether_html_control(struct aether_html_forms *f, uin
 bool aether_html_forms_init(const struct aether_html_document *d, struct aether_html_forms *f) {
     if (!d || !f) return false;
     f->count=0; f->focused=0;
+    for (unsigned i=0; i<sizeof(f->option_selected); ++i) f->option_selected[i]=0;
     for (uint16_t i=1; i<d->node_count; ++i) {
         const struct aether_html_node *n=&d->nodes[i];
         if (n->tag!=AETHER_HTML_INPUT && n->tag!=AETHER_HTML_BUTTON &&
@@ -111,14 +120,26 @@ bool aether_html_forms_init(const struct aether_html_document *d, struct aether_
         for (unsigned j=0; j<=size; ++j) c->value[j]=value[j];
         c->length=c->cursor=size;
         if (kind==AETHER_CONTROL_SELECT) {
+            bool multiple=(n->form_flags&AETHER_HTML_ATTR_MULTIPLE)!=0;
             uint16_t first=0, selected=0;
             for (uint16_t option=n->first; option; option=d->nodes[option].next) {
                 if (d->nodes[option].tag!=AETHER_HTML_OPTION) continue;
                 if (!first && !(d->nodes[option].form_flags&AETHER_HTML_ATTR_DISABLED)) first=option;
-                if (d->nodes[option].form_flags&AETHER_HTML_ATTR_SELECTED) selected=option;
+                if ((d->nodes[option].form_flags&AETHER_HTML_ATTR_SELECTED) &&
+                    !(d->nodes[option].form_flags&AETHER_HTML_ATTR_DISABLED)) {
+                    if (!selected) selected=option;
+                    if (multiple) option_set_selected(f,option,true);
+                }
             }
-            if (selected || first) {
-                if (!select_option_value(d,c,selected ? selected : first)) return false;
+            if (!multiple && !selected) selected=first;
+            if (multiple) {
+                c->selected_option=selected;
+                c->active_option=selected ? selected : first;
+                c->checked=c->active_option && option_is_selected(f,c->active_option);
+                if (c->active_option && !select_option_value(d,c,c->active_option)) return false;
+            } else if (selected) {
+                if (!select_option_value(d,c,selected)) return false;
+                c->active_option=selected;
             }
         }
         if (kind==AETHER_CONTROL_RADIO && c->checked && *aether_html_string(d,n->name))
@@ -212,7 +233,7 @@ bool aether_html_forms_select(const struct aether_html_document *d,
         last=option;
     }
     if (!first) return false;
-    uint16_t candidate=c->selected_option;
+    uint16_t candidate=c->active_option ? c->active_option : c->selected_option;
     for (unsigned step=0; step<d->node_count; ++step) {
         if (direction>0) {
             if (!candidate) candidate=first;
@@ -229,10 +250,30 @@ bool aether_html_forms_select(const struct aether_html_document *d,
                 if (d->nodes[option].tag==AETHER_HTML_OPTION) previous=option;
             candidate=previous ? previous : last;
         }
-        if (!(d->nodes[candidate].form_flags&AETHER_HTML_ATTR_DISABLED))
+        if (!(d->nodes[candidate].form_flags&AETHER_HTML_ATTR_DISABLED)) {
+            c->active_option=candidate;
+            c->checked=option_is_selected(f,candidate);
             return select_option_value(d,c,candidate);
+        }
     }
     return false;
+}
+bool aether_html_forms_toggle_option(const struct aether_html_document *d,
+    struct aether_html_forms *f, uint16_t node) {
+    struct aether_html_control *c=f ? aether_html_control(f,node) : 0;
+    if (!d || !c || c->kind!=AETHER_CONTROL_SELECT ||
+        !(c->flags&AETHER_HTML_ATTR_MULTIPLE) || !c->active_option ||
+        (c->flags&AETHER_HTML_ATTR_DISABLED) ||
+        (d->nodes[c->active_option].form_flags&AETHER_HTML_ATTR_DISABLED)) return false;
+    bool selected=!option_is_selected(f,c->active_option);
+    option_set_selected(f,c->active_option,selected);
+    c->checked=selected;
+    c->selected_option=0;
+    for (uint16_t option=d->nodes[node].first; option; option=d->nodes[option].next)
+        if (d->nodes[option].tag==AETHER_HTML_OPTION && option_is_selected(f,option)) {
+            c->selected_option=option; break;
+        }
+    return true;
 }
 static bool put(char *out, size_t cap, size_t *at, char c) {
     if (*at+1u>=cap) return false;
@@ -265,7 +306,18 @@ bool aether_html_forms_query(const struct aether_html_document *d, const struct 
         if ((c->flags&AETHER_HTML_ATTR_REQUIRED) &&
             ((c->kind==AETHER_CONTROL_TEXT && !c->length) ||
              (c->kind==AETHER_CONTROL_CHECKBOX && !c->checked) ||
-             (c->kind==AETHER_CONTROL_SELECT && (!c->selected_option || !c->length)))) return false;
+             (c->kind==AETHER_CONTROL_SELECT &&
+              (!(c->flags&AETHER_HTML_ATTR_MULTIPLE) && (!c->selected_option || !c->length))))) return false;
+        if (c->kind==AETHER_CONTROL_SELECT && (c->flags&AETHER_HTML_ATTR_REQUIRED) &&
+            (c->flags&AETHER_HTML_ATTR_MULTIPLE)) {
+            bool selected=false;
+            for (uint16_t option=d->nodes[c->node].first; option; option=d->nodes[option].next) {
+                if (d->nodes[option].tag!=AETHER_HTML_OPTION || !option_is_selected(f,option)) continue;
+                struct aether_html_control value=*c;
+                if (select_option_value(d,&value,option) && value.length) selected=true;
+            }
+            if (!selected) return false;
+        }
         if (c->kind==AETHER_CONTROL_RADIO && (c->flags&AETHER_HTML_ATTR_REQUIRED)) {
             bool selected=false;
             for (unsigned j=0; j<f->count; ++j)
@@ -275,9 +327,20 @@ bool aether_html_forms_query(const struct aether_html_document *d, const struct 
         const char *name=aether_html_string(d,d->nodes[c->node].name);
         if (!*name || (c->kind==AETHER_CONTROL_CHECKBOX && !c->checked) ||
             (c->kind==AETHER_CONTROL_RADIO && !c->checked) ||
-            (c->kind==AETHER_CONTROL_SELECT &&
+            (c->kind==AETHER_CONTROL_SELECT && !(c->flags&AETHER_HTML_ATTR_MULTIPLE) &&
              (!c->selected_option || (d->nodes[c->selected_option].form_flags&AETHER_HTML_ATTR_DISABLED))) ||
             (c->kind==AETHER_CONTROL_SUBMIT && c->node!=submitter)) continue;
+        if (c->kind==AETHER_CONTROL_SELECT && (c->flags&AETHER_HTML_ATTR_MULTIPLE)) {
+            for (uint16_t option=d->nodes[c->node].first; option; option=d->nodes[option].next) {
+                if (d->nodes[option].tag!=AETHER_HTML_OPTION || !option_is_selected(f,option) ||
+                    (d->nodes[option].form_flags&AETHER_HTML_ATTR_DISABLED)) continue;
+                struct aether_html_control value=*c;
+                if (!select_option_value(d,&value,option) ||
+                    (at && !put(out,cap,&at,'&')) || !encode(out,cap,&at,name) ||
+                    !put(out,cap,&at,'=') || !encode(out,cap,&at,value.value)) return false;
+            }
+            continue;
+        }
         if ((at && !put(out,cap,&at,'&')) || !encode(out,cap,&at,name) ||
             !put(out,cap,&at,'=') || !encode(out,cap,&at,c->value)) return false;
     }

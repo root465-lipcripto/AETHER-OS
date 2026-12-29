@@ -47,6 +47,29 @@ int main(void) {
         }
     }
     assert(found);
+    const char multiple_html[]="<form><select name='topic' multiple required>"
+        "<option value='one' selected>One</option><option disabled value='skip'>Skip</option>"
+        "<option value='two words'>Two words</option><option>Three</option></select>"
+        "<button name='go' value='1'>Go</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)multiple_html,strlen(multiple_html))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==2);
+    uint16_t topics=forms.controls[0].node; go=forms.controls[1].node;
+    assert(forms.controls[0].flags&AETHER_HTML_ATTR_MULTIPLE);
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"topic=one&go=1"));
+    assert(aether_html_forms_select(&doc,&forms,topics,1));
+    assert(!strcmp(forms.controls[0].value,"two words"));
+    assert(aether_html_forms_toggle_option(&doc,&forms,topics));
+    assert(aether_html_forms_select(&doc,&forms,topics,1));
+    assert(aether_html_forms_toggle_option(&doc,&forms,topics));
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"topic=one&topic=two+words&topic=Three&go=1"));
+    assert(aether_html_forms_toggle_option(&doc,&forms,topics));
+    assert(aether_html_forms_select(&doc,&forms,topics,-1));
+    assert(aether_html_forms_toggle_option(&doc,&forms,topics));
+    assert(aether_html_forms_select(&doc,&forms,topics,-1));
+    assert(aether_html_forms_toggle_option(&doc,&forms,topics));
+    assert(!aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
     const char radios[]="<form><input type='radio' name='mode' value='slow' required>"
         "<input type='radio' name='mode' value='fast' checked>"
         "<input type='radio' name='other' checked><button name='go' value='1'>Go</button></form>";

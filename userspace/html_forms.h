@@ -12,12 +12,13 @@ struct aether_html_control {
     uint16_t node, form;
     uint8_t kind, flags;
     bool checked;
-    uint16_t selected_option;
+    uint16_t selected_option, active_option;
     unsigned length, cursor;
     char value[AETHER_HTML_VALUE_MAX];
 };
 struct aether_html_forms {
     struct aether_html_control controls[AETHER_HTML_CONTROLS_MAX];
+    uint8_t option_selected[(AETHER_HTML_NODES_MAX+7u)/8u];
     unsigned count;
     uint16_t focused;
 };
@@ -31,6 +32,8 @@ bool aether_html_forms_radio(const struct aether_html_document *doc,
     struct aether_html_forms *forms, uint16_t node, int direction);
 bool aether_html_forms_select(const struct aether_html_document *doc,
     struct aether_html_forms *forms, uint16_t node, int direction);
+bool aether_html_forms_toggle_option(const struct aether_html_document *doc,
+    struct aether_html_forms *forms, uint16_t node);
 /* Encodes successful controls and validates required fields. Only GET is supported. */
 bool aether_html_forms_query(const struct aether_html_document *doc, const struct aether_html_forms *forms,
     uint16_t submitter, char *out, size_t capacity, uint16_t *form);

@@ -64,6 +64,7 @@ struct aether_html_document {
 #define AETHER_HTML_ATTR_REQUIRED 4u
 #define AETHER_HTML_ATTR_VALUE_PRESENT 8u
 #define AETHER_HTML_ATTR_SELECTED 16u
+#define AETHER_HTML_ATTR_MULTIPLE 32u
 struct aether_html_glyph {
     uint32_t codepoint;
     uint16_t x, y, link, control;

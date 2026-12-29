@@ -43,6 +43,8 @@ def main():
             "<form action='about.html' method='get'><input name='q' required>"
             "<input type='checkbox' name='all'>"
             "<select name='theme'><option value='plain'>Plain</option><option value='deep'>Deep</option></select>"
+            "<select name='topic' multiple><option value='one'>One</option>"
+            "<option value='two'>Two</option><option value='three'>Three</option></select>"
             "<input type='radio' name='mode' value='safe' checked>"
             "<input type='radio' name='mode' value='fast'><button>Search</button></form>")
         scheme="https" if args.https else "http"
@@ -52,6 +54,8 @@ def main():
             f"<form action='{scheme}://example.test:8080/redirect' method='get'>"
             "<input name='q' required><input type='checkbox' name='all'>"
             "<select name='theme'><option value='plain'>Plain</option><option value='deep'>Deep</option></select>"
+            "<select name='topic' multiple><option value='one'>One</option>"
+            "<option value='two'>Two</option><option value='three'>Three</option></select>"
             "<input type='radio' name='mode' value='safe' checked>"
             "<input type='radio' name='mode' value='fast'>"
             "<button>Search</button></form>")
@@ -169,9 +173,9 @@ def main():
                             def send_key(name):
                                 action("send-key",{"keys":[{"type":"qcode","data":name}],"hold-time":80})
                                 time.sleep(.3)
-                            # Edit text, toggle a checkbox, use a radio arrow key, submit GET.
+                            # Edit text, toggle checkbox and multiple options, then submit GET.
                             for name in ("tab","a","spc","b","tab","spc","tab","right",
-                                         "tab","right","tab","ret"):
+                                         "tab","right","spc","right","spc","tab","right","tab","ret"):
                                 send_key(name)
                             deadline=time.monotonic()+20
                             while not color_present((20,160,60)):
@@ -205,7 +209,7 @@ def main():
                             time.sleep(1.2)  # Complete DAD before the browser starts its DNS lookup.
                             move(0,18)
                             for name in ("tab","a","spc","b","tab","spc","tab","right",
-                                         "tab","right","tab","ret"):
+                                         "tab","right","spc","right","spc","tab","right","tab","ret"):
                                 send_key(name)
                             try:
                                 serve_dns(connection)
@@ -397,7 +401,7 @@ def serve_http(connection):
         require(offset<=len(request),"out of order request")
         request.extend(data[min(len(data),len(request)-offset):])
         send(port,remote+1,client+len(request),0x10)
-    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP redirect request")
+    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP redirect request")
     response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
     send(port,remote+1,client+len(request),0x18,response)
     while True:
@@ -476,7 +480,7 @@ def serve_https(connection,cert,key,redirected=False):
                                           "<p style='color:#01a654'>BOTTOM SCROLL MARKER</p>").encode()
                                     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
                                 else:
-                                    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
+                                    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
                                             "HTTPS redirect request")
                                     response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
                                 tls.write(response)
