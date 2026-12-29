@@ -404,8 +404,12 @@ AFS scripts with comments, line-length checks and four-level nesting. Scripts
 run in the same working directory and variable table as the terminal. They stop
 and report an error if a command leaves a child or pipeline active. Host tests
 cover variable bounds and malformed references; the desktop QEMU test exercises
-variable expansion and a script from the development volume. Pipeline-variable
-expansion and control flow remain open.
+variable expansion and a script from the development volume. Pipeline stage
+arguments and input/output redirection paths now expand session variables within
+their parsed words; expanded values cannot introduce new pipeline operators.
+Host tests cover missing names, embedded operator characters and size limits.
+The BIOS desktop test exercises variable-based append redirection and a variable
+input path through a running pipeline. Script control flow remains open.
 
 ## 2026-12-29 — Window terminal caret blink
 

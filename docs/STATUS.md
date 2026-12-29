@@ -1106,3 +1106,16 @@ remains unverified. On 2026-12-29, the local rerun passed the BIOS setup
 path and both host test targets (`make xhci-test keyboard-hid-test`). UEFI
 setup was not re-run because this environment has no OVMF CODE or VARS firmware
 files installed. This does not change the earlier BIOS/UEFI results above.
+
+## 2026-12-29 — Pipeline variable expansion
+
+Terminal session variables are now expanded in parsed pipeline stage arguments
+and input/output redirection paths. Expansion happens after parsing, so values
+containing `|`, `<`, or `>` remain within one argument and cannot add operators.
+The host tests cover plain and braced references, unset names, embedded
+operators, and aggregate output bounds. The desktop image was rebuilt into the
+GPT system disk and `scripts/test-desktop-image-qemu.py --system-disk --bios`
+passed through the interactive terminal sequence, including `>> $destination`
+and `cat $destination | run stream $operation`. The test exercises the actual
+BIOS system-disk path in QEMU; UEFI was not tested in this environment because
+OVMF firmware files are absent.

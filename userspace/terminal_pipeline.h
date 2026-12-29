@@ -2,6 +2,7 @@
 #define AETHER_TERMINAL_PIPELINE_H
 
 #include "include/aether.h"
+#include "terminal_env.h"
 
 #define TERMINAL_STAGE_MAX 4u
 #define TERMINAL_STAGE_WORDS (AETHER_TASK_ARGS_MAX + 2u)
@@ -21,5 +22,8 @@ struct terminal_plan {
 };
 
 bool terminal_pipeline_parse(const char *line, struct terminal_plan *plan);
+bool terminal_pipeline_expand(const struct terminal_plan *source,
+                             const struct terminal_env *environment,
+                             struct terminal_plan *expanded);
 
 #endif

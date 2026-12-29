@@ -76,3 +76,46 @@ bool terminal_pipeline_parse(const char *line, struct terminal_plan *plan) {
     }
     return redirect == END && plan->stages[plan->count-1].count != 0;
 }
+
+static bool append_expanded_word(const struct terminal_env *environment,
+                                 struct terminal_plan *plan, size_t *used,
+                                 const char *source, char **destination) {
+    char value[TERMINAL_EXPANDED_MAX + 1u];
+    size_t length = 0;
+    if (!terminal_env_expand(environment, source, value)) return false;
+    while (value[length]) ++length;
+    if (length + 1u > sizeof(plan->storage) - *used) return false;
+    *destination = plan->storage + *used;
+    for (size_t i = 0; i < length; ++i) plan->storage[(*used)++] = value[i];
+    plan->storage[(*used)++] = 0;
+    return true;
+}
+
+bool terminal_pipeline_expand(const struct terminal_plan *source,
+                              const struct terminal_env *environment,
+                              struct terminal_plan *expanded) {
+    if (!source || !environment || !expanded || source == expanded ||
+        source->count == 0 || source->count > TERMINAL_STAGE_MAX) return false;
+    expanded->count = source->count;
+    expanded->append = source->append;
+    expanded->has_operators = source->has_operators;
+    expanded->input_path = expanded->output_path = 0;
+    size_t used = 0;
+    for (unsigned stage = 0; stage < source->count; ++stage) {
+        expanded->stages[stage].count = source->stages[stage].count;
+        if (!source->stages[stage].count ||
+            source->stages[stage].count > TERMINAL_STAGE_WORDS) return false;
+        for (unsigned word = 0; word < source->stages[stage].count; ++word)
+            if (!append_expanded_word(environment, expanded, &used,
+                                      source->stages[stage].words[word],
+                                      &expanded->stages[stage].words[word]))
+                return false;
+    }
+    if (source->input_path &&
+        !append_expanded_word(environment, expanded, &used, source->input_path,
+                              &expanded->input_path)) return false;
+    if (source->output_path &&
+        !append_expanded_word(environment, expanded, &used, source->output_path,
+                              &expanded->output_path)) return false;
+    return true;
+}

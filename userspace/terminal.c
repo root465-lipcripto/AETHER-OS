@@ -259,7 +259,11 @@ static void execute(void) {
         struct terminal_plan plan;
         if (!terminal_pipeline_parse(input, &plan)) { output("Invalid pipeline syntax.\n"); return; }
         if (plan.has_operators) {
-            const char *error = terminal_job_start(&plan, cwd);
+            struct terminal_plan expanded;
+            if (!terminal_pipeline_expand(&plan, &environment, &expanded)) {
+                output("Invalid or oversized variable expansion.\n"); return;
+            }
+            const char *error = terminal_job_start(&expanded, cwd);
             if (error) { output(error); put('\n'); }
             return;
         }
