@@ -24,7 +24,7 @@ def main() -> None:
         raise SystemExit("AETHER_XHCI_MOUSE_SPEED must be high or full")
     speed_id = 3 if speed == "high" else 1
     expected_interval = 7 if speed == "high" else 10
-    usb_version = ",usb_version=1" if speed == "full" else ""
+    usb_version = 2 if speed == "high" else 1
     image = ROOT / "build/AETHER-system.raw"
     if not image.is_file():
         raise SystemExit("missing GPT system disk; run make system-disk first")
@@ -37,7 +37,7 @@ def main() -> None:
                    "-serial", f"file:{serial_path}", "-qmp",
                    f"unix:{qmp_path},server=on,wait=off", "-no-reboot", "-no-shutdown",
                    "-device", "qemu-xhci,id=xhci", "-device",
-                   f"usb-mouse,id=hidmouse,bus=xhci.0{usb_version}", "-drive",
+                   f"usb-mouse,id=hidmouse,bus=xhci.0,usb_version={usb_version}", "-drive",
                    f"if=none,id=system,format=raw,snapshot=on,file={image}",
                    "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
         if firmware == "UEFI":
@@ -116,7 +116,10 @@ def main() -> None:
                 hid = re.search(
                     rb"AETHER XHCI BOOT HID interface=\d+ protocol=2 endpoint=81 "
                     rb"max-packet=4 interval=(\d+) configuration=\d+", output)
-                if not hid or int(hid.group(1)) != expected_interval:
+                interval = int(hid.group(1)) if hid else 0
+                maximum_interval = 255 if speed == "full" else 16
+                if not hid or int(hid.group(1)) != expected_interval or \
+                        not 1 <= interval <= maximum_interval:
                     raise AssertionError(f"unexpected {speed}-speed HID interval: "
                                          f"{bytes(output[-1800:])!r}")
                 wait_serial(b"AETHER XHCI HID polling active ep-state=")

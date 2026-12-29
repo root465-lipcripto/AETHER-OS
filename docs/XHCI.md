@@ -98,8 +98,8 @@ remain unsupported.
   speed interrupt intervals are translated from 1 ms units to the xHCI
   power-of-two microframe field; high-/SuperSpeed intervals 1 through 16 map
   directly to exponents 0 through 15. Runtime reports are verified for
-  full-speed and high-speed mouse devices; low-speed and SuperSpeed devices
-  still need QEMU coverage.
+  full-speed keyboard and mouse devices and a high-speed mouse; low-speed and
+  SuperSpeed devices still need QEMU coverage.
 - USB keyboard and mouse delivery, including hotplug, is verified in QEMU only.
   Physical AMD USB controllers, full-speed devices, and alternate HID
   protocols remain untested.
@@ -134,9 +134,13 @@ keyboard and mouse tests passed in BIOS QEMU;
 `make xhci-full-speed-mouse-qemu-test` and
 `make xhci-full-speed-mouse-uefi-qemu-test` additionally bind a USB 1.1
 full-speed mouse, check speed ID 1 and descriptor `bInterval=10`, and verify a
-relative-motion/button report reaches the input queue. Host tests check the
-xHCI interval encoding at full-speed boundaries, low-speed maximum interval,
-high-/SuperSpeed bounds, and invalid inputs.
+relative-motion/button report reaches the input queue. The BIOS
+`make xhci-full-speed-keyboard-qemu-test` target checks a full-speed boot
+keyboard and keydown/keyup reports. Host tests check the xHCI interval encoding
+at full-speed boundaries, low-speed maximum interval, high-/SuperSpeed bounds,
+and invalid inputs. The local QEMU 11.1.3 HID models accept USB 1.1 (`usb_version=1`)
+as full-speed and reject `usb_version=3`, so they cannot provide SuperSpeed HID
+input evidence; the suite currently has no low-speed device case.
 `make xhci-multi-qemu-test` attaches both devices at once, requires separate
 boot-HID endpoints and distinct slots, then verifies keyboard and mouse input
 through their respective queues. The multi-device test passes in BIOS and UEFI

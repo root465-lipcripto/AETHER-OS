@@ -89,7 +89,10 @@ for values 1 through 16. The host test covers full-speed intervals 1 and 10,
 low-speed interval 255, high-/SuperSpeed boundaries, and invalid values. A QEMU USB
 1.1 full-speed mouse reports speed ID 1 and `bInterval=10`, then delivers
 relative motion and a left-button event with i8042 disabled under both BIOS
-and UEFI. Low-speed and SuperSpeed device input and physical AMD controllers
+and UEFI. A full-speed boot keyboard also delivered keydown and keyup reports
+in BIOS QEMU. The local QEMU 11.1.3 HID models accept USB 1.1 as full-speed and
+reject `usb_version=3`, so the SuperSpeed HID report path cannot be exercised
+with these built-in models. Low-speed devices and physical AMD controllers
 remain unverified.
 
 ## Goal

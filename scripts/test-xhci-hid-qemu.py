@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -14,6 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 def main() -> None:
     qemu = os.environ.get("AETHER_QEMU", "qemu-system-x86_64")
     cpu = os.environ.get("AETHER_QEMU_CPU", "EPYC-v4")
+    speed = os.environ.get("AETHER_XHCI_KEYBOARD_SPEED", "high").lower()
+    if speed not in ("high", "full"):
+        raise SystemExit("AETHER_XHCI_KEYBOARD_SPEED must be high or full")
+    speed_id = 3 if speed == "high" else 1
+    usb_version = 2 if speed == "high" else 1
+    expected_interval = 7 if speed == "high" else 10
     image = ROOT / "build/AETHER-system.raw"
     if not image.is_file():
         raise SystemExit("missing GPT system disk; run make system-disk first")
@@ -24,7 +31,8 @@ def main() -> None:
                    "-m", "256M", "-display", "none", "-monitor", "none",
                    "-serial", f"file:{serial_path}", "-qmp",
                    f"unix:{qmp_path},server=on,wait=off", "-no-reboot", "-no-shutdown",
-                   "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,id=hidkbd,bus=xhci.0",
+                   "-device", "qemu-xhci,id=xhci", "-device",
+                   f"usb-kbd,id=hidkbd,bus=xhci.0,usb_version={usb_version}",
                    "-drive", f"if=none,id=system,format=raw,snapshot=on,file={image}",
                    "-device", "virtio-blk-pci,drive=system,disable-legacy=on,bootindex=1"]
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
@@ -86,6 +94,17 @@ def main() -> None:
                     action("input-send-event", {"events": [event]})
 
                 wait_serial(b"AETHER XHCI HID polling active ep-state=")
+                descriptor = re.search(
+                    rb"AETHER XHCI DEVICE DESCRIPTOR READ port=\d+ slot=\d+ "
+                    rb"speed=(\d+) bytes=(?:8|18) ep0-max-packet=\d+ vid=[0-9a-f]+ "
+                    rb"pid=[0-9a-f]+ hid-stage=4", output)
+                hid = re.search(
+                    rb"AETHER XHCI BOOT HID interface=\d+ protocol=1 endpoint=81 "
+                    rb"max-packet=8 interval=(\d+) configuration=\d+", output)
+                if not descriptor or int(descriptor.group(1)) != speed_id or \
+                        not hid or int(hid.group(1)) != expected_interval:
+                    raise AssertionError(f"USB keyboard did not enumerate at {speed} speed: "
+                                         f"{bytes(output[-1800:])!r}")
                 # Inject only after the keyboard is configured and its first
                 # interrupt-IN TRB is pending, as in QEMU's xHCI qtest.
                 key_event("a", True)
@@ -94,7 +113,7 @@ def main() -> None:
                 key_event("a", False)
                 wait_serial(b"AETHER XHCI HID transfer completion code=1 count=2",
                             timeout=5.0)
-                print("BIOS: xHCI USB keyboard delivered boot reports to the AETHER terminal "
+                print(f"BIOS: xHCI {speed}-speed USB keyboard delivered boot reports to the AETHER terminal "
                       "with i8042 disabled")
                 stream.close()
         finally:

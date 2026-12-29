@@ -546,6 +546,10 @@ system-disk-qemu-test: system-disk
 xhci-hid-qemu-test: system-disk
 	python3 scripts/test-xhci-hid-qemu.py
 
+.PHONY: xhci-full-speed-keyboard-qemu-test
+xhci-full-speed-keyboard-qemu-test: system-disk keyboard-hid-test
+	AETHER_XHCI_KEYBOARD_SPEED=full python3 scripts/test-xhci-hid-qemu.py
+
 .PHONY: xhci-mouse-qemu-test
 xhci-mouse-qemu-test: system-disk mouse-hid-test
 	python3 scripts/test-xhci-mouse-qemu.py
