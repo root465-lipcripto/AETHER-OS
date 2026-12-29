@@ -1102,4 +1102,7 @@ successful or short-packet completion. Boot-keyboard report translation is
 covered by `make keyboard-hid-test`, including modifiers, duplicate held keys
 and rollover reports. QMP key injection did not produce a verified Transfer
 Event, so USB report delivery is not claimed yet; physical AMD USB compatibility
-remains unverified.
+remains unverified. On 2026-12-29, the local rerun passed the BIOS setup
+path and both host test targets (`make xhci-test keyboard-hid-test`). UEFI
+setup was not re-run because this environment has no OVMF CODE or VARS firmware
+files installed. This does not change the earlier BIOS/UEFI results above.
