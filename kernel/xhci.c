@@ -577,8 +577,9 @@ static bool configure_boot_hid_endpoint(uint8_t slot_id, uint64_t input_address,
     slot[0] = (slot[0] & 0x07ffffffu) | ((uint32_t)(dci + 1u) << 27);
     control[1] = (1u << 0) | (1u << dci); /* A0 slot context, A{DCI}. */
     uint8_t interval = (uint8_t)(hid->interval - 1u);
-    endpoint[0] = ((uint32_t)interval << 16) | (3u << 1) | (7u << 3);
-    endpoint[1] = (uint32_t)hid->max_packet_size << 16;
+    endpoint[0] = (uint32_t)interval << 16;
+    endpoint[1] = (3u << 1) | (7u << 3) |
+                  ((uint32_t)hid->max_packet_size << 16);
     endpoint[2] = ring_address | 1u;
     endpoint[4] = hid->max_packet_size;
     __asm__ volatile("mfence" ::: "memory");
@@ -943,6 +944,26 @@ uint32_t aether_xhci_hid_completion_count(void) {
 
 uint8_t aether_xhci_hid_last_completion(void) {
     return controller.device.hid_last_completion;
+}
+
+uint8_t aether_xhci_hid_endpoint_state(void) {
+    if (!controller.ready || !controller.device.active ||
+        !controller.device.output_context) return 0xffu;
+    uint8_t endpoint_number = controller.device.hid.endpoint_address & 0x0fu;
+    uint8_t dci = (uint8_t)(endpoint_number * 2u + 1u);
+    volatile uint32_t *endpoint = (volatile uint32_t *)(uintptr_t)(
+        controller.device.output_context + (uint64_t)dci * controller.context_size);
+    return (uint8_t)(endpoint[0] & 7u);
+}
+
+uint64_t aether_xhci_hid_endpoint_dequeue(void) {
+    if (!controller.ready || !controller.device.active ||
+        !controller.device.output_context) return 0;
+    uint8_t endpoint_number = controller.device.hid.endpoint_address & 0x0fu;
+    uint8_t dci = (uint8_t)(endpoint_number * 2u + 1u);
+    volatile uint32_t *endpoint = (volatile uint32_t *)(uintptr_t)(
+        controller.device.output_context + (uint64_t)dci * controller.context_size);
+    return ((uint64_t)endpoint[3] << 32) | (endpoint[2] & ~UINT32_C(0x0f));
 }
 
 static uint32_t get32(const uint8_t *p, uint64_t offset) {

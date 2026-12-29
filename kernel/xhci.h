@@ -72,6 +72,8 @@ bool aether_xhci_poll_hid_report(uint8_t *report, uint16_t capacity,
                                  uint16_t *length, uint8_t *protocol);
 uint32_t aether_xhci_hid_completion_count(void);
 uint8_t aether_xhci_hid_last_completion(void);
+uint8_t aether_xhci_hid_endpoint_state(void);
+uint64_t aether_xhci_hid_endpoint_dequeue(void);
 bool aether_xhci_enable_slot(uint8_t *slot_id);
 bool aether_xhci_disable_slot(uint8_t slot_id);
 

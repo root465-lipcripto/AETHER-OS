@@ -1107,6 +1107,21 @@ path and both host test targets (`make xhci-test keyboard-hid-test`). UEFI
 setup was not re-run because this environment has no OVMF CODE or VARS firmware
 files installed. This does not change the earlier BIOS/UEFI results above.
 
+## 2026-12-29 — xHCI USB keyboard report delivery
+
+The HID endpoint context now places interval in DW0 and endpoint type, CErr,
+and maximum packet size in DW1. The previous layout let endpoint setup appear
+successful without a working interrupt-IN configuration. The driver retries
+leaves one interrupt-IN TD outstanding and re-arms it after completion.
+`make test` passed all host checks. `make xhci-hid-qemu-test` passed in BIOS
+QEMU with `pc,i8042=off`: QMP pressed and released `a`, xHCI completed both
+boot reports, and the kernel observed input through the existing keyboard
+queue. This is emulated keyboard evidence only.
+The existing `make xhci-qemu-test` passed its BIOS setup case but stopped
+before UEFI because `/usr/share/edk2/ovmf/OVMF_VARS.fd` is absent in this
+runtime. `make system-image-verify-test` passed. Physical AMD USB, USB mouse,
+and UEFI HID delivery remain unverified.
+
 ## 2026-12-29 — Pipeline variable expansion
 
 Terminal session variables are now expanded in parsed pipeline stage arguments

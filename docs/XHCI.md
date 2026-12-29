@@ -3,11 +3,11 @@
 AETHER initializes a PCI xHCI controller with bounded DMA rings, addresses one
 connected device, reads its Device and Configuration Descriptors through
 Endpoint 0, and identifies a boot keyboard or mouse interrupt-IN endpoint. For
-high-speed and SuperSpeed HID endpoints with a valid interval, it also configures
-the xHCI endpoint, sends `SET_CONFIGURATION`, and selects the HID boot protocol.
-When USB Legacy Support is advertised, the kernel requests the OS-owned
-semaphore and waits for BIOS ownership to clear. HID interrupt reports are not
-yet proven to complete and reach the input subsystem.
+high-speed and SuperSpeed HID endpoints with a valid interval, it configures
+the xHCI endpoint, sends `SET_CONFIGURATION`, and selects the HID boot
+protocol. BIOS QEMU now verifies keyboard report completion and delivery to the
+foreground input queue with the legacy i8042 controller disabled. Physical AMD
+USB controllers and USB mouse reports remain unverified.
 
 ## PCI discovery and MMIO bounds
 
@@ -69,20 +69,22 @@ driver keeps one transfer ring and report buffer, posts an interrupt-IN TRB,
 and re-arms it after successful or short-packet completion. The timer polls the
 event ring without blocking and hands completed boot-keyboard reports to the
 existing input queue. A host test covers key translation, modifiers,
-de-duplication and rollover. The QEMU test currently verifies setup but has not
-observed an interrupt Transfer Event after QMP key injection, so live USB
-report delivery remains unverified. Other speed/interval combinations remain
-unsupported.
+de-duplication and rollover.
+The dedicated BIOS QEMU test disables i8042, injects a key down and key up
+through QMP, observes two successful xHCI Transfer Events, and confirms that
+the key reached the guest input queue. Other speed/interval combinations
+remain unsupported.
 
 ## Current limits
 
 - Only one connected device is addressed. Multi-device slot tracking and
   disconnect/re-enumeration lifecycle are not implemented.
 - Only the first boot HID endpoint is configured, and only for high-speed or
-  SuperSpeed endpoints with `bInterval` 1 through 16. HID report completion
-  has not been observed in QEMU; USB mouse reports are not routed.
-- Effective keyboard input is verified only through the existing PS/2 path or
-  COM1 until USB report completion is confirmed.
+  SuperSpeed endpoints with `bInterval` 1 through 16. Boot keyboard reports
+  are delivered in BIOS QEMU; USB mouse reports are not routed.
+- USB keyboard delivery is verified in QEMU only. Physical AMD USB controllers,
+  full-speed keyboards, alternate HID protocols, and keyboard disconnect and
+  re-enumeration remain untested.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
 - The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
@@ -101,7 +103,13 @@ and HID endpoint `0x81` with an 8-byte packet and interval 7 under both
 firmware paths. Host tests cover capability bounds, root-port status, HID
 descriptor bounds, endpoint validation and boot-keyboard report translation.
 This verifies endpoint setup in QEMU, not report delivery or physical AMD USB
-controller compatibility.
+controller compatibility. `make xhci-hid-qemu-test` separately boots the GPT
+system disk in BIOS QEMU with `pc,i8042=off` and `qemu-xhci` plus `usb-kbd`.
+It presses and releases `a` through QMP, requires successful transfer events
+for both reports, and checks that the kernel delivered a keyboard input event.
+The test proves this path in the QEMU model only. Its current run passed BIOS;
+the separate BIOS/UEFI setup target could not finish its UEFI phase in the
+current environment because OVMF variable-store firmware is absent.
 
 ## Specification references
 

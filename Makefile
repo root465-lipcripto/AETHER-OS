@@ -536,6 +536,10 @@ system-disk-qemu-test: system-disk
 	python3 scripts/test-system-disk-qemu.py
 	python3 scripts/test-desktop-image-qemu.py --system-disk
 
+.PHONY: xhci-hid-qemu-test
+xhci-hid-qemu-test: system-disk
+	python3 scripts/test-xhci-hid-qemu.py
+
 .PHONY: bios-system-disk-qemu-test
 bios-system-disk-qemu-test: system-disk
 	python3 scripts/test-bios-system-disk-qemu.py

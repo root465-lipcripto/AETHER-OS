@@ -183,7 +183,11 @@ static bool dispatch_xhci_hid_input(void) {
     static bool polling_reported;
     static uint32_t seen_completions;
     if (!polling_reported) {
-        serial_puts("AETHER XHCI HID polling active\n");
+        serial_puts("AETHER XHCI HID polling active ep-state=");
+        serial_put_u64(aether_xhci_hid_endpoint_state());
+        serial_puts(" dequeue=");
+        serial_put_hex_u64(aether_xhci_hid_endpoint_dequeue());
+        serial_puts("\n");
         polling_reported = true;
     }
     uint16_t length = 0;
