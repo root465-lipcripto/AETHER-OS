@@ -352,6 +352,11 @@ def main() -> int:
                     logfile.flush()
             require(output.lower().count(b"aether>") >= expected_help_lines + 3,
                     "shell did not return to the prompt after the scrolling output")
+            # The prompt is printed before the command that follows it. Wait
+            # for a final response so screendump cannot race the last help
+            # command while the caret is temporarily hidden.
+            serial.sendall(b"version\n")
+            wait_serial(b"AETHER ABI v1", 6.0, occurrences=2)
             scroll_data = capture(scroll_screenshot)
             scroll_header, scroll_offset = ppm_header(scroll_data)
             scroll_width, scroll_height, scroll_maximum = map(int, scroll_header[1:])
@@ -368,7 +373,7 @@ def main() -> int:
                     "text cursor was not rendered in the console area")
             serial.sendall(b"exit\n")
             wait_serial(b"AETHER AFS user session ended", 8.0)
-            require(b"AETHER UART IRQ4 bytes=203" in output,
+            require(b"AETHER UART IRQ4 bytes=211" in output,
                     "UART byte count did not match the scroll and exit commands")
             require(b"AETHER PS2 IRQ1 keys=10" in output,
                     "PS/2 key count did not include both translated input events")
