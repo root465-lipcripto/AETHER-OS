@@ -6,6 +6,16 @@ semaphore and waits for BIOS ownership to clear. This is the first operational
 stage of the USB input path; it does not yet enumerate USB devices or deliver
 HID reports.
 
+## PCI discovery and MMIO bounds
+
+Discovery matches PCI class `0c:03:30`. BAR0 sizing temporarily disables PCI
+I/O and memory decode, saves and restores the BAR and command value, then the
+probe enables memory decoding and maps the validated BAR. Bus mastering stays
+disabled until the DMA pages and controller state are ready. Capability
+validation bounds the operational registers, runtime area, doorbell array for
+all advertised slots, and the full root-port register array against BAR size.
+Root-port status reads remain aligned 32-bit MMIO reads.
+
 ## Startup sequence
 
 The kernel validates the capability, operational, runtime, doorbell, and root
@@ -39,6 +49,8 @@ kernel does not yet submit commands.
 - Keyboard and mouse input still comes from the existing PS/2 path or COM1.
 - xHCI interrupts are not enabled; event-ring polling is the current mode.
 - The QEMU test does not establish support for physical AMD USB controllers.
+- The QEMU xHCI model does not prove a BIOS/OS semaphore contention case; the
+  ownership code is exercised only when that extended capability is present.
 
 ## Verification
 
@@ -53,3 +65,4 @@ startup only; they do not claim USB input delivery.
 - [Intel xHCI specification, controller initialization and USB device
   enumeration](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf)
 - [Linux xHCI register definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h)
+- [QEMU USB device emulation](https://www.qemu.org/docs/master/system/devices/usb.html)

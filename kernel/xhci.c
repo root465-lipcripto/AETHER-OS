@@ -84,6 +84,8 @@ static bool xhci_take_ownership(uintptr_t bar, uint64_t length) {
                 if ((mmio_read32(bar, offset) & (1u << 16)) == 0) return true;
                 __asm__ volatile("pause");
             }
+            *(volatile uint8_t *)(bar + offset + 3u) = 0;
+            __asm__ volatile("mfence" ::: "memory");
             return false;
         }
         if (next == 0) return true;
@@ -214,8 +216,8 @@ bool aether_xhci_initialize(const struct aether_xhci_capabilities *caps) {
     mmio_write32(controller.bar, interrupter + 0x00u, 0);
     mmio_write32(controller.bar, interrupter + 0x04u, 0);
     mmio_write32(controller.bar, interrupter + 0x08u, 1u);
-    mmio_write64(controller.bar, interrupter + 0x10u, controller.erst);
     mmio_write64(controller.bar, interrupter + 0x18u, controller.event_ring);
+    mmio_write64(controller.bar, interrupter + 0x10u, controller.erst);
     controller.dma_configured = true;
     __asm__ volatile("mfence" ::: "memory");
     controller.event_dequeue = 0;
