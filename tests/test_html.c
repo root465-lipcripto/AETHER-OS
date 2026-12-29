@@ -60,6 +60,13 @@ int main(void) {
     rendered(text,sizeof(text));
     assert(strstr(text,"3. three") && strstr(text,"7. seven") && strstr(text,"6. six") &&
            strstr(text,"2. two") && strstr(text,"1. one") && strstr(text,"0. zero"));
+    parse("<ol type='a'><li>alpha</li><li>beta</li></ol>"
+          "<ol type='A' start='27'><li>AA</li></ol>"
+          "<ol type='i' start='4'><li>four</li><li>five</li></ol>"
+          "<ol type='I' start='4000'><li>bounded fallback</li></ol>",40);
+    rendered(text,sizeof(text));
+    assert(strstr(text,"a. alpha") && strstr(text,"b. beta") && strstr(text,"AA. AA") &&
+           strstr(text,"iv. four") && strstr(text,"v. five") && strstr(text,"4000. bounded fallback"));
     parse("<ol start='1000000000'><li>first</li><li>second</li></ol>"
           "<ol start='4x'><li>still one</li></ol>",40);
     rendered(text,sizeof(text));

@@ -331,16 +331,39 @@ static int32_t list_item_number(const struct aether_html_document *d, uint16_t i
 }
 
 static bool list_marker(struct flow *f, struct aether_html_style st, uint16_t link,
-                        bool ordered, int32_t number) {
-    if (!ordered) return glyph(f, '*', st, link);
-    char digits[10]; unsigned count = 0;
-    bool negative = number < 0;
-    uint32_t magnitude = negative ? (uint32_t)(-(number + 1)) + 1u : (uint32_t)number;
-    if (negative && !glyph(f, '-', st, link)) return false;
-    do { digits[count++] = (char)('0' + magnitude % 10u); magnitude /= 10u; }
-    while (magnitude && count < sizeof(digits));
-    while (count) if (!glyph(f, (uint8_t)digits[--count], st, link)) return false;
-    return glyph(f, '.', st, link);
+    const struct aether_html_document *d, const struct aether_html_node *list, int32_t number) {
+    if (list->tag != AETHER_HTML_OL) return glyph(f, '*', st, link);
+    const char *type = "1";
+    if (list->type.length) type = aether_html_string(d,list->type);
+    char marker[20]; unsigned count=0;
+    if (number > 0 && (type[0]=='a' || type[0]=='A') && !type[1]) {
+        uint32_t value=(uint32_t)number;
+        do { value--; marker[count++]=(char)((type[0]=='a'?'a':'A')+value%26u); value/=26u; }
+        while (value && count<sizeof(marker)-1u);
+        while (count) if (!glyph(f,(uint8_t)marker[--count],st,link)) return false;
+    } else if (number > 0 && number <= 3999 && (type[0]=='i' || type[0]=='I') && !type[1]) {
+        static const struct { uint16_t value; char upper[3]; } roman[] = {
+            {1000,"M"},{900,"CM"},{500,"D"},{400,"CD"},{100,"C"},{90,"XC"},
+            {50,"L"},{40,"XL"},{10,"X"},{9,"IX"},{5,"V"},{4,"IV"},{1,"I"}
+        };
+        unsigned remaining=(unsigned)number;
+        for (unsigned i=0; i<sizeof(roman)/sizeof(roman[0]); ++i)
+            while (remaining>=roman[i].value) {
+                remaining-=roman[i].value;
+                for (const char *c=roman[i].upper; *c; ++c) {
+                    char out=type[0]=='i' && *c>='A' && *c<='Z' ? (char)(*c+32) : *c;
+                    if (!glyph(f,(uint8_t)out,st,link)) return false;
+                }
+            }
+    } else {
+        bool negative=number<0;
+        uint32_t magnitude=negative ? (uint32_t)(-(number+1))+1u : (uint32_t)number;
+        if (negative && !glyph(f,'-',st,link)) return false;
+        do { marker[count++]=(char)('0'+magnitude%10u); magnitude/=10u; }
+        while (magnitude && count<sizeof(marker));
+        while (count) if (!glyph(f,(uint8_t)marker[--count],st,link)) return false;
+    }
+    return glyph(f,'.',st,link);
 }
 
 enum aether_html_result aether_html_layout_forms(const struct aether_html_document *d,
@@ -374,8 +397,8 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
             out->node_y[id]=(uint16_t)f.y;
             if (n->tag==AETHER_HTML_BR || n->tag==AETHER_HTML_HR) newline(&f,true);
             if (n->tag==AETHER_HTML_LI) {
-                bool ordered = n->parent && d->nodes[n->parent].tag == AETHER_HTML_OL;
-                if (!list_marker(&f,st,link,ordered,list_item_number(d,id))) return AETHER_HTML_LIMIT;
+                if (!n->parent || !list_marker(&f,st,link,d,&d->nodes[n->parent],
+                    list_item_number(d,id))) return AETHER_HTML_LIMIT;
                 f.pending=true;
             }
             stack[depth++]=(struct frame){st,id,link};

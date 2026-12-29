@@ -92,8 +92,9 @@ include headings, paragraphs, divisions, spans, links, line breaks, ordered
 lists with decimal markers, unordered lists with bullet markers, preformatted
 text, bold and italic text. Ordered lists support bounded signed `start` and
 per-item `value` attributes; invalid or out-of-range values are ignored.
-The `reversed` attribute is supported; alternate marker styles remain open.
-Forms support text
+The `reversed` attribute and ordered-list `type` values `1`, `a`, `A`, `i` and
+`I` are supported. Roman markers are used for ordinals 1 through 3999;
+unsupported ordinals fall back to decimal. Forms support text
 and search inputs, checkboxes, radio groups, hidden inputs and submit buttons.
 Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and
