@@ -933,3 +933,15 @@ fixing an AEX fixture's invalid-right mask and scheduler-sensitive child-state
 assertions. The suite verified AFS reads, scoped child operations, multi-child
 wait/reap, persistence after remount, journal recovery and corrupt-image
 rejection. No physical disk was used.
+
+## 2026-12-28 — DHCPv4 and IPv4 UDP QEMU acceptance
+
+The controlled peer test completes DHCPv4 Discover/Offer/Request/Ack and T1
+renewal, then checks address-conflict probing and announcement, on-link ARP
+resolution, and a bidirectional IPv4 UDP PING/PONG exchange. The guest waits
+for address activation before sending; the socket helper retries while ARP
+resolution is pending. `make dhcp4-qemu-test` and `make ipv4-udp-qemu-test`
+passed under BIOS and UEFI, including QEMU's EPYC-v4 CPU profile. The QEMU
+socket harness now buffers partial frames after readiness notification. DHCP
+T2/rebinding and actual conflict-decline/reacquisition remain open. No
+physical AMD hardware or NIC was used.

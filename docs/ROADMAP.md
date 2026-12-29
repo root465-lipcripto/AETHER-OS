@@ -185,15 +185,15 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 ## Milestone 8 — Networking and secure updates
 
 - [x] Add bounded Ethernet II framing and IPv4 parsing with variable header lengths, total-length checks, header checksums, and fragmentation metadata; cover malformed packets in host tests and BIOS/UEFI QEMU boot self-tests.
-- [x] Add an independently tested IPv4 UDP frame codec with IPv4 and UDP checksum handling, strict lengths, and fragment rejection; retain service integration as open work.
-- [x] Add a bounded Ethernet/IPv4 ARP codec for requests, replies and zero-sender address probes; retain service integration and conflict-defense state as open work.
-- [x] Add a bounded DHCPv4 client state machine for Discover/Offer/Request/Ack, lease renewal, rebinding and expiry with strict BOOTP/options validation; send and receive DHCPv4 through the Ring 3 network service while retaining address conflict checks and normal IPv4 transport as open work.
-- [x] Add bounded IPv4 address conflict detection: three zero-source ARP probes, a quiet interval, announcement, conflict recognition during probing and active use, DHCPDECLINE and delayed reacquisition; passing BIOS/UEFI QEMU coverage remains open.
-- [x] Add host-tested IPv4 local/on-link/default-gateway route selection from the DHCP lease; wiring into an IPv4 neighbor cache and user UDP endpoint remains open.
-- [x] Add an eight-entry IPv4 neighbor cache with validated ARP learning, aging, bounded retries and failure state; connect pending user UDP sends to ARP resolution remains open.
+- [x] Add an independently tested IPv4 UDP frame codec with IPv4 and UDP checksum handling, strict lengths, and fragment rejection; integrate the codec with the network service.
+- [x] Add a bounded Ethernet/IPv4 ARP codec for requests, replies and zero-sender address probes; integrate address probing, announcement and conflict defense with DHCPv4.
+- [x] Add a bounded DHCPv4 client state machine for Discover/Offer/Request/Ack, lease renewal, rebinding and expiry with strict BOOTP/options validation; send and receive DHCPv4 through the Ring 3 network service.
+- [x] Add bounded IPv4 address conflict detection: three zero-source ARP probes, a quiet interval, announcement, conflict recognition during probing and active use, DHCPDECLINE and delayed reacquisition.
+- [x] Add host-tested IPv4 local/on-link/default-gateway route selection from the DHCP lease and wire it into the IPv4 neighbor cache and user UDP endpoint.
+- [x] Add an eight-entry IPv4 neighbor cache with validated ARP learning, aging, bounded retries and failure state; retry pending user UDP sends while ARP resolution is active.
 - [x] Add Ring 3 IPv4 UDP bind/close/receive and bounded send IPC, with local delivery, DHCP route selection, ARP lookup and bounded automatic retries while neighbor resolution is pending.
-- Add passing BIOS and UEFI QEMU coverage for DHCPv4, ARP resolution and bidirectional IPv4 UDP endpoint delivery.
-- Add passing BIOS and UEFI QEMU coverage for DHCPv4 DORA, lease renewal/rebinding and ARP conflict handling.
+- [x] Verify DHCPv4 DORA, T1 renewal, ARP address probing and announcement, on-link ARP resolution, and bidirectional IPv4 UDP endpoint delivery under BIOS and UEFI QEMU with the EPYC-v4 profile.
+- Verify DHCPv4 T2 rebinding and an actual ARP conflict followed by DHCPDECLINE and address reacquisition under BIOS and UEFI QEMU.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +67,12 @@ def frame_read(connection: socket.socket, timeout: float, *, include_dhcp4: bool
 def receive_exact(connection: socket.socket, size: int) -> bytes:
     chunks = bytearray()
     while len(chunks) < size:
-        part = connection.recv(size - len(chunks))
+        try:
+            part = connection.recv(size - len(chunks))
+        except TimeoutError as error:
+            raise TimeoutError(
+                f"QEMU socket frame timed out after {len(chunks)} of {size} bytes"
+            ) from error
         if not part:
             raise RuntimeError("QEMU network socket closed while reading a frame")
         chunks.extend(part)
@@ -520,10 +526,24 @@ def test_dhcp4_exchange(connection: socket.socket, process: subprocess.Popen[byt
     if ipv4_udp:
         deadline = time.monotonic() + 15
         marker = b"AETHER IPV4 UDP CLIENT PASS"
+        pending_frame_bytes = bytearray()
         while marker not in serial and time.monotonic() < deadline:
             readable, _, _ = select.select([connection], [], [], 0.05)
             if readable:
-                answer_ipv4_peer(frame_read(connection, 2))
+                try:
+                    chunk = connection.recv(65536, socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    chunk = b""
+                pending_frame_bytes.extend(chunk)
+                while len(pending_frame_bytes) >= 4:
+                    frame_size = struct.unpack_from("!I", pending_frame_bytes)[0]
+                    if frame_size < 14 or frame_size > 2048:
+                        raise RuntimeError(f"invalid QEMU socket frame length: {frame_size}")
+                    if len(pending_frame_bytes) < 4 + frame_size:
+                        break
+                    frame = bytes(pending_frame_bytes[4:4 + frame_size])
+                    del pending_frame_bytes[:4 + frame_size]
+                    answer_ipv4_peer(frame)
             if selector.select(0.05):
                 assert process.stdout is not None
                 chunk = os.read(process.stdout.fileno(), 4096)
@@ -2120,4 +2140,5 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"VirtIO-net QEMU test failed: {error}", file=sys.stderr)
+        traceback.print_exc()
         raise SystemExit(1)

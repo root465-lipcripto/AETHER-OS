@@ -9,10 +9,17 @@ int aether_main(void) {
     if (aether_udp4_bind(&socket, service, 9000) != AETHER_UDP_OK) return 1;
     static const uint8_t server[4] = {192, 0, 2, 1};
     static const uint8_t ping[] = {'P', 'I', 'N', 'G'};
-    if (aether_udp4_send(&socket, server, 9001, ping, sizeof(ping)) != AETHER_UDP_OK) return 1;
+    uint64_t deadline = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) + 1200;
+    for (;;) {
+        int status = aether_udp4_send(&socket, server, 9001, ping, sizeof(ping));
+        if (status == AETHER_UDP_OK) break;
+        if (status != AETHER_UDP_INVALID ||
+            (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) >= deadline) return 1;
+        (void)aether_call0(AETHER_SYS_YIELD);
+    }
 
     struct aether_udp4_datagram datagram;
-    uint64_t deadline = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) + 1200;
+    deadline = (uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) + 1200;
     while ((uint64_t)aether_call0(AETHER_SYS_CLOCK_TICKS) < deadline) {
         int status = aether_udp4_receive(&socket, &datagram);
         if (status == AETHER_UDP_OK) {

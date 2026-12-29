@@ -24,10 +24,9 @@ present. `make dhcp4-test` covers these cases and malformed input. The
 codec and the raw VirtIO-net interface. After an ACK it runs three ARP address
 probes, waits two seconds, and sends an ARP announcement before reporting the
 lease ready. A detected conflict sends DHCPDECLINE and starts a new discovery
-after a ten-second cooldown. IPv4 route selection and UDP endpoints are
-implemented; DHCPv4 QEMU interoperability is not verified yet.
-`make dhcp4-qemu-test` scripts the Discover/Offer/Request/Ack exchange and T1
-renewal in BIOS and UEFI QEMU. DHCP message behavior follows
+after a ten-second cooldown. `make dhcp4-qemu-test` scripts the
+Discover/Offer/Request/Ack exchange and T1 renewal in BIOS and UEFI QEMU.
+DHCP message behavior follows
 [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131).
 
 `kernel/ipv4_route.c` has a host-tested route selector for local delivery,
@@ -45,9 +44,11 @@ The IPC operations and big-endian layouts are defined in
 bytes per request and receive queue entry. `userspace/udp4_socket.h` exposes
 bind, send, receive and close helpers for Ring 3 applications. QEMU end-to-end
 coverage for the IPv4 endpoint is scripted by `make ipv4-udp-qemu-test`; it
-checks on-link ARP resolution, DHCP lease renewal and a bidirectional UDP
-datagram under BIOS and UEFI. The runtime result still requires an installed
-QEMU binary.
+checks DHCP lease renewal, on-link ARP resolution and a bidirectional UDP
+datagram under BIOS and UEFI. Both the DHCPv4 and IPv4 UDP QEMU targets passed
+with QEMU 11.1.3 and its EPYC-v4 CPU profile. T2 rebinding and an actual
+conflict-decline/reacquisition exchange remain unverified. QEMU protocol
+coverage does not establish compatibility with a physical NIC.
 
 ## IPv6 control service
 
