@@ -1628,3 +1628,19 @@ peer verifies this path under BIOS and UEFI with the EPYC-v4 profile. A previous
 run without that CPU profile failed because system DNS correctly reported that
 no random source was available. The integration does not demonstrate public
 DNS interoperability; IPv4 DNS TCP fallback and DNSSEC remain open.
+
+## 2026-12-29 — Capability-gated process snapshots
+
+Added syscall 67 for a bounded snapshot of live and exited AEX tasks, including
+opaque handles, parent handles, states, exit values and executable names. The
+new `SYSTEM_TASKS` right starts only on `init.aex`; task creation must explicitly
+delegate it, and subtree revocation removes it. The desktop terminal receives
+the capability and exposes the snapshot through `ps`; its normal jobs do not
+inherit the right. The desktop fixture includes a child that verifies an
+unauthorized snapshot request returns `EACCES`.
+
+The kernel and userspace build passed, the full `make test` host suite passed,
+and the desktop AFS image with the positive and negative fixtures built. The
+desktop-image QEMU test could not run in this environment because
+`qemu-system-x86_64` is not installed; BIOS/UEFI runtime evidence for syscall
+67 remains pending. Physical AMD validation remains separate and untested.
