@@ -296,6 +296,17 @@ overflow, and invalid endpoint addresses. `make xhci-test`, the BIOS image
 build, and the full `make test` host suite passed. No new low-/SuperSpeed QEMU
 runtime coverage is claimed.
 
+## 2026-12-29 — Multi-device hotplug after endpoint validation
+
+Rebuilt the BIOS and UEFI system images with the speed-specific HID endpoint
+validator and reran multi-device xHCI tests. High-speed keyboard/mouse input,
+mouse disconnect, `Disable Slot` completion and DMA reclamation, keyboard
+continuity, and replacement mouse enumeration/report delivery passed under
+both BIOS and UEFI. The same removal/re-enumeration flow with a full-speed
+replacement mouse also passed under both firmware paths. QEMU provides the
+runtime evidence here; low-speed and SuperSpeed input and physical AMD USB
+controllers remain unverified.
+
 ## Goal
 
 Build an independent x86-64 operating system, initially aimed at AMD computers. The source is original project code and follows firmware and hardware standards where interoperability requires them. This is a long-running project; the current artifacts are development images, not an installer.
