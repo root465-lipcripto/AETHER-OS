@@ -194,7 +194,7 @@ The initial ring-3 shell supports `help`, `version`, root `ls`, `cat <file>`, sy
 - [x] Add Ring 3 IPv4 UDP bind/close/receive and bounded send IPC, with local delivery, DHCP route selection, ARP lookup and bounded automatic retries while neighbor resolution is pending.
 - [x] Verify DHCPv4 DORA, T1 renewal, ARP address probing and announcement, on-link ARP resolution, and bidirectional IPv4 UDP endpoint delivery under BIOS and UEFI QEMU with the EPYC-v4 profile.
 - [x] Verify DHCPv4 T2 rebinding under BIOS and UEFI QEMU: leave the T1 Renew unanswered, check broadcast Rebind without Server Identifier, and accept an ACK from a second server.
-- Verify an actual ARP conflict followed by DHCPDECLINE and address reacquisition under BIOS and UEFI QEMU.
+- [x] Verify an actual ARP claim during address probing, DHCPDECLINE, a fresh Discover after the cooldown, and reacquisition with a different address under BIOS and UEFI QEMU.
 - [x] Add a transitional VirtIO-net legacy PCI driver with bounded 256-entry RX/TX queues, completion handling, and checked frame ownership; verify both directions through QEMU's framed socket backend.
 - [x] Expose bounded raw frame send, receive, and MAC lookup to Ring 3 through a delegable network right. Verify access denial, argument validation, and a client exchange on BIOS and UEFI.
 - [x] Add a bounded IPv6 packet parser for the base header and structural extension headers, with malformed-packet tests and QEMU receive coverage.

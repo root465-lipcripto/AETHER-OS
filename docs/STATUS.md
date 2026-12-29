@@ -948,6 +948,8 @@ was used.
 
 The DHCPv4 QEMU peer then left a T1 Renew unanswered. BIOS and UEFI tests
 verified that the client switched to a broadcast Rebind without a Server
-Identifier and accepted an ACK from a different server. The IPv4 UDP fixture
-ends after its round trip, so it retains DORA/T1 and UDP coverage without the
-long T2 wait. Actual ARP conflict, DHCPDECLINE and reacquisition remain open.
+Identifier and accepted an ACK from a different server. The DHCP peer also
+claims the offered address during ACD probing; the guest sends DHCPDECLINE,
+waits through the cooldown, starts a fresh Discover, and accepts a different
+address. The IPv4 UDP fixture ends after its round trip, so it retains DORA/T1
+and UDP coverage without the long T2 wait.
