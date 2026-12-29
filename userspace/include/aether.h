@@ -105,6 +105,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_TASK_RIGHT_NET 8u
 #define AETHER_TASK_RIGHT_AFS_RENAME 16u
 #define AETHER_TASK_RIGHT_AFS_DELETE 32u
+#define AETHER_TASK_RIGHT_AFS_SPACE 64u
 struct aether_task_args {
     uint32_t count, reserved;
     char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];

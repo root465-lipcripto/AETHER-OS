@@ -490,7 +490,7 @@ static int64_t copy_user_file_caps(struct task_control *task, uint64_t address,
         if (cap->name_length == 0 ||
             cap->name_length > AETHER_TASK_FILE_CAP_NAME_MAX ||
             cap->rights == 0 ||
-            (cap->rights & ~AETHER_TASK_RIGHT_AFS_ALL) != 0)
+            (cap->rights & ~AETHER_TASK_RIGHT_AFS_FILE_ALL) != 0)
             return -(int64_t)AETHER_SYSERR_EINVAL;
         for (uint32_t byte = 0; byte < cap->name_length; ++byte) {
             char value = cap->name[byte];
@@ -1985,7 +1985,7 @@ struct aether_exception_frame *aether_task_dispatch(
         task_record_exit(current, frame->rdi);
         return switch_to(select_next());
     case AETHER_SYSCALL_AFS_SPACE: {
-        if (!(current->afs_rights & AETHER_TASK_RIGHT_AFS_READ)) {
+        if (!(current->afs_rights & AETHER_TASK_RIGHT_AFS_SPACE)) {
             frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
             return frame;
         }
@@ -2312,7 +2312,7 @@ struct aether_exception_frame *aether_task_dispatch(
             return frame;
         }
         for (uint32_t right = AETHER_TASK_RIGHT_AFS_READ;
-             right <= AETHER_TASK_RIGHT_AFS_DELETE; right <<= 1u) {
+             right <= AETHER_TASK_RIGHT_AFS_SPACE; right <<= 1u) {
             if ((requested & right) &&
                 (!task_can_revoke_right(current, right) ||
                  !task_can_revoke_right(&tasks[child_slot], right))) {

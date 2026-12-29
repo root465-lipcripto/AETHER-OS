@@ -93,7 +93,7 @@ _start:
     movq $13, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
-    movq $64, %rdx
+    movq $128, %rdx
     int $0x80
     cmpq $-22, %rax
     jne .Lspawn_fail_9

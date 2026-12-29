@@ -17,6 +17,13 @@ _start:
     cmpq $-13, %rax
     jne .Lchild_fail_1
 
+    /* A named file-read capability does not reveal global volume capacity. */
+    movq $64, %rax
+    movabsq $0x0000000100050100, %rdi
+    int $0x80
+    cmpq $-13, %rax
+    jne .Lchild_fail_15
+
     movq $7, %rax
     movabsq $0x0000000100050008, %rdi
     movq $11, %rsi
@@ -198,6 +205,9 @@ _start:
     jmp .Lchild_fail_exit
 .Lchild_fail_14:
     movq $284, %rdi
+    jmp .Lchild_fail_exit
+.Lchild_fail_15:
+    movq $285, %rdi
     jmp .Lchild_fail_exit
 
 .section .data,"aw",@progbits

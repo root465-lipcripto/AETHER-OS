@@ -30,6 +30,8 @@ selection and the F1 through F6 shortcuts remain available.
 
 ![Files and Settings with taskbar buttons](assets/aether-taskbar-windows.png)
 
+![Settings with AFS used and free block counts](assets/aether-settings-storage.png)
+
 ![A minimized window on the taskbar](assets/aether-taskbar-minimized.png)
 
 ![Files maximized within the work area](assets/aether-files-maximized.png)
@@ -62,7 +64,10 @@ when the pointer leaves. A window covering an icon prevents activation
 through that window.
 
 In Settings, press 1, 2 or 3 to select Slate, Forest or Amber. Press
-`m` to toggle motion, `s` to save and apply, and `q` to close.
+`m` to toggle motion, `r` to refresh the AFS storage snapshot, `s` to save
+and apply, and `q` to close. The storage panel shows used and free 4 KiB
+blocks; Settings receives a dedicated volume-space permission and cannot
+list or read unrelated AFS files.
 Settings are stored in `desktop.cfg`. An absent or invalid file uses
 Slate with motion enabled. The existing theme names remain compatible
 with saved configurations.

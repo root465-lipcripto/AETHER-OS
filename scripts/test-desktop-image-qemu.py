@@ -126,7 +126,9 @@ def main():
                             return sample(8, y)
 
                         def save_capture(name):
-                            destination = os.environ.get("AETHER_DESKTOP_CAPTURE")
+                            destination = (os.environ.get("AETHER_SETTINGS_CAPTURE")
+                                           if name == "aether-settings-storage" else
+                                           os.environ.get("AETHER_DESKTOP_CAPTURE"))
                             if destination:
                                 from PIL import Image
                                 with Image.open(capture()) as image:
@@ -167,6 +169,8 @@ def main():
                             wait_border(16 + index * 54, True)
                             click()
                             wait_for(b"AETHER " + application + b" READY")
+                            if application == b"SETTINGS":
+                                wait_for(b"AETHER SETTINGS STORAGE READY")
                             if application == b"EDITOR":
                                 key("tab")
                                 time.sleep(0.15)
@@ -193,6 +197,10 @@ def main():
                         wait_for(b"AETHER FILE MANAGER READY", 3)
                         key("f2")
                         wait_for(b"AETHER SETTINGS READY", 3)
+                        wait_for(b"AETHER SETTINGS STORAGE READY", 3)
+                        save_capture("aether-settings-storage")
+                        key("r")
+                        wait_for(b"AETHER SETTINGS STORAGE REFRESHED")
                         key("q")
                         wait_for(b"AETHER SETTINGS CLOSED", 3)
                         key("q")
@@ -413,6 +421,7 @@ def main():
                         hover_menu(1)
                         click()
                         wait_for(b"AETHER SETTINGS READY", 4)
+                        wait_for(b"AETHER SETTINGS STORAGE READY")
                         key("f1")
                         wait_for(b"AETHER FILE MANAGER READY", 4)
                         move(70, 100)
