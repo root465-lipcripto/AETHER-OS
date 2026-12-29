@@ -308,23 +308,30 @@ static bool control(struct flow *f, const struct aether_html_document *d,
     return true;
 }
 
-static unsigned list_item_number(const struct aether_html_document *d, uint16_t id) {
+static int32_t list_item_number(const struct aether_html_document *d, uint16_t id) {
     const struct aether_html_node *item = &d->nodes[id];
     if (!item->parent || d->nodes[item->parent].tag != AETHER_HTML_OL) return 0;
-    unsigned number = 0;
+    const struct aether_html_node *list = &d->nodes[item->parent];
+    int32_t number = list->list_number_present ? list->list_number : 1;
     for (uint16_t sibling = d->nodes[item->parent].first; sibling; sibling = d->nodes[sibling].next) {
-        if (d->nodes[sibling].tag == AETHER_HTML_LI) ++number;
+        const struct aether_html_node *entry = &d->nodes[sibling];
+        if (entry->tag != AETHER_HTML_LI) continue;
+        if (entry->list_number_present) number = entry->list_number;
         if (sibling == id) return number;
+        if (number < 999999999) ++number;
     }
     return 0;
 }
 
 static bool list_marker(struct flow *f, struct aether_html_style st, uint16_t link,
-                        unsigned number) {
-    if (!number) return glyph(f, '*', st, link);
-    char digits[5]; unsigned count = 0;
-    do { digits[count++] = (char)('0' + number % 10u); number /= 10u; }
-    while (number && count < sizeof(digits));
+                        bool ordered, int32_t number) {
+    if (!ordered) return glyph(f, '*', st, link);
+    char digits[10]; unsigned count = 0;
+    bool negative = number < 0;
+    uint32_t magnitude = negative ? (uint32_t)(-(number + 1)) + 1u : (uint32_t)number;
+    if (negative && !glyph(f, '-', st, link)) return false;
+    do { digits[count++] = (char)('0' + magnitude % 10u); magnitude /= 10u; }
+    while (magnitude && count < sizeof(digits));
     while (count) if (!glyph(f, (uint8_t)digits[--count], st, link)) return false;
     return glyph(f, '.', st, link);
 }
@@ -360,7 +367,8 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
             out->node_y[id]=(uint16_t)f.y;
             if (n->tag==AETHER_HTML_BR || n->tag==AETHER_HTML_HR) newline(&f,true);
             if (n->tag==AETHER_HTML_LI) {
-                if (!list_marker(&f,st,link,list_item_number(d,id))) return AETHER_HTML_LIMIT;
+                bool ordered = n->parent && d->nodes[n->parent].tag == AETHER_HTML_OL;
+                if (!list_marker(&f,st,link,ordered,list_item_number(d,id))) return AETHER_HTML_LIMIT;
                 f.pending=true;
             }
             stack[depth++]=(struct frame){st,id,link};

@@ -90,8 +90,9 @@ The document parser separates elements and text, decodes a small set of named
 and numeric character references, and skips script content. Supported elements
 include headings, paragraphs, divisions, spans, links, line breaks, ordered
 lists with decimal markers, unordered lists with bullet markers, preformatted
-text, bold and italic text. Ordered lists currently start at one; the HTML
-`start` and per-item `value` attributes are not implemented. Forms support text
+text, bold and italic text. Ordered lists support bounded signed `start` and
+per-item `value` attributes; invalid or out-of-range values are ignored.
+Reversed lists and alternate marker styles remain open. Forms support text
 and search inputs, checkboxes, radio groups, hidden inputs and submit buttons.
 Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and

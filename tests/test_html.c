@@ -50,6 +50,15 @@ int main(void) {
     parse("<ol><li>first</li><li>second</li></ol><ul><li>third</li></ul>",40);
     rendered(text,sizeof(text));
     assert(strstr(text,"1. first") && strstr(text,"2. second") && strstr(text,"* third"));
+    parse("<ol start='4'><li>four</li><li value='9'>nine</li><li>ten</li></ol>"
+          "<ol start='-2'><li>negative</li><li value='0'>zero</li></ol>",40);
+    rendered(text,sizeof(text));
+    assert(strstr(text,"4. four") && strstr(text,"9. nine") && strstr(text,"10. ten") &&
+           strstr(text,"-2. negative") && strstr(text,"0. zero"));
+    parse("<ol start='1000000000'><li>first</li><li>second</li></ol>"
+          "<ol start='4x'><li>still one</li></ol>",40);
+    rendered(text,sizeof(text));
+    assert(strstr(text,"1. first") && strstr(text,"2. second") && strstr(text,"1. still one"));
     parse("<custom><span>ok</span></custom><p>after</p>",40);
     rendered(text,sizeof(text)); assert(strstr(text,"ok\nafter"));
     parse("<script>ignored </scriptx><p>also hidden</p></script><p>visible</p>",40);

@@ -164,6 +164,23 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"name")) dest=&node->name;
         else if (equal(s+start,name_len,"value")) {
             dest=&node->value; node->form_flags |= AETHER_HTML_ATTR_VALUE_PRESENT;
+            if (node->tag == AETHER_HTML_LI && length) {
+                bool valid = true;
+                size_t at = value;
+                bool negative = at < value + length && s[at] == '-';
+                if (negative) ++at;
+                uint32_t number = 0;
+                for (; valid && at < value + length; ++at) {
+                    if (s[at] < '0' || s[at] > '9') { valid = false; break; }
+                    unsigned digit = (unsigned)(s[at] - '0');
+                    if (number > (999999999u - digit) / 10u) { valid = false; break; }
+                    number = number * 10u + digit;
+                }
+                if (valid && at > value) {
+                    node->list_number = negative ? -(int32_t)number : (int32_t)number;
+                    node->list_number_present = true;
+                }
+            }
         }
         else if (equal(s+start,name_len,"action")) dest=&node->action;
         else if (equal(s+start,name_len,"method")) dest=&node->method;
@@ -171,6 +188,23 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"disabled")) node->form_flags |= AETHER_HTML_ATTR_DISABLED;
         else if (equal(s+start,name_len,"checked")) node->form_flags |= AETHER_HTML_ATTR_CHECKED;
         else if (equal(s+start,name_len,"required")) node->form_flags |= AETHER_HTML_ATTR_REQUIRED;
+        else if (equal(s+start,name_len,"start") && node->tag == AETHER_HTML_OL) {
+            bool valid = length != 0;
+            size_t at = value;
+            bool negative = at < value + length && s[at] == '-';
+            if (negative) ++at;
+            uint32_t number = 0;
+            for (; valid && at < value + length; ++at) {
+                if (s[at] < '0' || s[at] > '9') { valid = false; break; }
+                unsigned digit = (unsigned)(s[at] - '0');
+                if (number > (999999999u - digit) / 10u) { valid = false; break; }
+                number = number * 10u + digit;
+            }
+            if (valid && at > value) {
+                node->list_number = negative ? -(int32_t)number : (int32_t)number;
+                node->list_number_present = true;
+            }
+        }
         if (dest && !dest->length && length && !store(d,s+value,length,dest,true)) return false;
     }
     return true;

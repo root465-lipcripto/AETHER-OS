@@ -28,6 +28,8 @@ struct aether_html_node {
     struct aether_html_slice text, href, style, class_name, id;
     struct aether_html_slice name, value, action, method, type;
     uint8_t form_flags;
+    int32_t list_number;
+    bool list_number_present;
     uint16_t parent, first, last, next;
     uint8_t tag;
 };
