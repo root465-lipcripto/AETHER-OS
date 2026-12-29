@@ -1435,3 +1435,18 @@ commands, duplicate `else`, unmatched `fi`, and malformed conditions. The
 rebuilt GPT system disk passed the full interactive desktop test under BIOS
 QEMU; its AFS demo script created the branch-selected directory and completed.
 UEFI and physical firmware remain unverified for this change.
+
+## 2026-12-29 — xHCI QEMU regression refresh
+
+The local QEMU 11.1.3 xHCI regression was rerun with the project-local QEMU
+wrapper and OVMF firmware files. The combined run passed controller
+enumeration under BIOS and UEFI, high-speed keyboard and mouse report delivery,
+full-speed keyboard and mouse report delivery under both firmware paths, and
+multi-device keyboard/mouse delivery plus mouse removal, slot disable and DMA
+reclamation, keyboard continuity, replacement mouse enumeration and report
+delivery under BIOS and UEFI. The full-speed hotplug path also passed under
+both firmware paths. The run rebuilt the BIOS image, UEFI image, desktop AFS
+image, and GPT system disk before exercising the tests. These results are
+QEMU evidence only. Low-speed and SuperSpeed runtime HID coverage and physical
+AMD controller behavior remain open; the local QEMU HID models do not expose
+those cases.
