@@ -70,6 +70,25 @@ static bool madt(aether_acpi_read_fn read, void *ctx, uint64_t address, uint32_t
     }
     return t->lapic_address != 0 && t->cpu_count != 0;
 }
+static bool fadt_reset(aether_acpi_read_fn read, void *ctx, uint64_t address,
+                       uint32_t length, struct aether_acpi_topology *t) {
+    /* ACPI 2.0 FADT: Reset GAS at byte 116 and value at byte 128. */
+    uint8_t fields[13];
+    if (length < 129 || !fetch(read, ctx, address, 116, fields, sizeof(fields))) return true;
+    uint64_t gas_address = u64(fields + 4);
+    uint8_t space = fields[0], width = fields[1], offset = fields[2];
+    uint8_t value = fields[12];
+    if (!gas_address) return true;
+    /* The kernel currently supports only an 8-bit System I/O reset register. */
+    if (space != 1 || width != 8 || offset != 0 || gas_address > 0xffffu) return true;
+    t->reset_address_space = space;
+    t->reset_width = width;
+    t->reset_offset = offset;
+    t->reset_address = gas_address;
+    t->reset_value = value;
+    t->reset_supported = true;
+    return true;
+}
 bool aether_acpi_discover(aether_acpi_read_fn read, void *ctx, uint64_t rsdp,
                           struct aether_acpi_topology *result) {
     uint8_t r[36], h[TABLE_HEADER], entry[8];
@@ -87,17 +106,21 @@ bool aether_acpi_discover(aether_acpi_read_fn read, void *ctx, uint64_t rsdp,
     if (!header(read, ctx, root, h, &length) ||
         !signature(h, width == 8 ? "XSDT" : "RSDT", 4) ||
         (length - TABLE_HEADER) % width || (length - TABLE_HEADER) / width > ROOT_ENTRIES) return false;
+    struct aether_acpi_topology t = {0};
+    bool have_madt = false;
     for (uint32_t off = TABLE_HEADER; off < length; off += width) {
         if (!fetch(read, ctx, root, off, entry, width)) return false;
         uint64_t address = width == 8 ? u64(entry) : u32(entry);
         uint32_t size;
         if (!address || !read(ctx, address, h, TABLE_HEADER)) return false;
-        if (!signature(h, "APIC", 4)) continue;
+        if (!signature(h, "APIC", 4) && !signature(h, "FACP", 4)) continue;
         if (!header(read, ctx, address, h, &size)) return false;
-        struct aether_acpi_topology t = {0};
-        if (!madt(read, ctx, address, size, &t)) return false;
-        *result = t;
-        return true;
+        if (signature(h, "APIC", 4)) {
+            if (have_madt || !madt(read, ctx, address, size, &t)) return false;
+            have_madt = true;
+        } else if (!fadt_reset(read, ctx, address, size, &t)) return false;
     }
-    return false;
+    if (!have_madt) return false;
+    *result = t;
+    return true;
 }

@@ -22,7 +22,10 @@ struct aether_acpi_override {
 };
 struct aether_acpi_topology {
     uint64_t lapic_address;
+    uint64_t reset_address;
     uint32_t flags, cpu_count, ioapic_count, override_count;
+    uint8_t reset_address_space, reset_width, reset_offset, reset_value;
+    bool reset_supported;
     struct aether_acpi_cpu cpus[AETHER_ACPI_CPU_MAX];
     struct aether_acpi_ioapic ioapics[AETHER_ACPI_IOAPIC_MAX];
     struct aether_acpi_override overrides[AETHER_ACPI_OVERRIDE_MAX];
@@ -34,4 +37,6 @@ bool aether_acpi_discover(aether_acpi_read_fn read, void *context, uint64_t rsdp
 struct aether_boot_info;
 bool aether_acpi_init(const struct aether_boot_info *info);
 const struct aether_acpi_topology *aether_acpi_topology(void);
+/* Requests a firmware-declared ACPI reset, then uses the legacy 8042 fallback. */
+_Noreturn void aether_acpi_reboot(void);
 #endif

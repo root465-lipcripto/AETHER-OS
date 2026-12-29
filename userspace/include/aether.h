@@ -92,6 +92,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_SYS_TASK_REVOKE_RIGHTS 61u
 #define AETHER_SYS_TASK_CHILDREN 63u
 #define AETHER_SYS_AFS_SPACE 64u
+#define AETHER_SYS_REBOOT 65u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -106,6 +107,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_TASK_RIGHT_AFS_RENAME 16u
 #define AETHER_TASK_RIGHT_AFS_DELETE 32u
 #define AETHER_TASK_RIGHT_AFS_SPACE 64u
+#define AETHER_TASK_RIGHT_SYSTEM_CONTROL 128u
 struct aether_task_args {
     uint32_t count, reserved;
     char values[AETHER_TASK_ARGS_MAX][AETHER_TASK_ARG_SIZE];

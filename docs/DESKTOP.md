@@ -179,3 +179,9 @@ consumed. After a maximized window is restored, drawing requests from the
 old viewport are clipped to the current buffer until the matching
 acknowledgement arrives. Clients using the wire protocol directly should
 send AETHER_WINDOW_ACK_RESIZE with the event's width and height.
+
+The terminal includes a `reboot` command. It requests the kernel reset through
+a system-control right delegated by the boot `init` process. Firmware reset
+registers are currently supported only for the ACPI 8-bit System I/O form; the
+kernel falls back to the legacy 8042 reset request when that register is not
+available. Full ACPI S5 power-off is not implemented yet.

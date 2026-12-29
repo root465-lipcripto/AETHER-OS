@@ -37,6 +37,11 @@ _start:
     call .Lmatches
     testq %rax, %rax
     jnz .Lversion
+    movq $6, %rdx
+    movabsq $0x0000000100050000 + (cmd_reboot - data_start), %rsi
+    call .Lmatches
+    testq %rax, %rax
+    jnz .Lreboot
     movq $10, %rdx
     movabsq $0x0000000100050000 + (cmd_svc_status - data_start), %rsi
     call .Lmatches
@@ -474,6 +479,13 @@ _start:
     movq $(version_end - version_msg), %rsi
     call .Lwrite
     jmp .Lprompt
+.Lreboot:
+    movq $65, %rax
+    int $0x80
+    movabsq $0x0000000100050000 + (reboot_error - data_start), %rdi
+    movq $(reboot_error_end - reboot_error), %rsi
+    call .Lwrite
+    jmp .Lprompt
 .Llist:
     movabsq $0x0000000100050000 + (root_path - data_start), %rdi
     movq $1, %rsi
@@ -872,7 +884,7 @@ _start:
     movq $13, %rax
     movabsq $0x0000000100050000 + (terminal_name - data_start), %rdi
     movq $8, %rsi
-    movq $119, %rdx
+    movq $247, %rdx
     int $0x80
     jmp .Lstart_created
 .Lstart_settings:
@@ -1745,6 +1757,9 @@ prompt_end:
 version_msg:
 .ascii "AETHER ABI v1\n"
 version_end:
+reboot_error:
+.ascii "reboot unavailable\n"
+reboot_error_end:
 unknown_msg:
 .ascii "unknown command\n"
 unknown_end:
@@ -1754,6 +1769,9 @@ cmd_help_end:
 cmd_version:
 .ascii "version"
 cmd_version_end:
+cmd_reboot:
+.ascii "reboot"
+cmd_reboot_end:
 cmd_ls:
 .ascii "ls"
 cmd_ls_end:
@@ -1795,7 +1813,7 @@ list_buffer:
 cat_buffer:
 .space 256
 help_msg:
-.ascii "help version ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
+.ascii "help version reboot ls [PATH] cat PATH mkdir PATH rename OLD NEW rm PATH run FILE [ARGS...] start FILE start-read FILE start-net FILE edit FILE settings browse terminal games stage-update status reap wait N stop N exit\n"
 help_end:
 cmd_start_prefix:
 .ascii "start "

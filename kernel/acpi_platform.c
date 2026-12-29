@@ -92,3 +92,23 @@ bool aether_acpi_init(const struct aether_boot_info *info) {
 const struct aether_acpi_topology *aether_acpi_topology(void) {
     return available ? &discovered : 0;
 }
+static inline void acpi_outb(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+static inline uint8_t acpi_inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+_Noreturn void aether_acpi_reboot(void) {
+    if (available && discovered.reset_supported)
+        acpi_outb((uint16_t)discovered.reset_address, discovered.reset_value);
+    /* Some firmware omits the FADT reset register. Request a 8042 reset. */
+    for (uint32_t spin = 0; spin < 1000000u; ++spin) {
+        if ((acpi_inb(0x64u) & 2u) == 0) {
+            acpi_outb(0x64u, 0xfeu);
+            break;
+        }
+    }
+    for (;;) __asm__ volatile("cli; hlt" ::: "memory");
+}

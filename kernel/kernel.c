@@ -1494,6 +1494,12 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_puts(" LAPIC=");
                 serial_put_hex_width((uint32_t)(acpi->lapic_address >> 32), 8);
                 serial_put_hex_width((uint32_t)acpi->lapic_address, 8);
+                if (acpi->reset_supported) {
+                    serial_puts(" RESET=");
+                    serial_put_hex_width((uint32_t)acpi->reset_address, 4);
+                    serial_puts("/");
+                    serial_put_hex_width(acpi->reset_value, 2);
+                } else serial_puts(" RESET=8042-fallback");
                 serial_puts("\n");
             } else serial_puts("AETHER ACPI topology unavailable or invalid\n");
             aether_memory_enable_zeroing();

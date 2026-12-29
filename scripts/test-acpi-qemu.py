@@ -40,11 +40,19 @@ def run(firmware, work):
                 if not chunk:
                     break
                 output.extend(chunk)
-                match = re.search(rb"AETHER ACPI MADT CPUs=(\d+) IOAPICs=(\d+) overrides=(\d+) LAPIC=([0-9a-fA-F]{16})", output)
+                match = re.search(rb"AETHER ACPI MADT CPUs=(\d+) IOAPICs=(\d+) overrides=(\d+) LAPIC=([0-9a-fA-F]{16}) RESET=([0-9a-fA-F]{4}/[0-9a-fA-F]{2}|8042-fallback)", output)
                 if match:
                     cpus, ioapics, overrides = map(int, match.group(1, 2, 3))
                     assert cpus == 4 and ioapics >= 1 and overrides >= 1, match.group()
                     assert int(match.group(4), 16) != 0
+                    reset = match.group(5).decode()
+                    if firmware == "UEFI":
+                        port, value = reset.split("/")
+                        assert int(port, 16) == 0x0cf9 and int(value, 16) != 0, match.group()
+                    else:
+                        assert reset == "8042-fallback" or (
+                            reset.lower().startswith("0cf9/") and
+                            int(reset.split("/")[1], 16) != 0), match.group()
                     print(f"{firmware}: {match.group().decode()}")
                     return
                 if b"AETHER ACPI topology unavailable or invalid" in output:

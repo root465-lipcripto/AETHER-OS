@@ -24,9 +24,10 @@ static void table(uint8_t *p, const char *sig, uint32_t length) {
 static void fixture(void) {
     memset(memory, 0, sizeof(memory));
     uint8_t *r = memory + 0x100, *root = memory + 0x200, *m = memory + 0x300;
+    uint8_t *fadt = memory + 0x500;
     memcpy(r, "RSD PTR ", 8); r[15] = 2; put32(r + 16, 0x400);
     put32(r + 20, 36); put64(r + 24, 0x200); sum(r, 20, 8); sum(r, 36, 32);
-    put64(root + 36, 0x300); table(root, "XSDT", 44);
+    put64(root + 36, 0x300); put64(root + 44, 0x500); table(root, "XSDT", 52);
     put32(m + 36, 0xfee00000); put32(m + 40, 1);
     uint8_t *e = m + 44;
     e[0] = 0; e[1] = 8; e[2] = 1; e[3] = 2; put32(e + 4, 1); e += 8;
@@ -36,7 +37,11 @@ static void fixture(void) {
     e[0] = 9; e[1] = 16; put32(e + 4, 0x123); put32(e + 8, 1); put32(e + 12, 5); e += 16;
     e[0] = 99; e[1] = 3; e += 3;
     table(m, "APIC", (uint32_t)(e - m));
-    put32(memory + 0x400 + 36, 0x300); table(memory + 0x400, "RSDT", 40);
+    table(fadt, "FACP", 129);
+    fadt[116] = 1; fadt[117] = 8; put64(fadt + 120, 0xcf9); fadt[128] = 6;
+    sum(fadt, 129, 9);
+    put32(memory + 0x400 + 36, 0x300); put32(memory + 0x400 + 40, 0x500);
+    table(memory + 0x400, "RSDT", 44);
 }
 static void fix_madt(void) {
     uint8_t *m = memory + 0x300;
@@ -51,6 +56,8 @@ int main(void) {
            t.cpus[1].apic_id == 0x123 && t.lapic_address == 0x1234fee00000ULL);
     assert(t.ioapic_count == 1 && t.ioapics[0].address == 0xfec00000 &&
            t.override_count == 1 && t.overrides[0].source == 9 && t.overrides[0].flags == 0xd);
+    assert(t.reset_supported && t.reset_address_space == 1 && t.reset_width == 8 &&
+           t.reset_offset == 0 && t.reset_address == 0xcf9 && t.reset_value == 6);
     /* ACPI 1.0 RSDT fallback. */
     memory[0x100 + 15] = 0; sum(memory + 0x100, 20, 8);
     assert(aether_acpi_discover(read_memory, 0, 0x100, &t));
@@ -74,6 +81,10 @@ int main(void) {
     fixture(); put32(memory + 0x300 + 4, 65537);
     assert(!aether_acpi_discover(read_memory, 0, 0x100, &t));
     assert(!aether_acpi_discover(read_memory, 0, UINT64_MAX, &t));
-    puts("ACPI discovery, RSDT/XSDT, MADT and malformed tables passed");
+    fixture(); memory[0x500 + 116] = 0; sum(memory + 0x500, 129, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.reset_supported);
+    fixture(); memory[0x500 + 117] = 32; sum(memory + 0x500, 129, 9);
+    assert(aether_acpi_discover(read_memory, 0, 0x100, &t) && !t.reset_supported);
+    puts("ACPI discovery, RSDT/XSDT, MADT, FADT reset register and malformed tables passed");
     return 0;
 }

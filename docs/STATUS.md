@@ -1574,3 +1574,22 @@ the GPT disk under both firmware paths, covering icon hover, app launches,
 taskbar behavior and window controls. The source system image was not
 regenerated during these runs. All evidence is emulated; bare-metal storage
 and firmware behavior remain unverified.
+
+## 2026-12-29 — ACPI reset register and delegated reboot
+
+ACPI discovery now records the FADT Reset GAS when firmware exposes the
+supported 8-bit System I/O form. The reboot syscall is protected by a system
+control right: only the boot `init` process starts with it, and it can delegate
+or revoke the right using the existing task-rights API. The desktop terminal
+receives the right from init and exposes `reboot`; unsupported/missing FADT
+reset registers fall back to the legacy 8042 reset request. ACPI S5 power-off
+is not implemented yet.
+
+`make acpi-test` passed RSDT/XSDT, MADT, supported and unsupported FADT reset
+register, checksum, range and malformed-entry cases. `scripts/test-acpi-qemu.py`
+passed under SeaBIOS and OVMF with four virtual CPUs (the test body used by
+`make acpi-qemu-test`). SeaBIOS exposed no
+FADT reset register and selected the 8042 fallback; OVMF exposed I/O port
+`0x0cf9` with firmware reset value `0x0f`. This verifies discovery and the
+kernel build path; issuing the reboot from a running desktop and physical
+firmware reset behavior remain unverified.

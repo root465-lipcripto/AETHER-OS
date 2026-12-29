@@ -21,6 +21,7 @@
 #include "block.h"
 #include "random.h"
 #include "rtc.h"
+#include "acpi.h"
 #include <stddef.h>
 
 #define TASK_COUNT 12u
@@ -106,6 +107,7 @@ struct task_control {
     uint32_t graphics_left, graphics_top, graphics_right, graphics_bottom;
     uint32_t afs_rights;
     bool network_right;
+    bool system_control_right;
     struct storage_operation storage;
     bool fs_wait, fs_wait_driver;
     uint64_t fs_wait_deadline;
@@ -706,6 +708,7 @@ bool aether_task_prepare(void) {
 static int64_t load_aex_task(const char *name, uint64_t parent_handle,
                              uint32_t afs_rights,
                              bool network_right,
+                             bool system_control_right,
                              const struct aether_task_file_cap *file_caps,
                              uint32_t file_cap_count,
                              const struct aether_task_args *args,
@@ -747,6 +750,15 @@ static int64_t load_aex_task(const char *name, uint64_t parent_handle,
     task->parent_handle = parent_handle;
     task->afs_rights = afs_rights;
     task->network_right = network_right;
+    /* Only the boot init process receives the system-control capability. */
+    task->system_control_right = system_control_right ||
+                                 (parent_handle == 0 && name[0] == 'i' &&
+                                 name[1] == 'n' && name[2] == 'i' &&
+                                 name[3] == 't' &&
+                                 (name[4] == '\0' ||
+                                  (name[4] == '.' && name[5] == 'a' &&
+                                   name[6] == 'e' && name[7] == 'x' &&
+                                   name[8] == '\0')));
     task->afs_file_cap_count = file_cap_count;
     for (uint32_t i = 0; i < file_cap_count; ++i)
         task->afs_file_caps[i] = file_caps[i];
@@ -853,7 +865,7 @@ fail:
 bool aether_task_load_aex(const char *name) {
     uint64_t ignored_handle = 0;
     return load_aex_task(name, 0, AETHER_TASK_RIGHT_AFS_ALL,
-                         true, 0, 0, 0, &ignored_handle) == 0;
+                         true, false, 0, 0, 0, &ignored_handle) == 0;
 }
 
 bool aether_task_start_loaded(void) {
@@ -1013,6 +1025,7 @@ static int32_t find_free_child_slot(const struct task_control *parent) {
 
 static bool task_can_revoke_right(const struct task_control *task, uint32_t right) {
     if (right == AETHER_TASK_RIGHT_NET) return task->network_right;
+    if (right == AETHER_TASK_RIGHT_SYSTEM_CONTROL) return task->system_control_right;
     return task_has_any_afs_right(task, right) || (task->afs_path_rights & right) != 0;
 }
 
@@ -1021,6 +1034,7 @@ static void revoke_task_subtree_rights(uint32_t slot, uint32_t rights) {
     task->afs_rights &= ~rights;
     task->afs_path_rights &= ~rights;
     if (rights & AETHER_TASK_RIGHT_NET) task->network_right = false;
+    if (rights & AETHER_TASK_RIGHT_SYSTEM_CONTROL) task->system_control_right = false;
     for (uint32_t i = 0; i < task->afs_file_cap_count;) {
         task->afs_file_caps[i].rights &= ~rights;
         if (task->afs_file_caps[i].rights != 0) {
@@ -1069,6 +1083,7 @@ static int64_t create_user_thread(struct task_control *parent, uint64_t entry,
     ++thread->memory->references;
     thread->afs_rights = parent->afs_rights;
     thread->network_right = parent->network_right;
+    thread->system_control_right = parent->system_control_right;
     thread->afs_file_cap_count = parent->afs_file_cap_count;
     for (uint32_t i = 0; i < thread->afs_file_cap_count; ++i)
         thread->afs_file_caps[i] = parent->afs_file_caps[i];
@@ -2002,6 +2017,12 @@ struct aether_exception_frame *aether_task_dispatch(
         frame->rax = 0;
         return frame;
     }
+    case AETHER_SYSCALL_REBOOT:
+        if (!current->system_control_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            return frame;
+        }
+        aether_acpi_reboot();
     case AETHER_SYSCALL_AFS_PATH_READ:
     case AETHER_SYSCALL_AFS_READ: {
         bool path_read = syscall_number == AETHER_SYSCALL_AFS_PATH_READ;
@@ -2358,7 +2379,8 @@ struct aether_exception_frame *aether_task_dispatch(
         int32_t slot = find_free_child_slot(current);
         if (slot < 0) { frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EAGAIN; return frame; }
         uint64_t handle = 0;
-        result = load_aex_task(executable, current->handle, 0, false, 0, 0, 0, &handle);
+        result = load_aex_task(executable, current->handle, 0, false, false,
+                               0, 0, 0, &handle);
         if (result) { frame->rax = (uint64_t)result; return frame; }
         int32_t child = find_handle(handle);
         if (child < 0) { frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO; return frame; }
@@ -2394,6 +2416,7 @@ struct aether_exception_frame *aether_task_dispatch(
         }
         uint32_t child_afs_rights = 0;
         bool child_network_right = false;
+        bool child_system_control_right = false;
         struct aether_task_file_cap child_file_caps[TASK_FILE_CAPS_MAX];
         uint32_t child_file_cap_count = 0;
         if (syscall_number == AETHER_SYSCALL_TASK_CREATE_WITH_RIGHTS ||
@@ -2405,8 +2428,11 @@ struct aether_exception_frame *aether_task_dispatch(
             }
             child_afs_rights = (uint32_t)frame->rdx & AETHER_TASK_RIGHT_AFS_ALL;
             child_network_right = (frame->rdx & AETHER_TASK_RIGHT_NET) != 0;
+            child_system_control_right =
+                (frame->rdx & AETHER_TASK_RIGHT_SYSTEM_CONTROL) != 0;
             if ((child_afs_rights & ~current->afs_rights) != 0 ||
-                (child_network_right && !current->network_right)) {
+                (child_network_right && !current->network_right) ||
+                (child_system_control_right && !current->system_control_right)) {
                 frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EPERM;
                 return frame;
             }
@@ -2459,6 +2485,7 @@ struct aether_exception_frame *aether_task_dispatch(
         uint64_t handle = 0;
         int64_t result = load_aex_task(name, current->handle,
                                        child_afs_rights, child_network_right,
+                                       child_system_control_right,
                                        child_file_caps,
                                        child_file_cap_count,
                                        has_args ? &args : 0, &handle);
