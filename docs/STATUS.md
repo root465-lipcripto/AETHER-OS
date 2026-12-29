@@ -1530,3 +1530,18 @@ image, and GPT system disk before exercising the tests. These results are
 QEMU evidence only. Low-speed and SuperSpeed runtime HID coverage and physical
 AMD controller behavior remain open; the local QEMU HID models do not expose
 those cases.
+
+## 2026-12-29 — Full regression and AMD host-CPU refresh
+
+The current checkout passed `make test`, the BIOS boot/corruption/E820/large-
+kernel checks in `make qemu-test`, and the OVMF smoke, GOP pixel and empty,
+truncated and damaged kernel checks in `make uefi-test`. The UEFI run used the
+project-local QEMU and OVMF files because this runtime does not install them in
+the default system paths. `make host-kvm-test` also passed BIOS and UEFI with
+the actual AMD Ryzen Z2 A host profile (family 23, model 144, stepping 2),
+four vCPUs and the advertised AMD 2x2 topology. The UEFI desktop integration
+test passed from the development volume, checking icon hover, application
+launches, taskbar behavior, and window controls. Browser GET forms, including
+repeated multiple-selection parameters, passed the independent HTTP and HTTPS
+peer tests. These are QEMU/KVM results; bare-metal boot, physical storage and
+peripheral behavior remain unverified.
