@@ -10,6 +10,13 @@ elif ! command -v "$QEMU" >/dev/null 2>&1; then
 fi
 
 suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+cleanup_ephemeral_fixtures() {
+    local result=$?
+    if [[ "$result" -eq 0 ]]; then
+        rm -f "$ROOT"/build/*-"$suffix".*
+    fi
+}
+trap cleanup_ephemeral_fixtures EXIT
 image="$ROOT/build/user-session-$suffix.raw"
 child="$ROOT/build/aex-session-child-$suffix.aex"
 slow_child="$ROOT/build/aex-session-slow-child-$suffix.aex"
