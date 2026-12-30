@@ -2,6 +2,16 @@
 
 Date: 2026-12-29
 
+## 2026-12-29 — GitHub Actions host and firmware regression
+
+The first [AETHER OS checks run](https://github.com/root465-lipcripto/AETHER-OS/actions/runs/52641631609)
+passed on GitHub's Ubuntu 24.04 runners. The host job completed `make test`;
+the firmware job passed the desktop regression from the development volume
+under OVMF, then GPT system-disk coverage under UEFI and BIOS. QEMU used the
+EPYC-v4 CPU profile. These results verify the configured emulated paths and
+the CI dependency setup; they do not establish physical AMD or USB hardware
+compatibility.
+
 ## 2026-12-29 — System-wide process snapshot in UEFI desktop
 
 The complete desktop regression passed under OVMF/QEMU and BIOS QEMU with an
