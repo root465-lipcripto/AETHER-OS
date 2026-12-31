@@ -1497,12 +1497,17 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_puts(" length="); serial_put_u64(aether_hda_output_path_length());
                     serial_puts(" route=");
                     serial_puts(aether_hda_output_route_programmed()?"PASS":"FAIL");
+                    serial_puts(" format=");
+                    serial_puts(aether_hda_converter_format_configured()?"PASS":"FAIL");
+                    serial_puts(" fmt=");
+                    serial_put_hex_width(aether_hda_converter_format(),4);
                     serial_puts(" pin_enable=");
                     serial_puts(aether_hda_output_pin_enabled()?"PASS":"FAIL");
                 }
                 serial_putc('\n');
 #if AETHER_TEST_HDA == 1
                 if (!aether_hda_output_path_found() || !aether_hda_output_route_programmed() ||
+                    !aether_hda_converter_format_configured() ||
                     !aether_hda_output_pin_enabled()) {
                     serial_puts("AETHER HDA output route setup missing\n");
                     kernel_halt();

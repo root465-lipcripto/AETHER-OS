@@ -26,6 +26,8 @@
 #define HDA_PARAM_WIDGET_CAPABILITIES 0x09u
 #define HDA_PARAM_PIN_CAPABILITIES 0x0cu
 #define HDA_PARAM_CONNECTION_LIST 0x0eu
+#define HDA_PARAM_SUPPORTED_PCM 0x0au
+#define HDA_PARAM_SUPPORTED_FORMATS 0x0bu
 #define HDA_FUNCTION_GROUP_AUDIO 0x01u
 #define HDA_WIDGET_AUDIO_OUTPUT 0x00u
 #define HDA_WIDGET_AUDIO_INPUT 0x01u
@@ -35,6 +37,10 @@
 #define HDA_WIDGET_CONNECTION_LIST (1u<<8)
 #define HDA_PIN_OUTPUT (1u<<4)
 #define HDA_PIN_CONTROL_OUTPUT_ENABLE (1u<<6)
+#define HDA_PCM_16_BIT (1u<<17)
+#define HDA_PCM_48_KHZ (1u<<6)
+#define HDA_STREAM_FORMAT_PCM (1u<<0)
+#define HDA_FORMAT_48K_16BIT_STEREO 0x0011u
 #define HDA_WIDGET_MAX 128u
 #define HDA_CONNECTION_MAX (HDA_WIDGET_MAX*128u)
 
@@ -65,6 +71,8 @@ static uint8_t output_dac_node;
 static uint8_t output_path_length;
 static bool output_path_found;
 static bool output_route_programmed;
+static bool converter_format_configured;
+static uint16_t converter_format;
 static bool output_pin_enabled;
 static uint8_t output_route_nodes[HDA_WIDGET_MAX];
 static uint8_t output_route_inputs[HDA_WIDGET_MAX];
@@ -167,6 +175,35 @@ static bool codec_verb(uint8_t address, uint8_t node, uint16_t verb,
             write8(HDA_RIRBSTS,1u);
             if ((entry.extension&0x0fu)!=address || (entry.extension&0x10u)) {
                 error="unexpected unsolicited codec response"; return false;
+            }
+            *response=entry.response;
+            return true;
+        }
+        __asm__ volatile("pause");
+    }
+    error="codec command timed out";
+    return false;
+}
+
+static bool codec_verb16(uint8_t address,uint8_t node,uint8_t verb,
+                         uint16_t payload,uint32_t *response) {
+    uint16_t write_pointer=read16(HDA_CORBWP)&0xffu;
+    uint8_t next=(uint8_t)(write_pointer+1u);
+    uint32_t command=((uint32_t)(address&0x0fu)<<28)|((uint32_t)node<<20)|
+                     ((uint32_t)(verb&0x0fu)<<16)|payload;
+    corb[next]=command;
+    io_fence();
+    write16(HDA_CORBWP,next);
+    for (uint32_t i=0;i<HDA_POLL_LIMIT;++i) {
+        uint16_t pointer=read16(HDA_RIRBWP)&0xffu;
+        if (pointer!=rirb_read_pointer) {
+            io_fence();
+            struct hda_rirb_entry entry=rirb[pointer];
+            rirb_read_pointer=(uint8_t)pointer;
+            write8(HDA_RIRBSTS,1u);
+            if ((entry.extension&0x0fu)!=address || (entry.extension&0x10u)) {
+                error="unexpected unsolicited codec response";
+                return false;
             }
             *response=entry.response;
             return true;
@@ -340,6 +377,28 @@ static bool program_output_route(void) {
     }
     output_route_programmed=true;
     uint32_t current;
+    uint32_t pcm_capabilities,stream_formats;
+    if (!codec_parameter(codec_address,output_dac_node,HDA_PARAM_SUPPORTED_PCM,
+                         &pcm_capabilities) ||
+        !codec_parameter(codec_address,output_dac_node,HDA_PARAM_SUPPORTED_FORMATS,
+                         &stream_formats)) {
+        error="cannot query HDA converter PCM capabilities";
+        return false;
+    }
+    if (!(stream_formats&HDA_STREAM_FORMAT_PCM) ||
+        !(pcm_capabilities&HDA_PCM_16_BIT) || !(pcm_capabilities&HDA_PCM_48_KHZ)) {
+        error="HDA converter lacks 48 kHz 16-bit PCM";
+        return false;
+    }
+    if (!codec_verb16(codec_address,output_dac_node,0x02u,
+                      HDA_FORMAT_48K_16BIT_STEREO,&current) ||
+        !codec_verb16(codec_address,output_dac_node,0x0au,0,&current) ||
+        (uint16_t)current!=HDA_FORMAT_48K_16BIT_STEREO) {
+        error="HDA converter PCM format did not read back";
+        return false;
+    }
+    converter_format=HDA_FORMAT_48K_16BIT_STEREO;
+    converter_format_configured=true;
     if (!codec_verb(codec_address,output_pin_node,0x0f07u,0,&current)) {
         error="cannot read HDA pin widget control";
         return false;
@@ -479,6 +538,8 @@ uint16_t aether_hda_output_converter_count(void) { return output_converter_count
 uint16_t aether_hda_pin_complex_count(void) { return pin_complex_count; }
 bool aether_hda_output_path_found(void) { return output_path_found; }
 bool aether_hda_output_route_programmed(void) { return output_route_programmed; }
+bool aether_hda_converter_format_configured(void) { return converter_format_configured; }
+uint16_t aether_hda_converter_format(void) { return converter_format; }
 uint8_t aether_hda_output_pin_node(void) { return output_pin_node; }
 uint8_t aether_hda_output_dac_node(void) { return output_dac_node; }
 uint8_t aether_hda_output_path_length(void) { return output_path_length; }

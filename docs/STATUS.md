@@ -9,8 +9,10 @@ saves route connection indexes and programs/read-backs connection selectors
 for widgets with more than one input. It then sets and reads back the pin's
 output-enable bit. The BIOS/UEFI QEMU fixture passes route and pin setup, but
 its route widgets each have a single connection, so multi-input selector
-programming is not covered by QEMU. Converter format and PCM DMA remain
-unconfigured; audible playback is not claimed.
+programming is not covered by QEMU. The output converter now confirms PCM,
+16-bit, and 48 kHz support, sets 48 kHz/16-bit/stereo format `0x0011`, and
+reads it back. Stream DMA remains unconfigured; audible playback is not
+claimed.
 See [HDA](HDA.md).
 
 ## 2026-12-31 — HDA output-path discovery

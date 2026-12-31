@@ -17,8 +17,10 @@ and one codec selected. After finding a route, it saves the selected input
 index for each widget in the path, programs connection selectors on widgets
 with multiple inputs, and reads each selector back. It then reads the pin
 widget control, sets the output-enable bit while preserving other controls,
-and verifies the bit by reading back. It does not configure a converter, stream
-descriptor or PCM buffer, and it does not expose an audio syscall or service.
+and verifies the bit by reading back. It queries the output converter's PCM
+capabilities, programs 48 kHz/16-bit/stereo PCM, and reads the format back. It
+does not configure a stream descriptor or PCM buffer, and it does not expose
+an audio syscall or service.
 
 On 2026-12-31, `make hda-qemu-test` passed with QEMU `intel-hda` and
 `hda-duplex` under SeaBIOS and OVMF. Both paths discovered codec address 0,
@@ -26,9 +28,10 @@ ID `1af4:0022`, with one audio function group, four widgets, one output
 converter and two pin-complex widgets discovered. The test finds the output
 path from DAC node 2 to line-out pin node 3 through two widgets and verifies
 pin output-enable readback under both firmware paths. This verifies controller
-reset, repeated DMA-ring commands, RIRB acknowledgements, connection traversal
-and selector/pin-control setup. QEMU's tested route has only one connection
-per route widget, so selector writes for a multi-input widget are implemented
+reset, repeated DMA-ring commands, RIRB acknowledgements, connection traversal,
+selector/pin-control setup, and converter-format readback of `0x0011`. QEMU's
+tested route has only one connection per route widget, so selector writes for
+a multi-input widget are implemented
 but not exercised by this fixture. Audible playback and capture are not
 verified. The emulated codec is QEMU's device, not the AMD HD Audio hardware
 inventoried on the development machine.
@@ -48,8 +51,7 @@ boot if no supported controller is present.
 
 ## Next work
 
-The next driver stages are converter and PCM format negotiation, bounded DMA
-playback and a ring-3 audio API. HDA interrupts,
+The next driver stages are bounded DMA playback and a ring-3 audio API. HDA interrupts,
 hotplug, capture, multiple codecs/controllers, physical AMD compatibility and
 a desktop sound service remain unverified or unimplemented.
 
