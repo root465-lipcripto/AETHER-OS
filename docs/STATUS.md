@@ -2,14 +2,15 @@
 
 Date: 2026-12-31
 
-## 2026-12-31 — HDA output pin activation
+## 2026-12-31 — HDA route and output pin setup
 
 After finding an output-capable pin and an upstream converter, the HDA probe
-now reads the pin widget control, sets the output-enable bit without changing
-the remaining controls, and verifies the bit by reading the control back.
-Dedicated BIOS and UEFI QEMU runs require this readback to pass. This enables
-the pin widget only; connection selection, converter format and PCM DMA are
-not configured, so audible playback is not claimed.
+saves route connection indexes and programs/read-backs connection selectors
+for widgets with more than one input. It then sets and reads back the pin's
+output-enable bit. The BIOS/UEFI QEMU fixture passes route and pin setup, but
+its route widgets each have a single connection, so multi-input selector
+programming is not covered by QEMU. Converter format and PCM DMA remain
+unconfigured; audible playback is not claimed.
 See [HDA](HDA.md).
 
 ## 2026-12-31 — HDA output-path discovery

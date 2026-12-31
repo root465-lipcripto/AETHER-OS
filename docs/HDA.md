@@ -13,11 +13,12 @@ interrupt status so the controller accepts the next command at its response
 threshold. It parses short and long connection-list entries, expands bounded
 NID ranges, checks output pin capabilities and finds a bounded upstream path
 from a pin to an output converter. The driver currently keeps one controller
-and one codec selected. After finding a route, it reads the pin widget control,
-sets the output-enable bit while preserving the other controls, and verifies
-the bit by reading back. It does not program connection selectors, configure a
-converter, stream descriptor or PCM buffer, and it does not expose an audio
-syscall or service.
+and one codec selected. After finding a route, it saves the selected input
+index for each widget in the path, programs connection selectors on widgets
+with multiple inputs, and reads each selector back. It then reads the pin
+widget control, sets the output-enable bit while preserving other controls,
+and verifies the bit by reading back. It does not configure a converter, stream
+descriptor or PCM buffer, and it does not expose an audio syscall or service.
 
 On 2026-12-31, `make hda-qemu-test` passed with QEMU `intel-hda` and
 `hda-duplex` under SeaBIOS and OVMF. Both paths discovered codec address 0,
@@ -26,9 +27,11 @@ converter and two pin-complex widgets discovered. The test finds the output
 path from DAC node 2 to line-out pin node 3 through two widgets and verifies
 pin output-enable readback under both firmware paths. This verifies controller
 reset, repeated DMA-ring commands, RIRB acknowledgements, connection traversal
-and the pin-control verb; it does not verify audible playback or capture. The
-emulated codec is QEMU's device, not the AMD HD Audio hardware inventoried on
-the development machine.
+and selector/pin-control setup. QEMU's tested route has only one connection
+per route widget, so selector writes for a multi-input widget are implemented
+but not exercised by this fixture. Audible playback and capture are not
+verified. The emulated codec is QEMU's device, not the AMD HD Audio hardware
+inventoried on the development machine.
 
 ## Test
 
@@ -45,8 +48,8 @@ boot if no supported controller is present.
 
 ## Next work
 
-The next driver stages are connection-selector programming, converter and PCM
-format negotiation, bounded DMA playback and a ring-3 audio API. HDA interrupts,
+The next driver stages are converter and PCM format negotiation, bounded DMA
+playback and a ring-3 audio API. HDA interrupts,
 hotplug, capture, multiple codecs/controllers, physical AMD compatibility and
 a desktop sound service remain unverified or unimplemented.
 

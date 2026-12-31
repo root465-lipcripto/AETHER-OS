@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+) path=PASS dac=(\d+) pin=(\d+) length=(\d+) pin_enable=PASS")
+MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+) path=PASS dac=(\d+) pin=(\d+) length=(\d+) route=PASS pin_enable=PASS")
 
 def run(firmware: str, work: Path) -> None:
     qemu=os.environ.get("AETHER_QEMU","qemu-system-x86_64")
