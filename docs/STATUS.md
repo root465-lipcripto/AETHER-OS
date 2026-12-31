@@ -2,6 +2,17 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — Taskbar UTC date and time
+
+Expanded the desktop taskbar clock to show `MM-DD HH:MM` in UTC. The
+compositor reads month and day from the kernel's validated RTC snapshot and
+refreshes the display alongside the minute; when the RTC reports no valid
+date, the bar shows a dashed placeholder. The date is explicitly UTC because
+user-configurable timezone conversion is not implemented. Host desktop tests
+passed, and `scripts/test-desktop-image-qemu.py` passed from the UEFI
+development volume with the desktop applications, taskbar, window controls,
+and ACPI poweroff checks. This is QEMU evidence, not a physical AMD test.
+
 ## 2026-12-31 — Native browser multiline forms
 
 Added bounded HTML `<textarea>` controls to AETHER Web: source text initializes

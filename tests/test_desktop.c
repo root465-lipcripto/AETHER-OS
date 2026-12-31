@@ -90,11 +90,12 @@ int main(void) {
     assert(aether_menu_move_selection(4, 1, "term") == 4);
     assert(aether_menu_move_selection(0, 1, "missing") == -1);
     const char titles[4][17] = {"FILES", "SETTINGS", "EDITOR", "BROWSER"};
-    assert(aether_bar_pixel(200, 370, false, -1, 0, 0, 0, titles, "12:34", "", -1) == 0xff42657du);
-    assert(aether_bar_pixel(10, 290, true, 0, 0, 0, 0, titles, "12:34", "", 0) != 0);
-    assert(aether_bar_pixel(10, 290, false, 0, 0, 0, 0, titles, "12:34", "", -1) == 0);
-    assert(aether_bar_pixel(100, 395, false, -1, 1, 1, 4, titles, "12:34", "", -1) == 0xff7893a8u);
-    assert(aether_bar_pixel(100, 395, false, -1, 1, 0, 0, titles, "12:34", "", -1) == 0xff80d6f4u);
+    assert(aether_bar_pixel(200, 370, false, -1, 0, 0, 0, titles, "12-31 12:34", "", -1) == 0xff42657du);
+    assert(aether_bar_pixel(10, 290, true, 0, 0, 0, 0, titles, "12-31 12:34", "", 0) != 0);
+    assert(aether_bar_pixel(10, 290, false, 0, 0, 0, 0, titles, "12-31 12:34", "", -1) == 0);
+    assert(aether_bar_pixel(100, 395, false, -1, 1, 1, 4, titles, "12-31 12:34", "", -1) == 0xff7893a8u);
+    assert(aether_bar_pixel(100, 395, false, -1, 1, 0, 0, titles, "12-31 12:34", "", -1) == 0xff80d6f4u);
+    assert(aether_bar_text_pixel(581, 380, 580, 380, "12-31 12:34", 1) != 0);
     puts("desktop settings, icons and taskbar tests passed");
     return 0;
 }

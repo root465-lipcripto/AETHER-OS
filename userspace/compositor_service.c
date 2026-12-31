@@ -111,7 +111,7 @@ static bool menu_open, bar_capture, bar_dirty;
 static int menu_hover = -1;
 static int menu_selected = -1;
 static char menu_query[16];
-static char bar_clock[6] = "--:--";
+static char bar_clock[12] = "----- --:--";
 static uint64_t clock_second = UINT64_MAX;
 static uint64_t next_z_order;
 static uint32_t focused_window = NO_WINDOW;
@@ -1482,16 +1482,23 @@ int64_t aether_main(void) {
         if (second != clock_second) {
             clock_second = second;
             uint64_t utc = (uint64_t)aether_call0(AETHER_SYS_CLOCK_UTC);
-            char next[5] = {'-', '-', ':', '-', '-'};
+            char next[11] = {'-', '-', '-', '-', '-', ' ', '-', '-', ':', '-', '-'};
             if (utc) {
+                unsigned month = (unsigned)(utc / 100000000u % 100u);
+                unsigned day = (unsigned)(utc / 1000000u % 100u);
                 unsigned hh = (unsigned)(utc / 10000u % 100u);
                 unsigned mm = (unsigned)(utc / 100u % 100u);
-                next[0] = (char)('0' + hh / 10u); next[1] = (char)('0' + hh % 10u);
-                next[3] = (char)('0' + mm / 10u); next[4] = (char)('0' + mm % 10u);
+                next[0] = (char)('0' + month / 10u); next[1] = (char)('0' + month % 10u);
+                next[2] = '-';
+                next[3] = (char)('0' + day / 10u); next[4] = (char)('0' + day % 10u);
+                next[6] = (char)('0' + hh / 10u); next[7] = (char)('0' + hh % 10u);
+                next[8] = ':';
+                next[9] = (char)('0' + mm / 10u); next[10] = (char)('0' + mm % 10u);
             }
-            for (unsigned i = 0; i < 5; ++i) {
+            for (unsigned i = 0; i < sizeof(next); ++i) {
                 if (bar_clock[i] != next[i]) { bar_clock[i] = next[i]; bar_dirty = true; }
             }
+            bar_clock[sizeof(next)] = '\0';
         }
         if (bar_dirty) {
             bar_dirty = false;

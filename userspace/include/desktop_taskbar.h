@@ -113,7 +113,7 @@ static inline uint32_t aether_bar_text_pixel(int x, int y, int left, int top,
 }
 static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
                                        unsigned active_mask, unsigned minimized_mask, unsigned focused,
-                                       const char titles[4][17], const char clock[6],
+                                       const char titles[4][17], const char clock[12],
                                        const char *query, int selected_app) {
     if (menu && aether_menu_contains(x, y)) {
         if (x == AETHER_MENU_LEFT || x == AETHER_MENU_RIGHT - 1 ||
@@ -175,7 +175,7 @@ static inline uint32_t aether_bar_pixel(int x, int y, bool menu, int hover_app,
         }
     }
     if (x >= AETHER_BAR_CLOCK_LEFT) {
-        uint32_t text = aether_bar_text_pixel(x, y, 580, 380, clock, 2);
+        uint32_t text = aether_bar_text_pixel(x, y, 580, 380, clock, 1);
         if (text) return text;
     }
     return color;

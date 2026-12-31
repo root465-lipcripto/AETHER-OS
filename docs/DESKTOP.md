@@ -53,8 +53,9 @@ maximize. A maximized window fills the 638×352 client area, with its
 title bar and border inside the 640×370 work area. The taskbar remains
 visible. The application receives a resize event and redraws at the new
 size. Files displays more rows, Editor expands its text viewport, and
-AETHER Web reflows the document. The clock uses the kernel
-RTC in UTC and displays dashes when the RTC is unavailable.
+AETHER Web reflows the document. The taskbar clock shows month, day, and time
+in UTC (`MM-DD HH:MM`) from the kernel RTC. It displays dashes when the RTC
+is unavailable.
 
 ## Icons and settings
 
