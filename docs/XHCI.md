@@ -99,10 +99,11 @@ remain unsupported.
   power-of-two microframe field; high-/SuperSpeed intervals 1 through 16 map
   directly to exponents 0 through 15. Runtime reports are verified for
   full-speed keyboard and mouse devices and a high-speed mouse; low-speed and
-  SuperSpeed devices still need QEMU coverage.
+  SuperSpeed runtime HID still need QEMU coverage.
 - USB keyboard and mouse delivery, including hotplug, is verified in QEMU only.
-  Physical AMD USB controllers, full-speed devices, and alternate HID
-  protocols remain untested.
+  BIOS and UEFI cover full-speed keyboard/mouse delivery and multi-device
+  hotplug. Physical AMD USB controllers, low-/SuperSpeed devices, and alternate
+  HID protocols remain untested.
 - Multi-device keyboard and mouse delivery has BIOS and UEFI QEMU evidence.
   Simultaneous devices of the same type remain untested.
 - The primary xHCI interrupter uses one MSI-X entry routed to the BSP xAPIC
