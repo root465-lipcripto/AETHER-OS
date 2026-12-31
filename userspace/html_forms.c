@@ -7,6 +7,17 @@ static bool equal(const char *s, const char *word) {
     return !s[i] && !word[i];
 }
 static unsigned length(const char *s) { unsigned n=0; while (s[n]) ++n; return n; }
+static unsigned next_utf8(const char *s, unsigned size, unsigned at) {
+    if (at>=size) return at;
+    uint8_t first=(uint8_t)s[at];
+    unsigned bytes=first>=0xf0u && first<=0xf4u ? 4u :
+                   first>=0xe0u && first<=0xefu ? 3u :
+                   first>=0xc2u && first<=0xdfu ? 2u : 1u;
+    if (at+bytes>size) return at+1u;
+    for (unsigned i=1; i<bytes; ++i)
+        if (((uint8_t)s[at+i]&0xc0u)!=0x80u) return at+1u;
+    return at+bytes;
+}
 static bool option_is_selected(const struct aether_html_forms *f, uint16_t node) {
     return (f->option_selected[node>>3] & (uint8_t)(1u<<(node&7u))) != 0;
 }
@@ -93,10 +104,11 @@ bool aether_html_forms_init(const struct aether_html_document *d, struct aether_
     for (uint16_t i=1; i<d->node_count; ++i) {
         const struct aether_html_node *n=&d->nodes[i];
         if (n->tag!=AETHER_HTML_INPUT && n->tag!=AETHER_HTML_BUTTON &&
-            n->tag!=AETHER_HTML_SELECT) continue;
+            n->tag!=AETHER_HTML_SELECT && n->tag!=AETHER_HTML_TEXTAREA) continue;
         const char *type=aether_html_string(d,n->type);
         enum aether_control_kind kind;
-        if (n->tag==AETHER_HTML_SELECT) kind=AETHER_CONTROL_SELECT;
+        if (n->tag==AETHER_HTML_TEXTAREA) kind=AETHER_CONTROL_TEXTAREA;
+        else if (n->tag==AETHER_HTML_SELECT) kind=AETHER_CONTROL_SELECT;
         else if (n->tag==AETHER_HTML_BUTTON) {
             if (*type && !equal(type,"submit")) continue;
             kind=AETHER_CONTROL_SUBMIT;
@@ -113,12 +125,30 @@ bool aether_html_forms_init(const struct aether_html_document *d, struct aether_
         *c=(struct aether_html_control){.node=i,.form=parent,.kind=(uint8_t)kind,
             .flags=n->form_flags,.checked=(n->form_flags&AETHER_HTML_ATTR_CHECKED)!=0};
         const char *value=aether_html_string(d,n->value);
+        if (kind==AETHER_CONTROL_TEXTAREA) value="";
         if ((kind==AETHER_CONTROL_CHECKBOX || kind==AETHER_CONTROL_RADIO) &&
             !(n->form_flags&AETHER_HTML_ATTR_VALUE_PRESENT)) value="on";
         unsigned size=length(value);
         if (size>=AETHER_HTML_VALUE_MAX) return false;
         for (unsigned j=0; j<=size; ++j) c->value[j]=value[j];
         c->length=c->cursor=size;
+        if (kind==AETHER_CONTROL_TEXTAREA) {
+            for (uint16_t child=n->first; child; child=d->nodes[child].next) {
+                if (d->nodes[child].tag!=AETHER_HTML_TEXT) continue;
+                const struct aether_html_node *text=&d->nodes[child];
+                const char *initial=aether_html_string(d,text->text);
+                for (unsigned at=0; at<text->text.length; ++at) {
+                    char ch=initial[at];
+                    if (ch=='\r') {
+                        if (at+1u<text->text.length && initial[at+1u]=='\n') ++at;
+                        ch='\n';
+                    }
+                    if (c->length+1u>=AETHER_HTML_VALUE_MAX) return false;
+                    c->value[c->length++]=ch;
+                }
+            }
+            c->value[c->length]=0; c->cursor=c->length;
+        }
         if (kind==AETHER_CONTROL_SELECT) {
             bool multiple=(n->form_flags&AETHER_HTML_ATTR_MULTIPLE)!=0;
             uint16_t first=0, selected=0;
@@ -160,7 +190,8 @@ uint16_t aether_html_forms_next(struct aether_html_forms *f) {
 }
 bool aether_html_forms_edit(struct aether_html_forms *f, uint32_t key) {
     struct aether_html_control *c=f ? aether_html_control(f,f->focused) : 0;
-    if (!c || c->kind!=AETHER_CONTROL_TEXT || (c->flags&AETHER_HTML_ATTR_DISABLED)) return false;
+    if (!c || (c->kind!=AETHER_CONTROL_TEXT && c->kind!=AETHER_CONTROL_TEXTAREA) ||
+        (c->flags&AETHER_HTML_ATTR_DISABLED)) return false;
     if (key==AETHER_KEY_LEFT) {
         if (c->cursor) {
             --c->cursor;
@@ -173,8 +204,44 @@ bool aether_html_forms_edit(struct aether_html_forms *f, uint32_t key) {
             while (c->cursor<c->length && ((uint8_t)c->value[c->cursor]&0xc0u)==0x80u) ++c->cursor;
         }
     }
-    else if (key==AETHER_KEY_HOME) c->cursor=0;
-    else if (key==AETHER_KEY_END) c->cursor=c->length;
+    else if (key==AETHER_KEY_HOME) {
+        if (c->kind==AETHER_CONTROL_TEXTAREA)
+            while (c->cursor && c->value[c->cursor-1u]!='\n') --c->cursor;
+        else c->cursor=0;
+    }
+    else if (key==AETHER_KEY_END) {
+        if (c->kind==AETHER_CONTROL_TEXTAREA)
+            while (c->cursor<c->length && c->value[c->cursor]!='\n') ++c->cursor;
+        else c->cursor=c->length;
+    }
+    else if ((key==AETHER_KEY_UP || key==AETHER_KEY_DOWN) &&
+             c->kind==AETHER_CONTROL_TEXTAREA) {
+        unsigned line_start=c->cursor;
+        while (line_start && c->value[line_start-1u]!='\n') --line_start;
+        unsigned column=0;
+        for (unsigned at=line_start; at<c->cursor; at=next_utf8(c->value,c->length,at)) ++column;
+        if (key==AETHER_KEY_UP) {
+            if (!line_start) return true;
+            unsigned previous_end=line_start-1u, previous_start=previous_end;
+            while (previous_start && c->value[previous_start-1u]!='\n') --previous_start;
+            c->cursor=previous_start;
+            while (column && c->cursor<previous_end) {
+                --column;
+                c->cursor=next_utf8(c->value,previous_end,c->cursor);
+            }
+        } else {
+            unsigned line_end=c->cursor;
+            while (line_end<c->length && c->value[line_end]!='\n') ++line_end;
+            if (line_end==c->length) return true;
+            unsigned next_start=line_end+1u, next_end=next_start;
+            while (next_end<c->length && c->value[next_end]!='\n') ++next_end;
+            c->cursor=next_start;
+            while (column && c->cursor<next_end) {
+                --column;
+                c->cursor=next_utf8(c->value,next_end,c->cursor);
+            }
+        }
+    }
     else if (key==AETHER_KEY_DELETE) {
         if (c->cursor<c->length) {
             unsigned end=c->cursor+1u;
@@ -193,6 +260,10 @@ bool aether_html_forms_edit(struct aether_html_forms *f, uint32_t key) {
                 c->value[i]=c->value[i+end-c->cursor];
             c->length-=end-c->cursor;
         }
+    } else if (c->kind==AETHER_CONTROL_TEXTAREA && (key=='\n' || key=='\r') &&
+               c->length+1u<AETHER_HTML_VALUE_MAX) {
+        for (unsigned i=c->length+1u; i>c->cursor; --i) c->value[i]=c->value[i-1u];
+        c->value[c->cursor++]='\n'; ++c->length;
     } else if (key>=32 && key<=126 && c->length+1u<AETHER_HTML_VALUE_MAX) {
         for (unsigned i=c->length+1u; i>c->cursor; --i) c->value[i]=c->value[i-1];
         c->value[c->cursor++]=(char)key; ++c->length;
@@ -283,6 +354,11 @@ static bool encode(char *out, size_t cap, size_t *at, const char *s) {
     static const char hex[]="0123456789ABCDEF";
     while (*s) {
         unsigned char c=(unsigned char)*s++;
+        if (c=='\n') {
+            if (!put(out,cap,at,'%') || !put(out,cap,at,'0') || !put(out,cap,at,'D') ||
+                !put(out,cap,at,'%') || !put(out,cap,at,'0') || !put(out,cap,at,'A')) return false;
+            continue;
+        }
         if ((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') ||
             c=='*' || c=='-' || c=='.' || c=='_') {
             if (!put(out,cap,at,(char)c)) return false;
@@ -304,7 +380,7 @@ bool aether_html_forms_query(const struct aether_html_document *d, const struct 
         const struct aether_html_control *c=&f->controls[i];
         if (c->form!=owner || (c->flags&AETHER_HTML_ATTR_DISABLED)) continue;
         if ((c->flags&AETHER_HTML_ATTR_REQUIRED) &&
-            ((c->kind==AETHER_CONTROL_TEXT && !c->length) ||
+            (( (c->kind==AETHER_CONTROL_TEXT || c->kind==AETHER_CONTROL_TEXTAREA) && !c->length) ||
              (c->kind==AETHER_CONTROL_CHECKBOX && !c->checked) ||
              (c->kind==AETHER_CONTROL_SELECT &&
               (!(c->flags&AETHER_HTML_ATTR_MULTIPLE) && (!c->selected_option || !c->length))))) return false;

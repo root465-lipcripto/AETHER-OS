@@ -305,6 +305,7 @@ quote ICMPv6 PTB resegmentation under BIOS and UEFI.
 - [x] Render ordered-list decimal, alphabetic and Roman marker styles from the HTML `type` attribute, with bounded decimal fallback.
 - [x] Add single-selection HTML lists with enabled-option keyboard navigation and selected-value GET encoding; verify the browser flow against an independent HTTP peer.
 - [x] Add multiple-selection HTML lists with independent Space toggles, disabled-option skipping, required-value validation and repeated GET parameters; verify the browser flow against HTTP and HTTPS peers in UEFI QEMU.
+- [x] Add bounded multiline HTML text areas with initial text, cursor movement, insertion/deletion and CRLF-normalized GET encoding; verify typed multiline values reach independent HTTP and HTTPS peers in UEFI QEMU.
 - [x] Associate explicit and implicit HTML labels with supported controls; verify layout hit targets and control mapping in host tests.
 - Add HTML/CSS/JavaScript compatibility in standards-based increments and use browser conformance suites.
 - Expand hardware support based on named devices and reproducible test machines.

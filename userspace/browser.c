@@ -365,7 +365,8 @@ static bool relayout(void) {
 static void submit_form(uint16_t node) {
     char query[ADDRESS], destination[ADDRESS], target[ADDRESS]; uint16_t form=0;
     const struct aether_html_control *active=aether_html_control_const(&page->forms,node);
-    if (active && active->kind==AETHER_CONTROL_TEXT) {
+    if (active && (active->kind==AETHER_CONTROL_TEXT ||
+                   active->kind==AETHER_CONTROL_TEXTAREA)) {
         for (unsigned i=0; i<page->forms.count; ++i) {
             const struct aether_html_control *c=&page->forms.controls[i];
             if (c->form==active->form && c->kind==AETHER_CONTROL_SUBMIT) {
@@ -447,6 +448,9 @@ static bool form_key(uint32_t key) {
         return true;
     }
     if (key=='\r' || key=='\n') {
+        if (c->kind==AETHER_CONTROL_TEXTAREA) {
+            (void)aether_html_forms_edit(&page->forms,'\n'); return true;
+        }
         if (c->kind==AETHER_CONTROL_CHECKBOX) c->checked=!c->checked;
         else if (c->kind==AETHER_CONTROL_RADIO)
             (void)aether_html_forms_radio(&page->document,&page->forms,c->node,0);
@@ -465,7 +469,9 @@ static bool form_key(uint32_t key) {
         return true;
     }
     if (key==' ' && c->kind==AETHER_CONTROL_SUBMIT) { submit_form(c->node); return true; }
-    if (c->kind==AETHER_CONTROL_TEXT) { (void)aether_html_forms_edit(&page->forms,key); return true; }
+    if (c->kind==AETHER_CONTROL_TEXT || c->kind==AETHER_CONTROL_TEXTAREA) {
+        (void)aether_html_forms_edit(&page->forms,key); return true;
+    }
     return true;
 }
 int64_t aether_main(void) {

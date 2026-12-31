@@ -41,6 +41,7 @@ def main():
         (work/"index.html").write_text(
             "<p><a href='about.html#section'>Open local</a></p>"
             "<form action='about.html' method='get'><input name='q' required>"
+            "<textarea name='note' required></textarea>"
             "<input type='checkbox' name='all'>"
             "<select name='theme'><option value='plain'>Plain</option><option value='deep'>Deep</option></select>"
             "<select name='topic' multiple><option value='one'>One</option>"
@@ -52,7 +53,8 @@ def main():
             "<h1 id='section' style='color:#14a03c'>Local</h1>"
             f"<p><a href='{scheme}://example.test:8080/page'>Open remote</a></p>"
             f"<form action='{scheme}://example.test:8080/redirect' method='get'>"
-            "<input name='q' required><input type='checkbox' name='all'>"
+            "<input name='q' required><textarea name='note' required></textarea>"
+            "<input type='checkbox' name='all'>"
             "<select name='theme'><option value='plain'>Plain</option><option value='deep'>Deep</option></select>"
             "<select name='topic' multiple><option value='one'>One</option>"
             "<option value='two'>Two</option><option value='three'>Three</option></select>"
@@ -174,7 +176,8 @@ def main():
                                 action("send-key",{"keys":[{"type":"qcode","data":name}],"hold-time":80})
                                 time.sleep(.3)
                             # Edit text, toggle checkbox and multiple options, then submit GET.
-                            for name in ("tab","a","spc","b","tab","spc","tab","right",
+                            for name in ("tab","a","spc","b","tab","x","ret","y",
+                                         "tab","spc","tab","right",
                                          "tab","right","spc","right","spc","tab","right","tab","ret"):
                                 send_key(name)
                             deadline=time.monotonic()+20
@@ -208,7 +211,8 @@ def main():
                             net.test_router_discovery(connection,global_echo=False,dns=True)
                             time.sleep(1.2)  # Complete DAD before the browser starts its DNS lookup.
                             move(0,18)
-                            for name in ("tab","a","spc","b","tab","spc","tab","right",
+                            for name in ("tab","a","spc","b","tab","x","ret","y",
+                                         "tab","spc","tab","right",
                                          "tab","right","spc","right","spc","tab","right","tab","ret"):
                                 send_key(name)
                             try:
@@ -401,7 +405,7 @@ def serve_http(connection):
         require(offset<=len(request),"out of order request")
         request.extend(data[min(len(data),len(request)-offset):])
         send(port,remote+1,client+len(request),0x10)
-    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP redirect request")
+    require(request.startswith(b"GET /redirect?q=a+b&note=x%0D%0Ay&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),"HTTP redirect request")
     response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
     send(port,remote+1,client+len(request),0x18,response)
     while True:
@@ -480,7 +484,7 @@ def serve_https(connection,cert,key,redirected=False):
                                           "<p style='color:#01a654'>BOTTOM SCROLL MARKER</p>").encode()
                                     response=b"HTTP/1.1 200 OK\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body
                                 else:
-                                    require(request.startswith(b"GET /redirect?q=a+b&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
+                                    require(request.startswith(b"GET /redirect?q=a+b&note=x%0D%0Ay&all=on&theme=deep&topic=two&topic=three&mode=fast HTTP/1.1\r\nHost: example.test:8080\r\n"),
                                             "HTTPS redirect request")
                                     response=b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"
                                 tls.write(response)

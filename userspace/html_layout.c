@@ -83,7 +83,7 @@ static const char *tag_string(unsigned tag) {
     static const char *const names[] = {"","", "html","head","body","title","style","script",
         "p","div","span","h1","h2","h3","a","br","hr","ul","ol","li","pre","b",
         "strong","i","em","meta","link","img","form","input","button","select","option",
-        "label"};
+        "label","textarea"};
     return tag<sizeof(names)/sizeof(names[0]) ? names[tag] : "";
 }
 static bool has_class(const char *s, const char *name) {
@@ -263,13 +263,57 @@ static bool control(struct flow *f, const struct aether_html_document *d,
     st.color=(c->flags&AETHER_HTML_ATTR_DISABLED) ? 0xff808080u :
              focused ? 0xff1859a9u : 0xff36566fu;
     unsigned width=c->kind==AETHER_CONTROL_TEXT || c->kind==AETHER_CONTROL_SELECT ? 16u :
+                   c->kind==AETHER_CONTROL_TEXTAREA ? 18u :
                    c->kind==AETHER_CONTROL_CHECKBOX || c->kind==AETHER_CONTROL_RADIO ? 3u : 8u;
-    if (f->pending && f->x && f->x+width+1u>f->columns) newline(f,false);
+    if (c->kind==AETHER_CONTROL_TEXTAREA) {
+        if (f->x || f->pending) newline(f,false);
+    } else if (f->pending && f->x && f->x+width+1u>f->columns) newline(f,false);
     else if (f->pending && f->x && !glyph(f,' ',st,0)) return false;
     f->pending=false;
     if (width>f->columns) width=f->columns;
     if (f->x+width>f->columns) newline(f,false);
     f->control=c->node;
+    if (c->kind==AETHER_CONTROL_TEXTAREA) {
+        if (!glyph(f,'+',st,0)) return false;
+        for (unsigned i=0; i<16u; ++i) if (!glyph(f,'-',st,0)) return false;
+        if (!glyph(f,'+',st,0)) return false;
+        newline(f,true);
+        uint32_t codepoints[AETHER_HTML_VALUE_MAX];
+        uint16_t rows[AETHER_HTML_VALUE_MAX+1u], columns[AETHER_HTML_VALUE_MAX+1u];
+        unsigned count=0,row=0,column=0,cursor_row=0,cursor_column=0;
+        for (size_t at=0; at<c->length && count<AETHER_HTML_VALUE_MAX;) {
+            if (at==c->cursor) { cursor_row=row; cursor_column=column; }
+            size_t used; uint32_t cp=decode(c->value+at,c->length-at,&used);
+            codepoints[count]=cp; rows[count]=(uint16_t)row; columns[count]=(uint16_t)column;
+            ++count; at+=used;
+            if (cp=='\n') { ++row; column=0; }
+            else if (++column>=14u) { ++row; column=0; }
+        }
+        if (c->cursor==c->length) { cursor_row=row; cursor_column=column; }
+        unsigned first_row=cursor_row>1u ? cursor_row-1u : 0u;
+        for (unsigned line=0; line<2u; ++line) {
+            if (!glyph(f,'|',st,0)) return false;
+            for (unsigned col=0; col<14u; ++col) {
+                uint32_t cp='_';
+                unsigned target_row=first_row+line;
+                for (unsigned i=0; i<count; ++i) {
+                    if (rows[i]==target_row && columns[i]==col && codepoints[i]!='\n') {
+                        cp=codepoints[i]; break;
+                    }
+                }
+                if (focused && target_row==cursor_row && col==cursor_column) cp='|';
+                if (cp<32u || cp>126u) cp='?';
+                if (!glyph(f,cp,st,0)) return false;
+            }
+            if (!glyph(f,'|',st,0)) return false;
+            if (line==0u) newline(f,true);
+        }
+        if (!glyph(f,'+',st,0)) return false;
+        for (unsigned i=0; i<16u; ++i) if (!glyph(f,'-',st,0)) return false;
+        if (!glyph(f,'+',st,0)) return false;
+        f->control=0; f->pending=true;
+        return true;
+    }
     if (!glyph(f,c->kind==AETHER_CONTROL_RADIO ? '(' : '[',st,0)) return false;
     if (c->kind==AETHER_CONTROL_TEXT) {
         uint32_t chars[AETHER_HTML_VALUE_MAX];
@@ -432,7 +476,7 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
                 active_control=label_control(d,forms,id);
             if (st.display==AETHER_HTML_NONE) { id=n->next; continue; }
             if (n->tag==AETHER_HTML_INPUT || n->tag==AETHER_HTML_BUTTON ||
-                n->tag==AETHER_HTML_SELECT) {
+                n->tag==AETHER_HTML_SELECT || n->tag==AETHER_HTML_TEXTAREA) {
                 const struct aether_html_control *c=aether_html_control_const(forms,id);
                 if (c && !control(&f,d,c,st,forms->focused==id)) return AETHER_HTML_LIMIT;
                 id=n->next; continue;

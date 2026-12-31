@@ -35,7 +35,8 @@ static enum aether_html_tag tag_name(const uint8_t *s, size_t n) {
         {"link",AETHER_HTML_LINK},{"img",AETHER_HTML_IMG},
         {"form",AETHER_HTML_FORM},{"input",AETHER_HTML_INPUT},{"button",AETHER_HTML_BUTTON},
         {"label",AETHER_HTML_LABEL},
-        {"select",AETHER_HTML_SELECT},{"option",AETHER_HTML_OPTION}
+        {"select",AETHER_HTML_SELECT},{"option",AETHER_HTML_OPTION},
+        {"textarea",AETHER_HTML_TEXTAREA}
     };
     for (size_t i = 0; i < sizeof(tags)/sizeof(tags[0]); ++i)
         if (equal(s, n, tags[i].name)) return tags[i].tag;
@@ -226,6 +227,17 @@ enum aether_html_result aether_html_parse(struct aether_html_document *d,
     clear_bytes(d, sizeof(*d)); d->node_count = 1;
     uint16_t current = 0; unsigned depth = 0;
     for (size_t i=0; i<n;) {
+        if (current && d->nodes[current].tag==AETHER_HTML_TEXTAREA) {
+            size_t close=i;
+            while (close+10u<=n &&
+                   !(starts(s+close,n-close,"</textarea") &&
+                     close+10u<n && (space(s[close+10u]) || s[close+10u]=='>'))) ++close;
+            if (close>i) {
+                if (!text_node(d,current,s+i,close-i,true)) return AETHER_HTML_LIMIT;
+                i=close;
+                continue;
+            }
+        }
         if (s[i] != '<') {
             size_t start=i; while (i<n && s[i]!='<') ++i;
             if (!text_node(d,current,s+start,i-start,true)) return AETHER_HTML_LIMIT;

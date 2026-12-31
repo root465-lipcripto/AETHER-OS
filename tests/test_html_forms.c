@@ -160,6 +160,53 @@ int main(void) {
         if (g.control==color && g.codepoint=='[') { found=true; break; }
     }
     assert(found);
+    const char textarea_html[]="<form><textarea name='note' required>first\nsecond</textarea>"
+        "<button name='send' value='1'>Send</button></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)textarea_html,strlen(textarea_html))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==2);
+    uint16_t note=node("note"); go=node("send");
+    assert(note && go && forms.controls[0].kind==AETHER_CONTROL_TEXTAREA);
+    assert(!strcmp(aether_html_control(&forms,note)->value,"first\nsecond"));
+    assert(aether_html_layout_forms(&doc,40,&layout,&forms)==AETHER_HTML_OK);
+    found=false;
+    for (unsigned i=0; i<layout.count; ++i) {
+        const struct aether_html_glyph *g=&layout.glyphs[i];
+        if (g->control==note && g->codepoint=='+') {
+            assert(aether_html_control_at(&layout,g->x,g->y)==note); found=true; break;
+        }
+    }
+    assert(found && aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"note=first%0D%0Asecond&send=1"));
+    forms.focused=note;
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_HOME));
+    assert(forms.controls[0].cursor==6u);
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_UP));
+    assert(forms.controls[0].cursor==0u);
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_END));
+    assert(forms.controls[0].cursor==5u);
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_DOWN));
+    assert(forms.controls[0].cursor==11u);
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_UP));
+    assert(forms.controls[0].cursor==5u);
+    assert(aether_html_forms_edit(&forms,'!'));
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_END));
+    assert(aether_html_forms_edit(&forms,'\n'));
+    assert(aether_html_forms_edit(&forms,8));
+    assert(!strcmp(forms.controls[0].value,"first!\nsecond"));
+    assert(aether_html_forms_query(&doc,&forms,go,query,sizeof(query),&form));
+    assert(!strcmp(query,"note=first%21%0D%0Asecond&send=1"));
+    const char textarea_markup[]="<form><textarea name='literal'>Use <b>&amp;</b></textarea></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)textarea_markup,strlen(textarea_markup))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==1);
+    assert(!strcmp(forms.controls[0].value,"Use <b>&</b>"));
+    const char textarea_utf8[]="<form><textarea name='unicode'>a€\nxy</textarea></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)textarea_utf8,strlen(textarea_utf8))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==1);
+    forms.focused=forms.controls[0].node;
+    assert(aether_html_forms_edit(&forms,AETHER_KEY_UP));
+    assert(forms.controls[0].cursor==4u);
+    assert(aether_html_forms_edit(&forms,'!'));
+    assert(!strcmp(forms.controls[0].value,"a€!\nxy"));
     char many[1024]="<form>";
     for (unsigned i=0; i<=AETHER_HTML_CONTROLS_MAX; ++i) strcat(many,"<input>");
     strcat(many,"</form>");

@@ -2,6 +2,18 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — Native browser multiline forms
+
+Added bounded HTML `<textarea>` controls to AETHER Web: source text initializes
+the value, the control renders a two-line viewport, Enter inserts a line break,
+and Home/End plus vertical arrows move the cursor between lines. Backspace and
+Delete share the existing bounded editing path. GET encoding normalizes LF to
+CRLF before percent encoding. Host form tests cover layout hit targets, cursor
+movement, edits, required values and query serialization. BIOS/UEFI QEMU HTTP
+and HTTPS tests now type a two-line value and assert the exact request query.
+This remains a bounded forms subset; POST and other textarea attributes are
+not implemented. See [AETHER Web](BROWSER.md).
+
 ## 2026-12-31 — HDA test-stream DMA progress
 
 Added a test-only output stream setup with a two-entry aligned BDL and a

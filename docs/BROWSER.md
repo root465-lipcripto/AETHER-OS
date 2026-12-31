@@ -108,7 +108,10 @@ include only the selected option and omit a disabled selection. In a `multiple`
 list, arrow keys move the active option and Space toggles that option; each
 selected value is sent as a repeated name/value pair in option order. Disabled
 options cannot be selected. A required multiple list needs at least one
-selected nonempty value.
+selected nonempty value. `<textarea>` uses its initial child text as the value,
+supports multiline insertion and deletion, Home/End and vertical cursor
+movement, and renders a two-line viewport. Its stored value is bounded to 127
+bytes. GET submission normalizes line feeds to CRLF before percent encoding.
 Radio choices are
 mutually exclusive by form and exact name; arrow keys move within a group, and
 the selected value is the only radio value sent. GET submissions encode names
@@ -122,8 +125,8 @@ associate their text with that control. Clicking label text focuses a text
 field or activates its checkbox, radio button or list using the same bounded
 control path as clicking the control itself.
 
-POST, password inputs, text areas, external form
-ownership and other HTML form features remain open. Local AFS documents can be opened
+POST, password inputs, external form ownership and other HTML form features
+remain open. Local AFS documents can be opened
 with a query string. The file reader ignores that query when selecting the
 file. Images, scripting and a full
 HTML tree-construction algorithm remain open.
@@ -149,15 +152,17 @@ needed for stable IPv6 address derivation. It does not grant general AFS access.
 ## Verification
 
 `make html-test` checks parsing, entities, styling, layout, links, limits and
-URL resolution, including radio grouping, required validation, select keyboard
-navigation and GET encoding.
+URL resolution, including radio grouping, required validation, single/multiple
+select keyboard navigation, multiline textarea editing, CRLF GET encoding and
+control hit testing.
 `make browser-qemu-test` builds a desktop volume with test
 documents, boots OVMF/QEMU, opens the browser from the shell, follows a local
 link and navigates history. It resolves a hostname using an independent IPv6
 DNS peer, submits a GET form to an independent HTTP peer and verifies the
 request query including the selected radio and both values from the multiple
-list as repeated ordered parameters, checks framebuffer colors, resizes the
-window and closes the browser. Physical AMD hardware remains unverified.
+list as repeated ordered parameters, types and submits a multiline textarea,
+checks framebuffer colors, resizes the window and closes the browser. Physical
+AMD hardware remains unverified.
 
 `make https-browser-qemu-test` repeats the graphical flow with a live TLS
 peer and a temporary, explicitly provisioned test CA. It also verifies the
