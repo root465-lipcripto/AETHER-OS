@@ -2824,6 +2824,34 @@ struct aether_exception_frame *aether_task_dispatch(
         frame->rdx = 0;
         return frame;
     }
+    case AETHER_SYSCALL_MEMORY_INFO: {
+        if (!current->system_task_list_right) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EACCES;
+            frame->rdx = 0;
+            return frame;
+        }
+        if (!user_range(current, frame->rdi, sizeof(struct aether_memory_info), true)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EFAULT;
+            frame->rdx = 0;
+            return frame;
+        }
+        struct aether_memory_stats stats;
+        if (!aether_memory_snapshot(&stats)) {
+            frame->rax = (uint64_t)-(int64_t)AETHER_SYSERR_EIO;
+            frame->rdx = 0;
+            return frame;
+        }
+        struct aether_memory_info info = {
+            .managed_pages = stats.managed_pages,
+            .free_pages = stats.free_pages,
+            .free_pages_above_1g = stats.free_pages_above_1g,
+            .normalized_regions = stats.normalized_regions,
+        };
+        *(struct aether_memory_info *)(uintptr_t)frame->rdi = info;
+        frame->rax = 0;
+        frame->rdx = 0;
+        return frame;
+    }
     case AETHER_SYSCALL_TASK_TERMINATE: {
         uint64_t handle = frame->rdi;
         int32_t child_slot = find_child_slot(current, handle);

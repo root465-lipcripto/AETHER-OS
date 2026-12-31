@@ -75,6 +75,7 @@
 #define AETHER_SYSCALL_REBOOT 65u
 #define AETHER_SYSCALL_POWEROFF 66u
 #define AETHER_SYSCALL_TASK_SYSTEM_LIST 67u
+#define AETHER_SYSCALL_MEMORY_INFO 68u
 #define AETHER_TASK_CAPTURE_CAPACITY 4096u
 #define AETHER_TASK_INPUT_CAPACITY 512u
 #define AETHER_SYSCALL_MAX_AFS_PATH 912u
@@ -98,6 +99,14 @@ struct aether_task_child_info {
 };
 _Static_assert(sizeof(struct aether_task_child_info) == 24u,
                "task child information ABI size");
+struct aether_memory_info {
+    uint32_t managed_pages;
+    uint32_t free_pages;
+    uint32_t free_pages_above_1g;
+    uint32_t normalized_regions;
+};
+_Static_assert(sizeof(struct aether_memory_info) == 16u,
+               "memory information ABI size");
 #define AETHER_TASK_RIGHT_AFS_READ 0x01u
 #define AETHER_TASK_RIGHT_AFS_WRITE 0x02u
 #define AETHER_TASK_RIGHT_AFS_EXECUTE 0x04u

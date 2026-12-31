@@ -306,7 +306,7 @@ static void execute(void) {
     for (int i = 0; i < argc; ++i) words[i] = expanded_words[i];
     const char *cmd = words[0];
     if (equal(cmd, "help")) {
-        output("help  version  ps  pwd  df  cd [PATH]  ls [PATH]\n"
+        output("help  version  ps  free  pwd  df  cd [PATH]  ls [PATH]\n"
                "cat PATH  mkdir PATH  rm PATH  mv OLD NEW\n"
                "echo [TEXT]  set NAME VALUE  unset NAME  env  source PATH\n"
                "clear  run NAME [ARGS]  reboot  poweroff  exit\n"
@@ -376,6 +376,28 @@ static void execute(void) {
         output_u64(space.total_blocks); put(' ');
         output_u64(space.total_blocks - space.free_blocks); put(' ');
         output_u64(space.free_blocks); output(" blocks\n");
+        return;
+    }
+    if (equal(cmd, "free")) {
+        if (argc != 1) { output("Usage: free\n"); return; }
+        if (aether_memory_query((struct aether_memory_info *)(uintptr_t)1u) !=
+            -AETHER_EFAULT) {
+            output("Memory query validation failed.\n"); return;
+        }
+        struct aether_memory_info memory;
+        int64_t result = aether_memory_query(&memory);
+        if (result < 0) { error_code(result); return; }
+        if (result != 0 || memory.free_pages > memory.managed_pages ||
+            memory.free_pages_above_1g > memory.free_pages) {
+            output("Memory information invalid.\n"); return;
+        }
+        output("Physical memory (managed by AETHER)\nManaged  Used  Free  Free>1GiB (KiB)\n");
+        output_u64((uint64_t)memory.managed_pages * 4u); put(' ');
+        output_u64((uint64_t)(memory.managed_pages - memory.free_pages) * 4u); put(' ');
+        output_u64((uint64_t)memory.free_pages * 4u); put(' ');
+        output_u64((uint64_t)memory.free_pages_above_1g * 4u); put('\n');
+        aether_write("AETHER TERMINAL MEMORY INFO READY\n",
+                     sizeof("AETHER TERMINAL MEMORY INFO READY\n") - 1u);
         return;
     }
     if (equal(cmd, "clear")) { clear_screen(); return; }

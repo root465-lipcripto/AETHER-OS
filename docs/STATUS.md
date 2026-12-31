@@ -2,6 +2,20 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — Live physical-memory snapshot and terminal `free`
+
+Added syscall 68, `MEMORY_INFO`, which returns a bounded snapshot of the
+kernel allocator's managed and free 4 KiB pages, pages above 1 GiB, and
+normalized firmware-region count. The compositor/terminal capability used for
+system process inspection also guards this snapshot; ordinary child programs
+do not inherit it. AETHER Terminal now prints managed, allocated, free and
+above-1-GiB free capacity in KiB with `free`. `make test` passed, and the UEFI
+desktop QEMU session verified invalid-pointer rejection, a valid snapshot, and
+denial to a child without `SYSTEM_TASKS` (the child returned zero only when
+both system-info calls were denied). The figures cover the allocator's current
+0–4 GiB managed range and do not represent memory above that range or
+per-process working sets.
+
 ## 2026-12-31 — UEFI high-speed USB HID coverage
 
 Added dedicated UEFI QEMU targets for high-speed xHCI boot-keyboard and

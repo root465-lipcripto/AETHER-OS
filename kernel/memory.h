@@ -19,6 +19,7 @@ struct aether_memory_stats {
 
 bool aether_memory_init(const struct aether_boot_info *boot_info,
                         struct aether_memory_stats *stats);
+bool aether_memory_snapshot(struct aether_memory_stats *stats);
 /* Locate two firmware-owned or BIOS-usable low pages for AP startup.
    The allocator permanently reserves the first 2 MiB. Zero means unavailable. */
 uint64_t aether_memory_ap_startup_address(const struct aether_boot_info *info);

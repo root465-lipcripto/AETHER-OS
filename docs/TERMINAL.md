@@ -17,6 +17,7 @@ paths begin with `/`.
 | --- | --- |
 | `help`, `version`, `pwd` | Show commands, the system name, or the current directory. |
 | `df` | Show mounted AFS capacity, used blocks, and free blocks (4 KiB per block). |
+| `free` | Show managed physical memory, allocated and free pages, and free memory above 1 GiB (in KiB). |
 | `cd [PATH]`, `ls [PATH]` | Change directory or list entries. A trailing slash identifies a directory. |
 | `cat PATH` | Display file contents as text. Nonprintable bytes appear as question marks. |
 | `mkdir PATH`, `rm PATH`, `mv OLD NEW` | Create a directory, delete an entry, or rename or move an entry. |

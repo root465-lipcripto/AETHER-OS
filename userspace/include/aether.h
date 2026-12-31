@@ -106,6 +106,7 @@ _Static_assert(sizeof(struct aether_afs_space_info) == 24u,
 #define AETHER_SYS_REBOOT 65u
 #define AETHER_SYS_POWEROFF 66u
 #define AETHER_SYS_TASK_SYSTEM_LIST 67u
+#define AETHER_SYS_MEMORY_INFO 68u
 #define AETHER_AFS_PATH_MAX 912u
 #define AETHER_PAGE_SIZE 4096u
 #define AETHER_IPC_QUEUE_CAPACITY 8u
@@ -130,8 +131,15 @@ struct aether_task_file_cap {
     char name[AETHER_TASK_FILE_CAP_NAME_MAX];
     uint32_t name_length, rights;
 };
+struct aether_memory_info {
+    uint32_t managed_pages;
+    uint32_t free_pages;
+    uint32_t free_pages_above_1g;
+    uint32_t normalized_regions;
+};
 _Static_assert(sizeof(struct aether_task_args) == 520u, "AEX argument ABI size");
 _Static_assert(sizeof(struct aether_task_file_cap) == 64u, "AEX capability ABI size");
+_Static_assert(sizeof(struct aether_memory_info) == 16u, "memory information ABI size");
 #define AETHER_RANDOM_MAX 64u
 #define AETHER_CLOCK_HZ 100u
 #define AETHER_SYS_TASK_RIGHT_NET 0x08u
@@ -203,6 +211,9 @@ static inline int64_t aether_task_children(struct aether_task_child_info *entrie
 static inline int64_t aether_task_system_list(struct aether_task_system_info *entries,
                                               size_t capacity) {
     return aether_call2(AETHER_SYS_TASK_SYSTEM_LIST, (uintptr_t)entries, capacity);
+}
+static inline int64_t aether_memory_query(struct aether_memory_info *info) {
+    return aether_call1(AETHER_SYS_MEMORY_INFO, (uintptr_t)info);
 }
 
 static inline void aether_write(const char *text, size_t length) {

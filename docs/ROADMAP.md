@@ -63,6 +63,7 @@ This roadmap describes a staged path toward a usable independent operating syste
 ## Milestone 3 — Memory and isolation
 
 - [x] Build an initial physical page allocator from UEFI conventional-memory descriptors and BIOS E820 records; reserve bootstrap/kernel allocations and test allocate/free/double-free behavior at startup.
+- [x] Expose a guarded live allocator snapshot through syscall 68 and terminal `free`, validating page accounting, malformed destinations, and denial to child applications in the UEFI desktop QEMU session.
 - [x] Zero every allocated physical page after the kernel-owned map is active; verify page reuse below and above 1 GiB.
 - [x] Normalize both firmware descriptor formats into one versioned AETHER memory-region format and reject incomplete BIOS E820 enumeration; a QEMU test forces the stage-2 64-entry truncation path and verifies allocator shutdown.
 - [x] Replace firmware page tables with kernel-owned 2 MiB identity maps through 4 GiB; enable supervisor write protection.

@@ -224,6 +224,18 @@ bool aether_memory_init(const struct aether_boot_info *info,
     return true;
 }
 
+bool aether_memory_snapshot(struct aether_memory_stats *stats) {
+    if (!initialized || !stats) return false;
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    stats->managed_pages = managed_pages;
+    stats->free_pages = free_pages;
+    stats->free_pages_above_1g = free_pages_above_1g;
+    stats->normalized_regions = region_count;
+    if (flags & (UINT64_C(1) << 9)) __asm__ volatile("sti" ::: "memory");
+    return true;
+}
+
 /* The BIOS has no page allocation service after handoff. Use only a pair
    explicitly covered by usable E820 RAM and not overlapped by a reserved entry.
    UEFI reserves its pair through AllocatePages before ExitBootServices. */
