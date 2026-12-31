@@ -1481,7 +1481,15 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_put_hex_width(id>>16,4);
                 serial_putc(':');
                 serial_put_hex_width(id,4);
-                serial_puts(" discovery=PASS\n");
+                serial_puts(" discovery=PASS groups=");
+                serial_put_u64(aether_hda_audio_function_group_count());
+                serial_puts(" widgets=");
+                serial_put_u64(aether_hda_widget_count());
+                serial_puts(" outputs=");
+                serial_put_u64(aether_hda_output_converter_count());
+                serial_puts(" pins=");
+                serial_put_u64(aether_hda_pin_complex_count());
+                serial_putc('\n');
             }
 #if AETHER_TEST_HDA == 1
             else {

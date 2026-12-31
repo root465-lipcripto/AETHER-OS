@@ -17,8 +17,16 @@
 #define HDA_RIRBWP 0x58u
 #define HDA_RINTCNT 0x5au
 #define HDA_RIRBCTL 0x5cu
+#define HDA_RIRBSTS 0x5du
 #define HDA_RING_COUNT 256u
 #define HDA_POLL_LIMIT 1000000u
+#define HDA_PARAMETER 0x0f00u
+#define HDA_PARAM_SUBORDINATE_NODES 0x04u
+#define HDA_PARAM_FUNCTION_GROUP_TYPE 0x05u
+#define HDA_PARAM_WIDGET_CAPABILITIES 0x09u
+#define HDA_FUNCTION_GROUP_AUDIO 0x01u
+#define HDA_WIDGET_AUDIO_OUTPUT 0x01u
+#define HDA_WIDGET_PIN_COMPLEX 0x04u
 
 struct hda_rirb_entry { uint32_t response, extension; };
 
@@ -27,6 +35,11 @@ static volatile struct hda_rirb_entry rirb[HDA_RING_COUNT] __attribute__((aligne
 static uintptr_t registers;
 static uint8_t codec_address;
 static uint32_t codec_id;
+static uint16_t audio_function_group_count;
+static uint16_t widget_count;
+static uint16_t output_converter_count;
+static uint16_t pin_complex_count;
+static uint8_t rirb_read_pointer;
 static const char *error;
 static bool initialized;
 
@@ -89,13 +102,16 @@ static bool ring_start(void) {
     write16(HDA_CORBWP,0);
     write16(HDA_RIRBWP,0x8000u);
     if (read16(HDA_RIRBWP)&0x8000u) { error="RIRB write pointer reset did not clear"; return false; }
+    rirb_read_pointer=0;
     write32(HDA_CORBLBASE,(uint32_t)(uintptr_t)corb);
     write32(HDA_CORBUBASE,(uint32_t)((uint64_t)(uintptr_t)corb>>32));
     write32(HDA_RIRBLBASE,(uint32_t)(uintptr_t)rirb);
     write32(HDA_RIRBUBASE,(uint32_t)((uint64_t)(uintptr_t)rirb>>32));
     write16(HDA_RINTCNT,1);
     io_fence();
-    write8(HDA_RIRBCTL,2u);
+    /* Enable response IRQ status even though the kernel polls, so each
+       RINTCNT batch can be acknowledged and command DMA can continue. */
+    write8(HDA_RIRBCTL,3u);
     write8(HDA_CORBCTL,2u);
     if (!wait_mask(HDA_CORBCTL,2u,true) || !wait_mask(HDA_RIRBCTL,2u,true)) {
         error="command ring DMA did not start"; return false;
@@ -113,9 +129,12 @@ static bool codec_verb(uint8_t address, uint8_t node, uint16_t verb,
     write16(HDA_CORBWP,next);
     for (uint32_t i=0; i<HDA_POLL_LIMIT; ++i) {
         uint16_t pointer=read16(HDA_RIRBWP)&0xffu;
-        if (pointer) {
+        if (pointer!=rirb_read_pointer) {
             io_fence();
             struct hda_rirb_entry entry=rirb[pointer];
+            rirb_read_pointer=(uint8_t)pointer;
+            /* Acknowledge each response so RINTCNT can admit the next verb. */
+            write8(HDA_RIRBSTS,1u);
             if ((entry.extension&0x0fu)!=address || (entry.extension&0x10u)) {
                 error="unexpected unsolicited codec response"; return false;
             }
@@ -126,6 +145,75 @@ static bool codec_verb(uint8_t address, uint8_t node, uint16_t verb,
     }
     error="codec command timed out";
     return false;
+}
+
+static bool codec_parameter(uint8_t address,uint8_t node,uint8_t parameter,
+                            uint32_t *response) {
+    return codec_verb(address,node,HDA_PARAMETER,parameter,response);
+}
+
+static bool node_range(uint32_t response,uint8_t *first,uint8_t *count) {
+    uint32_t start=(response>>16)&0xffu;
+    uint32_t total=response&0xffu;
+    if (start>0x7fu || total>0x80u-start) return false;
+    *first=(uint8_t)start;
+    *count=(uint8_t)total;
+    return true;
+}
+
+static bool discover_widgets(uint8_t address,uint8_t function_group) {
+    uint32_t nodes_response;
+    uint8_t first,count;
+    if (!codec_parameter(address,function_group,HDA_PARAM_SUBORDINATE_NODES,
+                         &nodes_response)) {
+        if (!error) error="cannot query HDA widget node range";
+        return false;
+    }
+    if (!node_range(nodes_response,&first,&count)) {
+        error="invalid HDA widget node range"; return false;
+    }
+    for (uint16_t offset=0; offset<count; ++offset) {
+        uint8_t node=(uint8_t)(first+offset);
+        uint32_t capabilities;
+        if (!codec_parameter(address,node,HDA_PARAM_WIDGET_CAPABILITIES,
+                             &capabilities)) {
+            if (!error) error="cannot query HDA widget capabilities";
+            return false;
+        }
+        uint8_t type=(uint8_t)((capabilities>>20)&0x0fu);
+        ++widget_count;
+        if (type==HDA_WIDGET_AUDIO_OUTPUT) ++output_converter_count;
+        if (type==HDA_WIDGET_PIN_COMPLEX) ++pin_complex_count;
+    }
+    return true;
+}
+
+static bool discover_function_groups(uint8_t address) {
+    uint32_t groups_response;
+    uint8_t first,count;
+    if (!codec_parameter(address,0,HDA_PARAM_SUBORDINATE_NODES,
+                         &groups_response)) {
+        if (!error) error="cannot query HDA function-group node range";
+        return false;
+    }
+    if (!node_range(groups_response,&first,&count)) {
+        error="invalid HDA function-group node range"; return false;
+    }
+    for (uint16_t offset=0; offset<count; ++offset) {
+        uint8_t node=(uint8_t)(first+offset);
+        uint32_t type;
+        if (!codec_parameter(address,node,HDA_PARAM_FUNCTION_GROUP_TYPE,&type)) {
+            if (!error) error="cannot query HDA function-group type";
+            return false;
+        }
+        if ((type&0xffu)!=HDA_FUNCTION_GROUP_AUDIO) continue;
+        if (audio_function_group_count==UINT16_MAX) {
+            error="HDA function-group count overflow"; return false;
+        }
+        ++audio_function_group_count;
+        if (!discover_widgets(address,node)) return false;
+    }
+    return true;
 }
 
 bool aether_hda_init(void) {
@@ -157,6 +245,10 @@ bool aether_hda_init(void) {
             if (!codec_verb(address,0,0x0f00u,0,&id)) continue;
             codec_address=address;
             codec_id=id;
+            if (!discover_function_groups(address)) return false;
+            if (!audio_function_group_count || !widget_count) {
+                error="codec has no discoverable audio widgets"; return false;
+            }
             error=0;
             return true;
         }
@@ -166,4 +258,8 @@ bool aether_hda_init(void) {
 bool aether_hda_present(void) { return codec_id!=0; }
 uint8_t aether_hda_codec_address(void) { return codec_address; }
 uint32_t aether_hda_codec_id(void) { return codec_id; }
+uint16_t aether_hda_audio_function_group_count(void) { return audio_function_group_count; }
+uint16_t aether_hda_widget_count(void) { return widget_count; }
+uint16_t aether_hda_output_converter_count(void) { return output_converter_count; }
+uint16_t aether_hda_pin_complex_count(void) { return pin_complex_count; }
 const char *aether_hda_error(void) { return error ? error : ""; }

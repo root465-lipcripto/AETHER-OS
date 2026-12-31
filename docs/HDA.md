@@ -5,17 +5,24 @@
 AETHER's first HD Audio milestone discovers an HDA controller through PCI,
 maps its memory BAR, enables PCI memory and bus-master access, resets the codec
 link, starts 256-entry CORB/RIRB DMA rings and reads the codec vendor/device ID
-with the standard `Get Parameter` verb. The driver currently keeps one
-controller and one codec selected. It does not configure a converter, output
-pin, stream descriptor or PCM buffer, and it does not expose an audio syscall
-or service.
+with the standard `Get Parameter` verb. It then walks the codec's bounded
+function-group and widget node ranges, recording audio function groups, total
+widgets, output converters and pin-complex widgets. A software RIRB read cursor
+distinguishes each command's response, and polling acknowledges each RIRB
+interrupt status so the controller accepts the next command at its response
+threshold. The driver currently keeps one controller and one codec selected.
+It does not inspect widget connections, configure a converter, output pin,
+stream descriptor or PCM buffer, and it does not expose an audio syscall or
+service.
 
 On 2026-12-31, `make hda-qemu-test` passed with QEMU `intel-hda` and
 `hda-duplex` under SeaBIOS and OVMF. Both paths discovered codec address 0,
-ID `1af4:0022`. The test verifies the controller reset, DMA ring startup and a
-codec response; it does not verify audible playback or capture. The emulated
-codec is QEMU's device, not the AMD HD Audio hardware inventoried on the
-development machine.
+ID `1af4:0022`, with one audio function group, four widgets, one output
+converter and two pin-complex widgets discovered. The test verifies controller
+reset, repeated DMA-ring commands, RIRB acknowledgements and codec topology
+queries; it does not verify audible playback or capture. The emulated codec is
+QEMU's device, not the AMD HD Audio hardware inventoried on the development
+machine.
 
 ## Test
 
@@ -32,9 +39,9 @@ boot if no supported controller is present.
 
 ## Next work
 
-The next driver stages are codec topology discovery, output-path selection,
-PCM format negotiation, bounded DMA playback and a ring-3 audio API. HDA
-interrupts, hotplug, capture, multiple codecs/controllers, physical AMD
+The next driver stages are widget connection-list discovery, output-path
+selection, PCM format negotiation, bounded DMA playback and a ring-3 audio API.
+HDA interrupts, hotplug, capture, multiple codecs/controllers, physical AMD
 compatibility and a desktop sound service remain unverified or unimplemented.
 
 Register layout and command-ring behavior follow the

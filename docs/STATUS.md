@@ -2,6 +2,17 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA codec topology queries
+
+Extended the HDA probe to enumerate bounded function-group and widget ranges,
+and count output converters and pin complexes. Repeated polling commands now
+advance a software RIRB cursor and acknowledge the response interrupt status;
+QEMU's response threshold had stopped CORB processing after the first command.
+BIOS and UEFI QEMU report one audio function group, four widgets, one output
+converter and two pin complexes. The new run validates the same sequence under
+both firmwares. Playback, capture and physical AMD hardware remain untested.
+See [HDA](HDA.md).
+
 ## 2026-12-31 — HDA controller and codec discovery
 
 Added a bounded first-stage HD Audio probe. It finds PCI class 04:03, validates

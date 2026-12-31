@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS")
+MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+)")
 
 def run(firmware: str, work: Path) -> None:
     qemu=os.environ.get("AETHER_QEMU","qemu-system-x86_64")
@@ -46,11 +46,14 @@ def run(firmware: str, work: Path) -> None:
                 match=MATCH.search(output)
                 if match:
                     address=int(match.group(1)); codec=match.group(2).decode()
-                    if address>15 or codec=="0000:0000":
+                    groups,widgets,outputs,pins=map(int,match.groups()[2:])
+                    if address>15 or codec=="0000:0000" or not groups or not widgets or not outputs or not pins:
                         raise AssertionError(f"invalid HDA codec record: {match.group()!r}")
-                    print(f"{firmware}: HDA codec address={address} id={codec}; controller reset and CORB/RIRB discovery passed")
+                    print(f"{firmware}: HDA codec address={address} id={codec}; groups={groups} widgets={widgets} output_converters={outputs} pin_complexes={pins}; CORB/RIRB discovery passed")
                     return
-                if b"AETHER HDA discovery failed:" in output: break
+                marker=b"AETHER HDA discovery failed:"
+                marker_at=output.find(marker)
+                if marker_at>=0 and b"\n" in output[marker_at:]: break
         raise AssertionError(f"{firmware} HDA discovery failed: {output[-4000:]!r}")
     finally:
         if proc.poll() is None:

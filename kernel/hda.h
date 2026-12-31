@@ -9,6 +9,10 @@ bool aether_hda_init(void);
 bool aether_hda_present(void);
 uint8_t aether_hda_codec_address(void);
 uint32_t aether_hda_codec_id(void);
+uint16_t aether_hda_audio_function_group_count(void);
+uint16_t aether_hda_widget_count(void);
+uint16_t aether_hda_output_converter_count(void);
+uint16_t aether_hda_pin_complex_count(void);
 const char *aether_hda_error(void);
 
 #endif
