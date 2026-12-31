@@ -2,6 +2,16 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA output-path discovery
+
+Added bounded short- and long-form connection-list parsing, including NID
+range expansion, and output-capable pin discovery. A breadth-first walk now
+finds an output converter reachable from a pin. Detailed QEMU widget records
+corrected the widget-type mapping: Audio Output Converter is type 0 and Audio
+Input Converter is type 1. BIOS and UEFI QEMU both find DAC node 2 to pin node
+3 through two widgets. Route programming and PCM output remain open.
+See [HDA](HDA.md).
+
 ## 2026-12-31 — HDA codec topology queries
 
 Extended the HDA probe to enumerate bounded function-group and widget ranges,

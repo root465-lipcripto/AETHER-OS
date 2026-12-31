@@ -24,11 +24,25 @@
 #define HDA_PARAM_SUBORDINATE_NODES 0x04u
 #define HDA_PARAM_FUNCTION_GROUP_TYPE 0x05u
 #define HDA_PARAM_WIDGET_CAPABILITIES 0x09u
+#define HDA_PARAM_PIN_CAPABILITIES 0x0cu
+#define HDA_PARAM_CONNECTION_LIST 0x0eu
 #define HDA_FUNCTION_GROUP_AUDIO 0x01u
-#define HDA_WIDGET_AUDIO_OUTPUT 0x01u
+#define HDA_WIDGET_AUDIO_OUTPUT 0x00u
 #define HDA_WIDGET_PIN_COMPLEX 0x04u
+#define HDA_WIDGET_CONNECTION_LIST (1u<<8)
+#define HDA_PIN_OUTPUT (1u<<4)
+#define HDA_WIDGET_MAX 128u
+#define HDA_CONNECTION_MAX (HDA_WIDGET_MAX*128u)
 
 struct hda_rirb_entry { uint32_t response, extension; };
+struct hda_widget {
+    uint32_t capabilities;
+    uint32_t pin_capabilities;
+    uint16_t first_connection;
+    uint8_t node;
+    uint8_t type;
+    uint8_t connection_count;
+};
 
 static volatile uint32_t corb[HDA_RING_COUNT] __attribute__((aligned(128)));
 static volatile struct hda_rirb_entry rirb[HDA_RING_COUNT] __attribute__((aligned(128)));
@@ -39,6 +53,13 @@ static uint16_t audio_function_group_count;
 static uint16_t widget_count;
 static uint16_t output_converter_count;
 static uint16_t pin_complex_count;
+static struct hda_widget widgets[HDA_WIDGET_MAX];
+static uint8_t connections[HDA_CONNECTION_MAX];
+static uint16_t connection_used;
+static uint8_t output_pin_node;
+static uint8_t output_dac_node;
+static uint8_t output_path_length;
+static bool output_path_found;
 static uint8_t rirb_read_pointer;
 static const char *error;
 static bool initialized;
@@ -161,6 +182,97 @@ static bool node_range(uint32_t response,uint8_t *first,uint8_t *count) {
     return true;
 }
 
+static bool append_connection(struct hda_widget *widget,uint8_t node) {
+    if (connection_used>=HDA_CONNECTION_MAX || widget->connection_count==UINT8_MAX) {
+        error="HDA connection topology exceeds its bounds"; return false;
+    }
+    if (!widget->connection_count) widget->first_connection=connection_used;
+    connections[connection_used++]=node;
+    ++widget->connection_count;
+    return true;
+}
+
+static bool discover_connections(uint8_t address,struct hda_widget *widget) {
+    uint32_t length_response;
+    if (!codec_parameter(address,widget->node,HDA_PARAM_CONNECTION_LIST,
+                         &length_response)) {
+        error="cannot query HDA connection-list length"; return false;
+    }
+    uint8_t raw_count=(uint8_t)(length_response&0x7fu);
+    bool long_form=(length_response&0x80u)!=0;
+    uint8_t entries_per_response=long_form?2u:4u;
+    uint8_t previous=0;
+    bool previous_was_range=false;
+    for (uint16_t base=0;base<raw_count;base+=entries_per_response) {
+        uint32_t packed;
+        if (!codec_verb(address,widget->node,0x0f02u,(uint8_t)base,&packed)) {
+            error="cannot query HDA connection-list entries"; return false;
+        }
+        for (uint8_t slot=0;slot<entries_per_response && base+slot<raw_count;++slot) {
+            uint16_t raw=long_form?(uint16_t)(packed>>(slot*16u)):
+                                      (uint16_t)(packed>>(slot*8u));
+            uint16_t range_mask=long_form?0x8000u:0x0080u;
+            uint16_t node_mask=long_form?0x7fffu:0x007fu;
+            bool range=(raw&range_mask)!=0;
+            uint16_t node=raw&node_mask;
+            if (node>0x7fu || (range && (!widget->connection_count ||
+                                          previous_was_range || node<previous)) ||
+                (!range && node>0x7fu)) {
+                error="invalid HDA connection-list entry"; return false;
+            }
+            if (range) {
+                for (uint16_t expanded=(uint16_t)previous+1u;expanded<=node;++expanded)
+                    if (!append_connection(widget,(uint8_t)expanded)) return false;
+            } else if (!append_connection(widget,(uint8_t)node)) return false;
+            previous=(uint8_t)node;
+            previous_was_range=range;
+        }
+    }
+    return true;
+}
+
+static struct hda_widget *find_widget(uint8_t node) {
+    for (uint16_t i=0;i<widget_count;++i)
+        if (widgets[i].node==node) return &widgets[i];
+    return 0;
+}
+
+static bool find_output_path(void) {
+    for (uint16_t pin_index=0;pin_index<widget_count;++pin_index) {
+        struct hda_widget *pin=&widgets[pin_index];
+        if (pin->type!=HDA_WIDGET_PIN_COMPLEX || !(pin->pin_capabilities&HDA_PIN_OUTPUT))
+            continue;
+        uint8_t queue[HDA_WIDGET_MAX];
+        uint8_t depth[HDA_WIDGET_MAX];
+        bool visited[HDA_WIDGET_MAX]={0};
+        uint16_t head=0,tail=0;
+        queue[tail]=pin->node; depth[tail++]=1;
+        visited[pin->node]=true;
+        while (head<tail) {
+            uint8_t current=queue[head],path_depth=depth[head++];
+            struct hda_widget *widget=find_widget(current);
+            if (!widget) continue;
+            for (uint16_t i=0;i<widget->connection_count;++i) {
+                uint8_t upstream=connections[widget->first_connection+i];
+                struct hda_widget *source=find_widget(upstream);
+                if (!source) continue;
+                if (source->type==HDA_WIDGET_AUDIO_OUTPUT) {
+                    output_path_found=true;
+                    output_pin_node=pin->node;
+                    output_dac_node=source->node;
+                    output_path_length=(uint8_t)(path_depth+1u);
+                    return true;
+                }
+                if (!visited[upstream] && tail<HDA_WIDGET_MAX) {
+                    visited[upstream]=true;
+                    queue[tail]=upstream; depth[tail++]=(uint8_t)(path_depth+1u);
+                }
+            }
+        }
+    }
+    return false;
+}
+
 static bool discover_widgets(uint8_t address,uint8_t function_group) {
     uint32_t nodes_response;
     uint8_t first,count;
@@ -173,7 +285,11 @@ static bool discover_widgets(uint8_t address,uint8_t function_group) {
         error="invalid HDA widget node range"; return false;
     }
     for (uint16_t offset=0; offset<count; ++offset) {
+        if (widget_count>=HDA_WIDGET_MAX) {
+            error="HDA widget topology exceeds its bounds"; return false;
+        }
         uint8_t node=(uint8_t)(first+offset);
+        struct hda_widget *widget=&widgets[widget_count];
         uint32_t capabilities;
         if (!codec_parameter(address,node,HDA_PARAM_WIDGET_CAPABILITIES,
                              &capabilities)) {
@@ -181,9 +297,21 @@ static bool discover_widgets(uint8_t address,uint8_t function_group) {
             return false;
         }
         uint8_t type=(uint8_t)((capabilities>>20)&0x0fu);
+        *widget=(struct hda_widget){.capabilities=capabilities,.node=node,.type=type};
         ++widget_count;
         if (type==HDA_WIDGET_AUDIO_OUTPUT) ++output_converter_count;
-        if (type==HDA_WIDGET_PIN_COMPLEX) ++pin_complex_count;
+        if (capabilities&HDA_WIDGET_CONNECTION_LIST) {
+            if (!discover_connections(address,widget)) return false;
+        }
+        if (type==HDA_WIDGET_PIN_COMPLEX) {
+            uint32_t pin_capabilities;
+            ++pin_complex_count;
+            if (!codec_parameter(address,node,HDA_PARAM_PIN_CAPABILITIES,
+                                 &pin_capabilities)) {
+                error="cannot query HDA pin capabilities"; return false;
+            }
+            widget->pin_capabilities=pin_capabilities;
+        }
     }
     return true;
 }
@@ -249,6 +377,7 @@ bool aether_hda_init(void) {
             if (!audio_function_group_count || !widget_count) {
                 error="codec has no discoverable audio widgets"; return false;
             }
+            (void)find_output_path();
             error=0;
             return true;
         }
@@ -262,4 +391,8 @@ uint16_t aether_hda_audio_function_group_count(void) { return audio_function_gro
 uint16_t aether_hda_widget_count(void) { return widget_count; }
 uint16_t aether_hda_output_converter_count(void) { return output_converter_count; }
 uint16_t aether_hda_pin_complex_count(void) { return pin_complex_count; }
+bool aether_hda_output_path_found(void) { return output_path_found; }
+uint8_t aether_hda_output_pin_node(void) { return output_pin_node; }
+uint8_t aether_hda_output_dac_node(void) { return output_dac_node; }
+uint8_t aether_hda_output_path_length(void) { return output_path_length; }
 const char *aether_hda_error(void) { return error ? error : ""; }

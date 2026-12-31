@@ -13,6 +13,10 @@ uint16_t aether_hda_audio_function_group_count(void);
 uint16_t aether_hda_widget_count(void);
 uint16_t aether_hda_output_converter_count(void);
 uint16_t aether_hda_pin_complex_count(void);
+bool aether_hda_output_path_found(void);
+uint8_t aether_hda_output_pin_node(void);
+uint8_t aether_hda_output_dac_node(void);
+uint8_t aether_hda_output_path_length(void);
 const char *aether_hda_error(void);
 
 #endif

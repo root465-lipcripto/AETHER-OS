@@ -10,19 +10,22 @@ function-group and widget node ranges, recording audio function groups, total
 widgets, output converters and pin-complex widgets. A software RIRB read cursor
 distinguishes each command's response, and polling acknowledges each RIRB
 interrupt status so the controller accepts the next command at its response
-threshold. The driver currently keeps one controller and one codec selected.
-It does not inspect widget connections, configure a converter, output pin,
-stream descriptor or PCM buffer, and it does not expose an audio syscall or
-service.
+threshold. It parses short and long connection-list entries, expands bounded
+NID ranges, checks output pin capabilities and finds a bounded upstream path
+from a pin to an output converter. The driver currently keeps one controller
+and one codec selected. It does not program connection selectors, configure a
+converter, output pin, stream descriptor or PCM buffer, and it does not expose
+an audio syscall or service.
 
 On 2026-12-31, `make hda-qemu-test` passed with QEMU `intel-hda` and
 `hda-duplex` under SeaBIOS and OVMF. Both paths discovered codec address 0,
 ID `1af4:0022`, with one audio function group, four widgets, one output
-converter and two pin-complex widgets discovered. The test verifies controller
-reset, repeated DMA-ring commands, RIRB acknowledgements and codec topology
-queries; it does not verify audible playback or capture. The emulated codec is
-QEMU's device, not the AMD HD Audio hardware inventoried on the development
-machine.
+converter and two pin-complex widgets discovered. The test finds the output
+path from DAC node 2 to line-out pin node 3 through two widgets under both
+firmware paths. This verifies controller reset, repeated DMA-ring commands,
+RIRB acknowledgements and connection traversal; it does not verify audible
+playback or capture. The emulated codec is QEMU's device, not the AMD HD Audio
+hardware inventoried on the development machine.
 
 ## Test
 
@@ -39,10 +42,10 @@ boot if no supported controller is present.
 
 ## Next work
 
-The next driver stages are widget connection-list discovery, output-path
-selection, PCM format negotiation, bounded DMA playback and a ring-3 audio API.
-HDA interrupts, hotplug, capture, multiple codecs/controllers, physical AMD
-compatibility and a desktop sound service remain unverified or unimplemented.
+The next driver stages are route selection and programming, PCM format
+negotiation, bounded DMA playback and a ring-3 audio API. HDA interrupts,
+hotplug, capture, multiple codecs/controllers, physical AMD compatibility and
+a desktop sound service remain unverified or unimplemented.
 
 Register layout and command-ring behavior follow the
 [Intel High Definition Audio Specification](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf).

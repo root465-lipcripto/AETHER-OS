@@ -1489,7 +1489,20 @@ void kernel_main(struct aether_boot_info *boot_info) {
                 serial_put_u64(aether_hda_output_converter_count());
                 serial_puts(" pins=");
                 serial_put_u64(aether_hda_pin_complex_count());
+                serial_puts(" path=");
+                serial_puts(aether_hda_output_path_found()?"PASS":"NONE");
+                if (aether_hda_output_path_found()) {
+                    serial_puts(" dac="); serial_put_u64(aether_hda_output_dac_node());
+                    serial_puts(" pin="); serial_put_u64(aether_hda_output_pin_node());
+                    serial_puts(" length="); serial_put_u64(aether_hda_output_path_length());
+                }
                 serial_putc('\n');
+#if AETHER_TEST_HDA == 1
+                if (!aether_hda_output_path_found()) {
+                    serial_puts("AETHER HDA output path missing\n");
+                    kernel_halt();
+                }
+#endif
             }
 #if AETHER_TEST_HDA == 1
             else {
