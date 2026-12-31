@@ -65,6 +65,14 @@ reported the host CPU record, decoded the configured 2x2 AMD topology, brought
 four guest CPUs online and completed the kernel baseline checks. This is KVM
 evidence only; direct boot on the device remains untested.
 
+The same test passed again on 2026-12-31 with the current BIOS and UEFI build.
+Both KVM boots matched the host's Ryzen Z2 A family/model/stepping, reported
+AMD TopologyExtensions with the configured 2x2 guest topology, brought four
+vCPUs online, and completed the kernel baseline checks. The disk images ran in
+QEMU snapshot mode. This confirms the current build against the host CPU
+profile through virtualization; it does not verify bare-metal firmware or
+physical device drivers.
+
 ## Available AMD development host
 
 Host inventory captured read-only on 2026-12-27 with `lscpu`, `lspci -nnk`,
