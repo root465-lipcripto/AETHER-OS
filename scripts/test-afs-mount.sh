@@ -2,21 +2,23 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU="${AETHER_QEMU:-qemu-system-x86_64}"
+QEMU_TIMEOUT="${AETHER_QEMU_TIMEOUT:-10s}"
 if [[ "$QEMU" == */* ]]; then
     [[ -x "$QEMU" ]] || { echo "QEMU executable not found: $QEMU" >&2; exit 127; }
 elif ! command -v "$QEMU" >/dev/null 2>&1; then
     echo "qemu-system-x86_64 is not installed; set AETHER_QEMU to an executable path." >&2
     exit 127
 fi
-suffix="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-image="$ROOT/build/afs-mount-$suffix.raw"
-corrupt="$ROOT/build/afs-mount-$suffix-corrupt.raw"
-payload="$ROOT/build/afs-payload-$suffix.bin"
-executable="$ROOT/build/aex-smoke-$suffix.aex"
-broken_executable="$ROOT/build/aex-broken-$suffix.aex"
-spawner_executable="$ROOT/build/aex-spawner-$suffix.aex"
-child_executable="$ROOT/build/aex-child-$suffix.aex"
-fs_executable="$ROOT/build/aex-fs-$suffix.aex"
+work="$(mktemp -d "$ROOT/build/afs-mount.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+image="$work/mount.raw"
+corrupt="$work/corrupt.raw"
+payload="$work/payload.bin"
+executable="$work/smoke.aex"
+broken_executable="$work/broken.aex"
+spawner_executable="$work/spawner.aex"
+child_executable="$work/child.aex"
+fs_executable="$work/fs.aex"
 python3 "$ROOT/tools/afs.py" format "$image" --size-mib 1
 python3 - "$payload" <<'PY'
 from pathlib import Path
@@ -24,26 +26,26 @@ import sys
 Path(sys.argv[1]).write_bytes(bytes((i * 17 + 3) & 0xff for i in range(9000)))
 PY
 python3 "$ROOT/tools/afs.py" put "$image" payload.bin "$payload"
-as --64 -o "$ROOT/build/aex-smoke.o" "$ROOT/tests/aex_smoke.S"
-objcopy -O binary --only-section=.text "$ROOT/build/aex-smoke.o" "$ROOT/build/aex-smoke.bin"
-objcopy -O binary --only-section=.data "$ROOT/build/aex-smoke.o" "$ROOT/build/aex-smoke.data"
-python3 "$ROOT/tools/aex.py" pack "$executable" --code "$ROOT/build/aex-smoke.bin" \
-    --data "$ROOT/build/aex-smoke.data" --bss-size 8 --stack-pages 2
-as --64 -o "$ROOT/build/aex-spawn.o" "$ROOT/tests/aex_spawn.S"
-objcopy -O binary --only-section=.text "$ROOT/build/aex-spawn.o" "$ROOT/build/aex-spawn.bin"
-objcopy -O binary --only-section=.data "$ROOT/build/aex-spawn.o" "$ROOT/build/aex-spawn.data"
-python3 "$ROOT/tools/aex.py" pack "$spawner_executable" --code "$ROOT/build/aex-spawn.bin" \
-    --data "$ROOT/build/aex-spawn.data" --bss-size 0 --stack-pages 2
-as --64 -o "$ROOT/build/aex-child.o" "$ROOT/tests/aex_child.S"
-objcopy -O binary --only-section=.text "$ROOT/build/aex-child.o" "$ROOT/build/aex-child.bin"
-objcopy -O binary --only-section=.data "$ROOT/build/aex-child.o" "$ROOT/build/aex-child.data"
-python3 "$ROOT/tools/aex.py" pack "$child_executable" --code "$ROOT/build/aex-child.bin" \
-    --data "$ROOT/build/aex-child.data" --bss-size 0 --stack-pages 2
-as --64 -o "$ROOT/build/aex-fs.o" "$ROOT/tests/aex_fs.S"
-objcopy -O binary --only-section=.text "$ROOT/build/aex-fs.o" "$ROOT/build/aex-fs.bin"
-objcopy -O binary --only-section=.data "$ROOT/build/aex-fs.o" "$ROOT/build/aex-fs.data"
-python3 "$ROOT/tools/aex.py" pack "$fs_executable" --code "$ROOT/build/aex-fs.bin" \
-    --data "$ROOT/build/aex-fs.data" --bss-size 0 --stack-pages 2
+as --64 -o "$work/aex-smoke.o" "$ROOT/tests/aex_smoke.S"
+objcopy -O binary --only-section=.text "$work/aex-smoke.o" "$work/aex-smoke.bin"
+objcopy -O binary --only-section=.data "$work/aex-smoke.o" "$work/aex-smoke.data"
+python3 "$ROOT/tools/aex.py" pack "$executable" --code "$work/aex-smoke.bin" \
+    --data "$work/aex-smoke.data" --bss-size 8 --stack-pages 2
+as --64 -o "$work/aex-spawn.o" "$ROOT/tests/aex_spawn.S"
+objcopy -O binary --only-section=.text "$work/aex-spawn.o" "$work/aex-spawn.bin"
+objcopy -O binary --only-section=.data "$work/aex-spawn.o" "$work/aex-spawn.data"
+python3 "$ROOT/tools/aex.py" pack "$spawner_executable" --code "$work/aex-spawn.bin" \
+    --data "$work/aex-spawn.data" --bss-size 0 --stack-pages 2
+as --64 -o "$work/aex-child.o" "$ROOT/tests/aex_child.S"
+objcopy -O binary --only-section=.text "$work/aex-child.o" "$work/aex-child.bin"
+objcopy -O binary --only-section=.data "$work/aex-child.o" "$work/aex-child.data"
+python3 "$ROOT/tools/aex.py" pack "$child_executable" --code "$work/aex-child.bin" \
+    --data "$work/aex-child.data" --bss-size 0 --stack-pages 2
+as --64 -o "$work/aex-fs.o" "$ROOT/tests/aex_fs.S"
+objcopy -O binary --only-section=.text "$work/aex-fs.o" "$work/aex-fs.bin"
+objcopy -O binary --only-section=.data "$work/aex-fs.o" "$work/aex-fs.data"
+python3 "$ROOT/tools/aex.py" pack "$fs_executable" --code "$work/aex-fs.bin" \
+    --data "$work/aex-fs.data" --bss-size 0 --stack-pages 2
 python3 "$ROOT/tools/afs.py" put "$image" smoke.aex "$executable"
 python3 "$ROOT/tools/afs.py" put "$image" spawn.aex "$spawner_executable"
 python3 "$ROOT/tools/afs.py" put "$image" child.aex "$child_executable"
@@ -61,7 +63,7 @@ python3 "$ROOT/tools/afs.py" put "$image" broken.aex "$broken_executable"
 run_qemu() {
     local marker="$1" logfile="$2" status
     set +e
-    timeout 10s "$QEMU" -machine pc -cpu qemu64 -m 256M \
+    timeout "$QEMU_TIMEOUT" "$QEMU" -machine pc -cpu qemu64 -m 256M \
         -drive "format=raw,file=$ROOT/build/AETHER.img,if=ide" \
         -drive "if=none,id=afs0,format=raw,file=$3" \
         -device virtio-blk-pci,drive=afs0,disable-modern=on \
@@ -126,7 +128,7 @@ print("AFS kernel-created file persisted and passed host validation")
 PY
 
 # Simulate power loss after a redo record is prepared but before home metadata is written.
-recovery="$ROOT/build/afs-recovery-$suffix.raw"
+recovery="$work/recovery.raw"
 cp "$image" "$recovery"
 python3 - "$recovery" <<'PY'
 from pathlib import Path
