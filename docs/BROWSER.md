@@ -94,8 +94,9 @@ The document parser separates elements and text, decodes a small set of named
 and numeric character references, and skips script content. Supported elements
 include headings, paragraphs, divisions, spans, links, line breaks, ordered
 lists with decimal markers, unordered lists with bullet markers, preformatted
-text, bold and italic text. Ordered lists support bounded signed `start` and
-per-item `value` attributes; invalid or out-of-range values are ignored.
+text, bold and italic text, and explicit or implicit form labels. Ordered
+lists support bounded signed `start` and per-item `value` attributes; invalid
+or out-of-range values are ignored.
 The `reversed` attribute and ordered-list `type` values `1`, `a`, `A`, `i` and
 `I` are supported. Roman markers are used for ordinals 1 through 3999;
 unsupported ordinals fall back to decimal. Forms support text and search
@@ -115,6 +116,11 @@ and values as UTF-8 form data, omit disabled and unchecked controls, and
 validate required text fields and checkboxes. A form may contain up to 32
 supported controls per document. Individual values are limited to 127 bytes
 and the resulting address must fit the browser URL limit.
+
+Explicit `label[for]` and implicit labels wrapped around a supported control
+associate their text with that control. Clicking label text focuses a text
+field or activates its checkbox, radio button or list using the same bounded
+control path as clicking the control itself.
 
 POST, password inputs, text areas, external form
 ownership and other HTML form features remain open. Local AFS documents can be opened

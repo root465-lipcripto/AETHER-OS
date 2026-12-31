@@ -21,12 +21,12 @@ enum aether_html_tag {
     AETHER_HTML_PRE, AETHER_HTML_B, AETHER_HTML_STRONG, AETHER_HTML_I,
     AETHER_HTML_EM, AETHER_HTML_META, AETHER_HTML_LINK, AETHER_HTML_IMG,
     AETHER_HTML_FORM, AETHER_HTML_INPUT, AETHER_HTML_BUTTON,
-    AETHER_HTML_SELECT, AETHER_HTML_OPTION
+    AETHER_HTML_SELECT, AETHER_HTML_OPTION, AETHER_HTML_LABEL
 };
 
 struct aether_html_slice { uint32_t offset, length; };
 struct aether_html_node {
-    struct aether_html_slice text, href, style, class_name, id;
+    struct aether_html_slice text, href, style, class_name, id, label_for;
     struct aether_html_slice name, value, action, method, type;
     uint8_t form_flags;
     int32_t list_number;

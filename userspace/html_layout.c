@@ -82,7 +82,8 @@ static void apply(struct aether_html_style *dst, const struct aether_html_style 
 static const char *tag_string(unsigned tag) {
     static const char *const names[] = {"","", "html","head","body","title","style","script",
         "p","div","span","h1","h2","h3","a","br","hr","ul","ol","li","pre","b",
-        "strong","i","em","meta","link","img","form","input","button","select","option"};
+        "strong","i","em","meta","link","img","form","input","button","select","option",
+        "label"};
     return tag<sizeof(names)/sizeof(names[0]) ? names[tag] : "";
 }
 static bool has_class(const char *s, const char *name) {
@@ -322,6 +323,34 @@ static bool control(struct flow *f, const struct aether_html_document *d,
     return true;
 }
 
+static bool same_id(const struct aether_html_document *d, struct aether_html_slice a,
+                    struct aether_html_slice b) {
+    if (!a.length || a.length!=b.length) return false;
+    const char *left=aether_html_string(d,a), *right=aether_html_string(d,b);
+    for (unsigned i=0; i<a.length; ++i) if (left[i]!=right[i]) return false;
+    return true;
+}
+
+static uint16_t label_control(const struct aether_html_document *d,
+    const struct aether_html_forms *forms, uint16_t label) {
+    const struct aether_html_node *n=&d->nodes[label];
+    if (n->label_for.length) {
+        for (unsigned i=0; i<forms->count; ++i) {
+            const struct aether_html_control *c=&forms->controls[i];
+            if (c->kind!=AETHER_CONTROL_HIDDEN &&
+                same_id(d,n->label_for,d->nodes[c->node].id)) return c->node;
+        }
+        return 0;
+    }
+    for (unsigned i=0; i<forms->count; ++i) {
+        const struct aether_html_control *c=&forms->controls[i];
+        if (c->kind==AETHER_CONTROL_HIDDEN) continue;
+        for (uint16_t parent=d->nodes[c->node].parent; parent; parent=d->nodes[parent].parent)
+            if (parent==label) return c->node;
+    }
+    return 0;
+}
+
 static int32_t list_item_number(const struct aether_html_document *d, uint16_t id) {
     const struct aether_html_node *item = &d->nodes[id];
     if (!item->parent || d->nodes[item->parent].tag != AETHER_HTML_OL) return 0;
@@ -386,9 +415,10 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
     out->count=0; out->height=0;
     for (uint32_t i=0; i<AETHER_HTML_NODES_MAX; ++i) out->node_y[i]=UINT16_MAX;
     struct flow f={out,0,0,columns,1,false,0};
-    struct frame { struct aether_html_style style; uint16_t node,link; } stack[AETHER_HTML_DEPTH_MAX+1];
+    struct frame { struct aether_html_style style; uint16_t node,link,control; }
+        stack[AETHER_HTML_DEPTH_MAX+1];
     unsigned depth=1;
-    stack[0]=(struct frame){{.color=0xff202830u,.scale=1},0,0};
+    stack[0]=(struct frame){{.color=0xff202830u,.scale=1},0,0,0};
     uint16_t id=d->nodes[0].first;
     while (id || depth>1) {
         if (id) {
@@ -396,7 +426,10 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
             const struct aether_html_node *n=&d->nodes[id];
             struct aether_html_style st=node_style(d,n,stack[depth-1].style);
             uint16_t link=stack[depth-1].link;
+            uint16_t active_control=stack[depth-1].control;
             if (n->tag==AETHER_HTML_A && n->href.length) link=id;
+            if (n->tag==AETHER_HTML_LABEL && forms && !active_control)
+                active_control=label_control(d,forms,id);
             if (st.display==AETHER_HTML_NONE) { id=n->next; continue; }
             if (n->tag==AETHER_HTML_INPUT || n->tag==AETHER_HTML_BUTTON ||
                 n->tag==AETHER_HTML_SELECT) {
@@ -405,7 +438,9 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
                 id=n->next; continue;
             }
             if (n->tag==AETHER_HTML_TEXT) {
+                f.control=link ? 0 : active_control;
                 if (!text(&f,aether_html_string(d,n->text),n->text.length,st,link)) return AETHER_HTML_LIMIT;
+                f.control=0;
                 id=n->next; continue;
             }
             if (st.display==AETHER_HTML_BLOCK) newline(&f,false);
@@ -416,7 +451,7 @@ enum aether_html_result aether_html_layout_forms(const struct aether_html_docume
                     list_item_number(d,id))) return AETHER_HTML_LIMIT;
                 f.pending=true;
             }
-            stack[depth++]=(struct frame){st,id,link};
+            stack[depth++]=(struct frame){st,id,link,active_control};
             if (n->first) { id=n->first; continue; }
             id=0;
         } else {

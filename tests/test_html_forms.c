@@ -47,6 +47,22 @@ int main(void) {
         }
     }
     assert(found);
+    const char labels[]="<form><label for='mail'>Email address <a href='help'>Help</a></label>"
+        "<input id='mail' name='email'><label><input type='checkbox' name='terms'>"
+        "Accept terms</label></form>";
+    assert(aether_html_parse(&doc,(const uint8_t *)labels,strlen(labels))==AETHER_HTML_OK);
+    assert(aether_html_forms_init(&doc,&forms) && forms.count==2);
+    uint16_t email=forms.controls[0].node, terms=forms.controls[1].node;
+    assert(aether_html_layout_forms(&doc,40,&layout,&forms)==AETHER_HTML_OK);
+    bool explicit_label=false, implicit_label=false, link_kept_separate=false;
+    for (unsigned i=0; i<layout.count; ++i) {
+        const struct aether_html_glyph *g=&layout.glyphs[i];
+        if (g->codepoint=='E' && g->control==email) explicit_label=true;
+        if (g->codepoint=='A' && g->control==terms) implicit_label=true;
+        if (g->codepoint=='H' && g->link && !g->control) link_kept_separate=true;
+    }
+    assert(explicit_label && implicit_label && link_kept_separate);
+    assert(aether_html_control_at(&layout,layout.glyphs[0].x,layout.glyphs[0].y)==email);
     const char multiple_html[]="<form><select name='topic' multiple required>"
         "<option value='one' selected>One</option><option disabled value='skip'>Skip</option>"
         "<option value='two words'>Two words</option><option>Three</option></select>"

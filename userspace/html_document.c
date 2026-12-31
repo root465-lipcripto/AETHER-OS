@@ -34,6 +34,7 @@ static enum aether_html_tag tag_name(const uint8_t *s, size_t n) {
         {"i",AETHER_HTML_I},{"em",AETHER_HTML_EM},{"meta",AETHER_HTML_META},
         {"link",AETHER_HTML_LINK},{"img",AETHER_HTML_IMG},
         {"form",AETHER_HTML_FORM},{"input",AETHER_HTML_INPUT},{"button",AETHER_HTML_BUTTON},
+        {"label",AETHER_HTML_LABEL},
         {"select",AETHER_HTML_SELECT},{"option",AETHER_HTML_OPTION}
     };
     for (size_t i = 0; i < sizeof(tags)/sizeof(tags[0]); ++i)
@@ -162,6 +163,8 @@ static bool attributes(struct aether_html_document *d, struct aether_html_node *
         else if (equal(s+start,name_len,"style")) dest=&node->style;
         else if (equal(s+start,name_len,"class")) dest=&node->class_name;
         else if (equal(s+start,name_len,"id")) dest=&node->id;
+        else if (equal(s+start,name_len,"for") && node->tag==AETHER_HTML_LABEL)
+            dest=&node->label_for;
         else if (equal(s+start,name_len,"name")) dest=&node->name;
         else if (equal(s+start,name_len,"value")) {
             dest=&node->value; node->form_flags |= AETHER_HTML_ATTR_VALUE_PRESENT;
