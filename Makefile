@@ -552,9 +552,12 @@ system-disk-qemu-test: system-disk
 	python3 scripts/test-system-disk-qemu.py
 	python3 scripts/test-desktop-image-qemu.py --system-disk
 
-.PHONY: xhci-hid-qemu-test xhci-poll-fallback-qemu-test
+.PHONY: xhci-hid-qemu-test xhci-high-speed-keyboard-uefi-qemu-test xhci-poll-fallback-qemu-test
 xhci-hid-qemu-test: system-disk
 	python3 scripts/test-xhci-hid-qemu.py
+
+xhci-high-speed-keyboard-uefi-qemu-test: system-disk keyboard-hid-test
+	AETHER_XHCI_FIRMWARE=UEFI AETHER_XHCI_KEYBOARD_SPEED=high python3 scripts/test-xhci-hid-qemu.py
 
 xhci-poll-fallback-qemu-test:
 	AETHER_FORCE_PIC=1 AETHER_XHCI_IRQ_EXPECTED=0 $(MAKE) xhci-hid-qemu-test
@@ -567,9 +570,12 @@ xhci-full-speed-keyboard-qemu-test: system-disk keyboard-hid-test
 xhci-full-speed-keyboard-uefi-qemu-test: system-disk keyboard-hid-test
 	AETHER_XHCI_FIRMWARE=UEFI AETHER_XHCI_KEYBOARD_SPEED=full python3 scripts/test-xhci-hid-qemu.py
 
-.PHONY: xhci-mouse-qemu-test
+.PHONY: xhci-mouse-qemu-test xhci-high-speed-mouse-uefi-qemu-test
 xhci-mouse-qemu-test: system-disk mouse-hid-test
 	python3 scripts/test-xhci-mouse-qemu.py
+
+xhci-high-speed-mouse-uefi-qemu-test: system-disk mouse-hid-test xhci-test
+	AETHER_XHCI_FIRMWARE=UEFI AETHER_XHCI_MOUSE_SPEED=high python3 scripts/test-xhci-mouse-qemu.py
 
 .PHONY: xhci-full-speed-mouse-qemu-test
 xhci-full-speed-mouse-qemu-test: system-disk mouse-hid-test xhci-test

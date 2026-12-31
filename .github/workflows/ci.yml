@@ -67,6 +67,8 @@ jobs:
           make xhci-qemu-test
           xhci-hid-qemu-test
           xhci-mouse-qemu-test
+          xhci-high-speed-keyboard-uefi-qemu-test
+          xhci-high-speed-mouse-uefi-qemu-test
           xhci-full-speed-keyboard-qemu-test
           xhci-full-speed-keyboard-uefi-qemu-test
           xhci-full-speed-mouse-qemu-test

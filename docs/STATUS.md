@@ -2,6 +2,17 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — UEFI high-speed USB HID coverage
+
+Added dedicated UEFI QEMU targets for high-speed xHCI boot-keyboard and
+boot-mouse reports and included both in GitHub Actions. Each test asserts
+root-port speed ID 3 and interval 7 before injecting input with i8042 disabled.
+Both targets passed locally with the bundled QEMU 11.1.4 and EPYC-v4 CPU
+profile: keydown/keyup reached the AETHER terminal, and relative motion plus
+left-button state reached the foreground input queue. QEMU's built-in HID
+models still cannot represent low-speed or SuperSpeed devices; those runtime
+paths and physical AMD USB remain unverified. See [xHCI](XHCI.md).
+
 ## 2026-12-31 — Taskbar UTC date and time
 
 Expanded the desktop taskbar clock to show `MM-DD HH:MM` in UTC. The

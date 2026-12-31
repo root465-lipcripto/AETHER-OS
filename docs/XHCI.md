@@ -198,6 +198,15 @@ PIC-only image and verifies keyboard input with MSI-X unavailable; the test
 requires the polling-fallback marker and confirms a QMP key report is delivered
 through the PIC timer path.
 
+High-speed runtime coverage also has dedicated UEFI targets:
+`make xhci-high-speed-keyboard-uefi-qemu-test` requires a speed-ID 3 boot
+keyboard, its `bInterval=7` endpoint and delivered keydown/keyup reports;
+`make xhci-high-speed-mouse-uefi-qemu-test` requires a speed-ID 3 boot mouse,
+its `bInterval=7` endpoint and delivered relative-motion/button state. These
+pin high-speed runtime coverage to both firmware paths. QEMU's built-in HID
+models do not expose low-speed or SuperSpeed devices, so those speeds still
+need suitable device emulation or authorized physical-hardware testing.
+
 ## Specification references
 
 - [Intel xHCI specification, controller initialization and USB device
