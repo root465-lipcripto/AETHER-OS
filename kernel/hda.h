@@ -1,0 +1,14 @@
+#ifndef AETHER_KERNEL_HDA_H
+#define AETHER_KERNEL_HDA_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Initialize one PCI High Definition Audio controller and discover codec 0..15. */
+bool aether_hda_init(void);
+bool aether_hda_present(void);
+uint8_t aether_hda_codec_address(void);
+uint32_t aether_hda_codec_id(void);
+const char *aether_hda_error(void);
+
+#endif

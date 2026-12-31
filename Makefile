@@ -426,6 +426,11 @@ clean:
 .PHONY: cpu-test cpu-qemu-test
 .PHONY: host-kvm-test
 .PHONY: nvme-qemu-test
+.PHONY: hda-qemu-test
+hda-qemu-test:
+	AETHER_TEST_HDA=1 ./scripts/build-uefi.sh
+	python3 scripts/test-hda-qemu.py
+
 nvme-qemu-test: uefi-build
 	python3 scripts/test-nvme-qemu.py
 

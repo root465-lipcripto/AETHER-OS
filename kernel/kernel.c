@@ -15,6 +15,7 @@
 #include "heap.h"
 #include "task.h"
 #include "pci.h"
+#include "hda.h"
 #include "xhci.h"
 #include "virtio_blk.h"
 #include "block.h"
@@ -1472,6 +1473,23 @@ void kernel_main(struct aether_boot_info *boot_info) {
             serial_puts("Virtual memory: NX or memory-map prerequisites unavailable\n");
         } else {
             report_xhci_controller();
+            if (aether_hda_init()) {
+                uint32_t id=aether_hda_codec_id();
+                serial_puts("AETHER HDA codec address=");
+                serial_put_u64(aether_hda_codec_address());
+                serial_puts(" id=");
+                serial_put_hex_width(id>>16,4);
+                serial_putc(':');
+                serial_put_hex_width(id,4);
+                serial_puts(" discovery=PASS\n");
+            }
+#if AETHER_TEST_HDA == 1
+            else {
+                serial_puts("AETHER HDA discovery failed: ");
+                serial_puts(aether_hda_error()); serial_puts("\n");
+                kernel_halt();
+            }
+#endif
             if (aether_framebuffer_init(boot_info)) {
                 serial_puts(boot_info->firmware_type == AETHER_FIRMWARE_BIOS ?
                             "AETHER VBE framebuffer handoff: PASS " : "AETHER GOP framebuffer handoff: PASS ");

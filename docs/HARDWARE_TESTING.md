@@ -91,9 +91,10 @@ This inventory is a hardware-selection aid. It does not mean AETHER has
 native drivers for these devices. Current direct device-driver coverage is
 not established by the KVM test: NVMe is verified only against QEMU devices,
 display uses firmware GOP/VBE, networking uses QEMU VirtIO, and USB keyboard
-and mouse input are verified only against QEMU xHCI. Wi-Fi and audio remain
-unimplemented. No host block device was opened for writing and no physical
-boot was attempted.
+and mouse input are verified only against QEMU xHCI. Initial HDA controller
+and codec discovery is verified only against QEMU's emulated codec; PCM audio
+and physical AMD audio remain unsupported. Wi-Fi remains unimplemented. No
+host block device was opened for writing and no physical boot was attempted.
 
 ## Physical test procedure
 

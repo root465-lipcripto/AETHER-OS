@@ -1,0 +1,41 @@
+# High Definition Audio
+
+## Current scope
+
+AETHER's first HD Audio milestone discovers an HDA controller through PCI,
+maps its memory BAR, enables PCI memory and bus-master access, resets the codec
+link, starts 256-entry CORB/RIRB DMA rings and reads the codec vendor/device ID
+with the standard `Get Parameter` verb. The driver currently keeps one
+controller and one codec selected. It does not configure a converter, output
+pin, stream descriptor or PCM buffer, and it does not expose an audio syscall
+or service.
+
+On 2026-12-31, `make hda-qemu-test` passed with QEMU `intel-hda` and
+`hda-duplex` under SeaBIOS and OVMF. Both paths discovered codec address 0,
+ID `1af4:0022`. The test verifies the controller reset, DMA ring startup and a
+codec response; it does not verify audible playback or capture. The emulated
+codec is QEMU's device, not the AMD HD Audio hardware inventoried on the
+development machine.
+
+## Test
+
+With the local QEMU and OVMF bundle selected through the standard environment
+variables, run:
+
+```sh
+make hda-qemu-test
+```
+
+The test builds dedicated BIOS and UEFI images that fail boot if codec
+discovery fails. Normal builds probe an available HDA controller and continue
+boot if no supported controller is present.
+
+## Next work
+
+The next driver stages are codec topology discovery, output-path selection,
+PCM format negotiation, bounded DMA playback and a ring-3 audio API. HDA
+interrupts, hotplug, capture, multiple codecs/controllers, physical AMD
+compatibility and a desktop sound service remain unverified or unimplemented.
+
+Register layout and command-ring behavior follow the
+[Intel High Definition Audio Specification](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf).

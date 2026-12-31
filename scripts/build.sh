@@ -6,6 +6,7 @@ BUILD="${AETHER_BUILD_DIR:-$ROOT/build}"
 TEST_EXCEPTION="${AETHER_TEST_EXCEPTION:-0}"
 TEST_E820_TRUNCATED="${AETHER_TEST_E820_TRUNCATED:-0}"
 TEST_VIRTIO_BLK="${AETHER_TEST_VIRTIO_BLK:-0}"
+TEST_HDA="${AETHER_TEST_HDA:-0}"
 TEST_VIRTIO_NET="${AETHER_TEST_VIRTIO_NET:-0}"
 TEST_AFS_MOUNT="${AETHER_TEST_AFS_MOUNT:-0}"
 TEST_INPUT_BLOCK="${AETHER_TEST_INPUT_BLOCK:-0}"
@@ -103,7 +104,7 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -DAETHER_TEST_INPUT_BLOCK="$TEST_INPUT_BLOCK" \
     -DAETHER_TEST_TLB="$TEST_TLB" \
     -DAETHER_FORCE_PIC="$FORCE_PIC" \
-    -nostdlib -c "$ROOT/kernel/kernel.c" \
+    -nostdlib -DAETHER_TEST_HDA="$TEST_HDA" -c "$ROOT/kernel/kernel.c" \
     -o "$BUILD/kernel.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -168,6 +169,10 @@ gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-
     -o "$BUILD/kernel-pci.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/hda.c" \
+    -o "$BUILD/kernel-hda.o"
+gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -mno-red-zone -mcmodel=small -nostdlib -c "$ROOT/kernel/virtio_pci.c" \
     -o "$BUILD/kernel-virtio-pci.o"
 gcc -m64 -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fpie -mgeneral-regs-only \
@@ -221,7 +226,7 @@ ld -m elf_x86_64 -nostdlib -T "$ROOT/kernel/linker.ld" \
     "$BUILD/kernel.o" "$BUILD/kernel-memory.o" "$BUILD/kernel-vm.o" "$BUILD/kernel-user-memory.o" "$BUILD/kernel-fpu.o" "$BUILD/kernel-cpu.o" "$BUILD/kernel-tls.o" \
     "$BUILD/kernel-heap.o" "$BUILD/kernel-framebuffer.o" "$BUILD/kernel-compositor.o" \
     "$BUILD/kernel-net-packet.o" "$BUILD/kernel-ipv6-packet.o" \
-    "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-rtc.o" "$BUILD/kernel-rtc_platform.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" \
+    "$BUILD/kernel-task.o" "$BUILD/kernel-random.o" "$BUILD/kernel-rtc.o" "$BUILD/kernel-rtc_platform.o" "$BUILD/kernel-aex.o" "$BUILD/kernel-pci.o" "$BUILD/kernel-hda.o" \
     "$BUILD/kernel-virtio-pci.o" "$BUILD/kernel-xhci.o" "$BUILD/kernel-virtio-blk.o" "$BUILD/kernel-virtio-net.o" "$BUILD/kernel-block.o" "$BUILD/kernel-nvme.o" "$BUILD/kernel-gpt.o" "$BUILD/kernel-bios_boot.o" \
     "$BUILD/kernel-uart.o" "$BUILD/kernel-keyboard.o" \
     "$BUILD/kernel-mouse.o" "$BUILD/kernel-afs.o" "$BUILD/kernel-acpi.o" "$BUILD/kernel-acpi_platform.o" \

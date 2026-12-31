@@ -2,6 +2,21 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA controller and codec discovery
+
+Added a bounded first-stage HD Audio probe. It finds PCI class 04:03, validates
+and maps BAR0, enables memory and bus mastering, resets the controller, checks
+codec STATESTS, starts 256-entry CORB/RIRB DMA rings and reads codec 0's vendor
+and device ID with `Get Parameter`. Normal boot logs a discovered codec and
+continues when no supported HDA device is present.
+
+`make hda-qemu-test` builds dedicated BIOS and UEFI test images and passed on
+both QEMU firmware paths with `intel-hda` and `hda-duplex`; each reported codec
+address 0 and ID `1af4:0022`. This verifies controller reset, DMA ring
+operation and a codec response. PCM stream setup, playback/capture, the
+development machine's AMD HD Audio controller and audible output remain open.
+See [HDA](HDA.md).
+
 ## 2026-12-31 — GitHub Actions xHCI runtime matrix
 
 The [AETHER OS checks run](https://github.com/root465-lipcripto/AETHER-OS/actions/runs/52903945066)

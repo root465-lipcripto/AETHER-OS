@@ -60,6 +60,8 @@ jobs:
         run: make desktop-image-qemu-test
       - name: Verify GPT system disk under BIOS and UEFI
         run: make system-disk-qemu-test bios-system-disk-qemu-test
+      - name: Verify HDA codec discovery under BIOS and UEFI
+        run: make hda-qemu-test
       - name: Verify xHCI and HID input under BIOS and UEFI
         run: >-
           make xhci-qemu-test
