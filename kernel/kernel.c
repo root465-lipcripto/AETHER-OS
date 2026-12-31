@@ -1526,7 +1526,7 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_puts("\n");
                     kernel_halt();
                 }
-                serial_puts("AETHER HDA DMA progress=PASS\n");
+                serial_puts("AETHER HDA DMA cyclic=PASS\n");
 #endif
             }
 #if AETHER_TEST_HDA == 1

@@ -20,23 +20,23 @@ widget control, sets the output-enable bit while preserving other controls,
 and verifies the bit by reading back. It queries the output converter's PCM
 capabilities, programs 48 kHz/16-bit/stereo PCM, and reads the format back. A
 test-only path resets one output stream descriptor, sets the converter's
-stream tag, fills a small stereo PCM buffer, installs a two-entry BDL, starts
-the stream and requires `LPIB` to advance before stopping it. This is bounded
-DMA progress coverage only: normal boot does not start audio, and there is no
-audio syscall or service.
+stream tag, fills a small stereo PCM buffer, installs a two-entry BDL with an
+interrupt-on-completion flag on each entry, and starts the stream. It requires
+`LPIB` to advance through at least half the buffer and wrap into the next
+cycle before stopping it. This proves bounded cyclic DMA progress only: normal
+boot does not start audio, and there is no audio syscall or service.
 
 On 2026-12-31, `make hda-qemu-test` passed with QEMU 11.1.4, `intel-hda` and
 `hda-output` under SeaBIOS and OVMF. Both paths discovered codec address 0,
 ID `1af4:0012`, with one audio function group, two widgets, one output
 converter and one pin-complex widget. The test finds the path from DAC node 2
-to pin node 3, reads back format `0x0011`, and verifies nonzero `LPIB`
-progress after starting a test stream. QEMU's tested route has one connection
-per route widget, so multi-input selector writes are implemented but not
-exercised. A QEMU WAV-backend attempt produced an empty file despite `LPIB`
-progress; audible playback, sample delivery and capture are not verified. Full
-cyclic-buffer completion and HDA interrupts remain open. The emulated codec is
-QEMU's device, not the AMD HD Audio hardware inventoried on the development
-machine.
+to pin node 3, reads back format `0x0011`, then verifies `LPIB` passes the
+second BDL half and wraps into the next cycle. QEMU's tested route has one
+connection per route widget, so multi-input selector writes are implemented
+but not exercised. A QEMU WAV-backend attempt produced an empty file despite
+`LPIB` progress; audible playback, sample delivery and capture are not
+verified. HDA interrupt delivery remains open. QEMU's emulated codec is not
+the AMD HD Audio hardware inventoried on the development machine.
 
 ## Test
 
@@ -55,10 +55,10 @@ supported controller is present.
 
 ## Next work
 
-The next driver stages are complete cyclic-buffer delivery, output sample
-verification, a ring-3 audio API and a desktop sound service. HDA interrupts,
-hotplug, capture, multiple codecs/controllers and physical AMD compatibility
-remain unverified or unimplemented.
+The next driver stages are output sample verification, a ring-3 audio API and
+a desktop sound service. HDA interrupts, hotplug, capture, multiple
+codecs/controllers and physical AMD compatibility remain unverified or
+unimplemented.
 
 Register layout and command-ring behavior follow the
 [Intel High Definition Audio Specification](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf).

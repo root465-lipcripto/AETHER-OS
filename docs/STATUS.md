@@ -2,6 +2,17 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA cyclic output DMA
+
+Extended the test-only HDA stream from first-byte progress to a full cyclic
+BDL pass. Both 512-byte entries request interrupt-on-completion, and the
+driver now requires `LPIB` to reach the second half and wrap back into the
+buffer before it stops the stream. `make hda-qemu-test` passed with BIOS and
+UEFI using QEMU 11.1.4 and EPYC-v4, reporting the cyclic-DMA marker on both
+boots. This checks repeated buffer traversal in QEMU; it does not prove PCM
+contents reached a speaker. HDA interrupt delivery, audible output, a user
+audio service and physical AMD audio remain open.
+
 ## 2026-12-31 — Live physical-memory snapshot and terminal `free`
 
 Added syscall 68, `MEMORY_INFO`, which returns a bounded snapshot of the

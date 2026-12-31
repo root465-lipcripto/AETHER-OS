@@ -13,7 +13,7 @@ import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+) path=PASS dac=(\d+) pin=(\d+) length=(\d+) route=PASS format=PASS fmt=0011 pin_enable=PASS")
-DMA_MARKER=b"AETHER HDA DMA progress=PASS"
+DMA_MARKER=b"AETHER HDA DMA cyclic=PASS"
 
 def run(firmware: str, work: Path) -> None:
     qemu=os.environ.get("AETHER_QEMU","qemu-system-x86_64")
@@ -56,7 +56,7 @@ def run(firmware: str, work: Path) -> None:
                         not outputs or not pins or not dac or not pin or length<2):
                         raise AssertionError(f"invalid HDA codec record: {match.group()!r}")
                     matched=True
-                    print(f"{firmware}: HDA codec address={address} id={codec}; groups={groups} widgets={widgets} output_converters={outputs} pin_complexes={pins}; route DAC={dac} to pin={pin}; PCM format readback and nonzero DMA progress passed")
+                    print(f"{firmware}: HDA codec address={address} id={codec}; groups={groups} widgets={widgets} output_converters={outputs} pin_complexes={pins}; route DAC={dac} to pin={pin}; PCM format readback and cyclic BDL DMA passed")
                     break
                 markers=(b"AETHER HDA discovery failed:",b"AETHER HDA DMA playback failed:")
                 if any((at:=output.find(marker))>=0 and b"\n" in output[at:]

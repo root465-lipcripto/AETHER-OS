@@ -608,9 +608,10 @@ bool aether_hda_test_playback(void) {
         phase+=phase_step;
     }
     const uintptr_t pcm_address=(uintptr_t)audio_samples;
-    audio_bdl[0]=(struct hda_bdle){.address=pcm_address,.length=HDA_TEST_PCM_BYTES/2u};
+    audio_bdl[0]=(struct hda_bdle){.address=pcm_address,.length=HDA_TEST_PCM_BYTES/2u,
+                                    .flags=1u};
     audio_bdl[1]=(struct hda_bdle){.address=pcm_address+HDA_TEST_PCM_BYTES/2u,
-                                    .length=HDA_TEST_PCM_BYTES/2u};
+                                    .length=HDA_TEST_PCM_BYTES/2u,.flags=1u};
     uint32_t response;
     if (!codec_verb(codec_address,output_dac_node,0x0706u,HDA_STREAM_TAG_ONE,&response) ||
         !codec_verb(codec_address,output_dac_node,0x0f06u,0,&response) ||
@@ -635,12 +636,17 @@ bool aether_hda_test_playback(void) {
     }
     __asm__ volatile("sfence" ::: "memory");
     write16((uint16_t)offset,HDA_STREAM_RUN);
-    bool advanced=false;
-    for (uint32_t poll=0;poll<100u;++poll) {
+    bool advanced=false,second_half_seen=false,completed_cycle=false;
+    uint32_t previous_position=read32((uint16_t)(offset+4u));
+    for (uint32_t poll=0;poll<500u;++poll) {
         if (read8((uint16_t)(offset+3u))&HDA_STREAM_FIFO_READY) {
             uint32_t position=read32((uint16_t)(offset+4u));
             if (position>=128u) advanced=true;
-            if (advanced) break;
+            if (position>=HDA_TEST_PCM_BYTES/2u) second_half_seen=true;
+            else if (second_half_seen && previous_position>=HDA_TEST_PCM_BYTES/2u &&
+                     position<HDA_TEST_PCM_BYTES/4u) completed_cycle=true;
+            previous_position=position;
+            if (completed_cycle) break;
         }
         if (!aether_lapic_delay_us(100u)) break;
     }
@@ -650,11 +656,13 @@ bool aether_hda_test_playback(void) {
         error="HDA output stream could not stop after test playback";
         return false;
     }
-    if (!advanced) {
+    if (!advanced || !completed_cycle) {
         if (!(read8((uint16_t)(offset+3u))&HDA_STREAM_FIFO_READY))
             error="HDA output stream FIFO did not become ready";
-        else
+        else if (!advanced)
             error="HDA output DMA position did not advance";
+        else
+            error="HDA output DMA did not complete a cyclic buffer pass";
         return false;
     }
     error=0;
