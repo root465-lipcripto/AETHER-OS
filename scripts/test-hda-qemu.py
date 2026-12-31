@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+) path=PASS dac=(\d+) pin=(\d+) length=(\d+)")
+MATCH=re.compile(rb"AETHER HDA codec address=(\d+) id=([0-9a-fA-F]{4}:[0-9a-fA-F]{4}) discovery=PASS groups=(\d+) widgets=(\d+) outputs=(\d+) pins=(\d+) path=PASS dac=(\d+) pin=(\d+) length=(\d+) pin_enable=PASS")
 
 def run(firmware: str, work: Path) -> None:
     qemu=os.environ.get("AETHER_QEMU","qemu-system-x86_64")
@@ -50,7 +50,7 @@ def run(firmware: str, work: Path) -> None:
                     if (address>15 or codec=="0000:0000" or not groups or not widgets or
                         not outputs or not pins or not dac or not pin or length<2):
                         raise AssertionError(f"invalid HDA codec record: {match.group()!r}")
-                    print(f"{firmware}: HDA codec address={address} id={codec}; groups={groups} widgets={widgets} output_converters={outputs} pin_complexes={pins}; output path DAC={dac} to pin={pin} through {length} widgets; CORB/RIRB discovery passed")
+                    print(f"{firmware}: HDA codec address={address} id={codec}; groups={groups} widgets={widgets} output_converters={outputs} pin_complexes={pins}; output path DAC={dac} to pin={pin} through {length} widgets; pin output-enable readback passed")
                     return
                 marker=b"AETHER HDA discovery failed:"
                 marker_at=output.find(marker)

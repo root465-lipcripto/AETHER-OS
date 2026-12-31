@@ -31,6 +31,7 @@
 #define HDA_WIDGET_PIN_COMPLEX 0x04u
 #define HDA_WIDGET_CONNECTION_LIST (1u<<8)
 #define HDA_PIN_OUTPUT (1u<<4)
+#define HDA_PIN_CONTROL_OUTPUT_ENABLE (1u<<6)
 #define HDA_WIDGET_MAX 128u
 #define HDA_CONNECTION_MAX (HDA_WIDGET_MAX*128u)
 
@@ -60,6 +61,7 @@ static uint8_t output_pin_node;
 static uint8_t output_dac_node;
 static uint8_t output_path_length;
 static bool output_path_found;
+static bool output_pin_enabled;
 static uint8_t rirb_read_pointer;
 static const char *error;
 static bool initialized;
@@ -273,6 +275,30 @@ static bool find_output_path(void) {
     return false;
 }
 
+static bool enable_output_pin(void) {
+    if (!output_path_found) {
+        error="no HDA output route is available";
+        return false;
+    }
+    uint32_t current;
+    if (!codec_verb(codec_address,output_pin_node,0x0f07u,0,&current)) {
+        error="cannot read HDA pin widget control";
+        return false;
+    }
+    uint8_t control=(uint8_t)current|HDA_PIN_CONTROL_OUTPUT_ENABLE;
+    if (!codec_verb(codec_address,output_pin_node,0x0707u,control,&current)) {
+        error="cannot enable HDA output pin";
+        return false;
+    }
+    if (!codec_verb(codec_address,output_pin_node,0x0f07u,0,&current) ||
+        !((uint8_t)current&HDA_PIN_CONTROL_OUTPUT_ENABLE)) {
+        error="HDA output pin enable did not read back";
+        return false;
+    }
+    output_pin_enabled=true;
+    return true;
+}
+
 static bool discover_widgets(uint8_t address,uint8_t function_group) {
     uint32_t nodes_response;
     uint8_t first,count;
@@ -378,6 +404,7 @@ bool aether_hda_init(void) {
                 error="codec has no discoverable audio widgets"; return false;
             }
             (void)find_output_path();
+            if (output_path_found && !enable_output_pin()) return false;
             error=0;
             return true;
         }
@@ -395,4 +422,5 @@ bool aether_hda_output_path_found(void) { return output_path_found; }
 uint8_t aether_hda_output_pin_node(void) { return output_pin_node; }
 uint8_t aether_hda_output_dac_node(void) { return output_dac_node; }
 uint8_t aether_hda_output_path_length(void) { return output_path_length; }
+bool aether_hda_output_pin_enabled(void) { return output_pin_enabled; }
 const char *aether_hda_error(void) { return error ? error : ""; }

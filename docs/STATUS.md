@@ -2,6 +2,16 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA output pin activation
+
+After finding an output-capable pin and an upstream converter, the HDA probe
+now reads the pin widget control, sets the output-enable bit without changing
+the remaining controls, and verifies the bit by reading the control back.
+Dedicated BIOS and UEFI QEMU runs require this readback to pass. This enables
+the pin widget only; connection selection, converter format and PCM DMA are
+not configured, so audible playback is not claimed.
+See [HDA](HDA.md).
+
 ## 2026-12-31 — HDA output-path discovery
 
 Added bounded short- and long-form connection-list parsing, including NID
