@@ -1,6 +1,16 @@
 # AETHER OS — session status
 
-Date: 2026-12-29
+Date: 2026-12-31
+
+## 2026-12-31 — GitHub Actions xHCI runtime matrix
+
+The [AETHER OS checks run](https://github.com/root465-lipcripto/AETHER-OS/actions/runs/52903945066)
+passed the complete host suite and the firmware job on Ubuntu 24.04. In
+addition to desktop and GPT system-disk coverage, the job ran xHCI controller
+discovery, boot keyboard and mouse input, full-speed keyboard and mouse input
+under BIOS and UEFI, and simultaneous-device full-speed mouse hotplug under
+both firmware paths, using QEMU's EPYC-v4 CPU profile. Low-/SuperSpeed runtime
+HID and physical AMD hardware remain unverified.
 
 ## 2026-12-29 — GitHub Actions host and firmware regression
 
