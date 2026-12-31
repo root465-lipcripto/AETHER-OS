@@ -143,7 +143,7 @@ def main():
         desktop = ROOT / "build/AETHER-system.raw"
         for device in ("virtio", "nvme"):
             disk = work / f"desktop-{device}.raw"
-            shutil.copyfile(desktop, disk)
+            copy_sparse(desktop, disk)
             run(command(work, disk, device), b"AETHER IID SECRET READY")
             if device == "virtio":
                 start, end = afs_extent(disk)
