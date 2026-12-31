@@ -81,27 +81,27 @@ _start:
     movq %r13, %rdi
     int $0x80
     cmpq $1, %rax
-    jl .Lspawn_fail_9
+    jl .Lspawn_fail_9_status_range
     cmpq $4, %rax
-    jg .Lspawn_fail_9
+    jg .Lspawn_fail_9_status_range
     je .Lspawn_first_status_done
     testq %rdx, %rdx
-    jne .Lspawn_fail_9
+    jne .Lspawn_fail_9_status_value
 .Lspawn_first_status_done:
 
     /* Reject a genuinely unknown right bit. */
     movq $13, %rax
     movabsq $0x0000000100050000, %rdi
     movq $9, %rsi
-    movq $128, %rdx
+    movq $512, %rdx /* 0x80 is SYSTEM_CONTROL; 0x200 is genuinely unknown. */
     int $0x80
     cmpq $-22, %rax
-    jne .Lspawn_fail_9
+    jne .Lspawn_fail_9_unknown_right
     movq $12, %rax
     movabsq $0x00000000deadbeef, %rdi
     int $0x80
     cmpq $-9, %rax
-    jne .Lspawn_fail_9
+    jne .Lspawn_fail_9_unknown_handle
 
     /* A parent can own several children and wait for either handle. */
     movq $6, %rax
@@ -116,9 +116,9 @@ _start:
     movq %r14, %rdi
     int $0x80
     cmpq $1, %rax
-    jl .Lspawn_fail_9
+    jl .Lspawn_fail_9_second_status
     cmpq $4, %rax
-    jg .Lspawn_fail_9
+    jg .Lspawn_fail_9_second_status
 
     /* Reap the second child while the first remains live. */
     movq $11, %rax
@@ -202,8 +202,20 @@ _start:
 .Lspawn_fail_8:
     movq $264, %rdi
     jmp .Lexit_fail
-.Lspawn_fail_9:
-    movq $266, %rdi
+.Lspawn_fail_9_status_range:
+    movq $286, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_9_status_value:
+    movq $287, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_9_unknown_right:
+    movq $288, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_9_unknown_handle:
+    movq $289, %rdi
+    jmp .Lexit_fail
+.Lspawn_fail_9_second_status:
+    movq $290, %rdi
     jmp .Lexit_fail
 .Lspawn_fail_10:
     movq $267, %rdi
