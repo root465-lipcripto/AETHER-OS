@@ -26,7 +26,7 @@ jobs:
   firmware-regression:
     name: BIOS and UEFI QEMU regression
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       AETHER_QEMU: qemu-system-x86_64
       AETHER_QEMU_CPU: EPYC-v4
@@ -60,6 +60,17 @@ jobs:
         run: make desktop-image-qemu-test
       - name: Verify GPT system disk under BIOS and UEFI
         run: make system-disk-qemu-test bios-system-disk-qemu-test
+      - name: Verify xHCI and HID input under BIOS and UEFI
+        run: >-
+          make xhci-qemu-test
+          xhci-hid-qemu-test
+          xhci-mouse-qemu-test
+          xhci-full-speed-keyboard-qemu-test
+          xhci-full-speed-keyboard-uefi-qemu-test
+          xhci-full-speed-mouse-qemu-test
+          xhci-full-speed-mouse-uefi-qemu-test
+          xhci-multi-full-speed-hotplug-qemu-test
+          xhci-multi-full-speed-hotplug-uefi-qemu-test
       - name: Upload QEMU failure captures
         if: failure()
         uses: actions/upload-artifact@v4

@@ -84,9 +84,10 @@ artwork can be compiled without Pillow.
 
 GitHub Actions runs the complete host regression suite on pushes and pull
 requests. A separate QEMU job boots the desktop directly and from a GPT system
-disk under BIOS and UEFI using the EPYC-v4 CPU model. These checks validate
-emulated firmware paths; they do not establish compatibility with physical AMD
-systems or USB devices.
+disk under BIOS and UEFI, then checks xHCI controller discovery, high-speed HID,
+full-speed keyboard/mouse input, and full-speed hotplug under both firmware
+paths using the EPYC-v4 CPU model. These checks validate emulated firmware paths;
+they do not establish compatibility with physical AMD systems or USB devices.
 
 ```sh
 ./scripts/build.sh
