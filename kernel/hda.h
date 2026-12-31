@@ -21,6 +21,9 @@ uint8_t aether_hda_output_pin_node(void);
 uint8_t aether_hda_output_dac_node(void);
 uint8_t aether_hda_output_path_length(void);
 bool aether_hda_output_pin_enabled(void);
+bool aether_hda_test_playback(void);
+void aether_hda_test_stream_debug(uint16_t *gcap, uint32_t *position,
+                                  uint16_t *control, uint8_t *status);
 const char *aether_hda_error(void);
 
 #endif

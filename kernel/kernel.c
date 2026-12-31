@@ -1512,6 +1512,21 @@ void kernel_main(struct aether_boot_info *boot_info) {
                     serial_puts("AETHER HDA output route setup missing\n");
                     kernel_halt();
                 }
+                if (!aether_hda_test_playback()) {
+                    uint16_t gcap=0,control=0;
+                    uint32_t position=0;
+                    uint8_t stream_status=0;
+                    aether_hda_test_stream_debug(&gcap,&position,&control,&stream_status);
+                    serial_puts("AETHER HDA DMA playback failed: ");
+                    serial_puts(aether_hda_error());
+                    serial_puts(" gcap="); serial_put_hex_width(gcap,4);
+                    serial_puts(" ctl="); serial_put_hex_width(control,4);
+                    serial_puts(" sts="); serial_put_hex_width(stream_status,2);
+                    serial_puts(" lpib="); serial_put_hex_width(position,8);
+                    serial_puts("\n");
+                    kernel_halt();
+                }
+                serial_puts("AETHER HDA DMA progress=PASS\n");
 #endif
             }
 #if AETHER_TEST_HDA == 1

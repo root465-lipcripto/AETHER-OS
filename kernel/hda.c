@@ -1,9 +1,11 @@
 #include "hda.h"
+#include "lapic.h"
 #include "pci.h"
 #include "vm.h"
 
 #define HDA_DEVICE_CLASS 0x04u
 #define HDA_DEVICE_SUBCLASS 0x03u
+#define HDA_GCAP 0x00u
 #define HDA_GCTL 0x08u
 #define HDA_STATESTS 0x0eu
 #define HDA_CORBLBASE 0x40u
@@ -18,8 +20,16 @@
 #define HDA_RINTCNT 0x5au
 #define HDA_RIRBCTL 0x5cu
 #define HDA_RIRBSTS 0x5du
+#define HDA_OUTPUT_STREAMS 0x80u
+#define HDA_STREAM_STRIDE 0x20u
 #define HDA_RING_COUNT 256u
 #define HDA_POLL_LIMIT 1000000u
+#define HDA_TEST_FRAMES 256u
+#define HDA_TEST_PCM_BYTES (HDA_TEST_FRAMES*4u)
+#define HDA_STREAM_RUN (1u<<1)
+#define HDA_STREAM_RESET (1u<<0)
+#define HDA_STREAM_FIFO_READY (1u<<5)
+#define HDA_STREAM_TAG_ONE (1u<<4)
 #define HDA_PARAMETER 0x0f00u
 #define HDA_PARAM_SUBORDINATE_NODES 0x04u
 #define HDA_PARAM_FUNCTION_GROUP_TYPE 0x05u
@@ -45,6 +55,7 @@
 #define HDA_CONNECTION_MAX (HDA_WIDGET_MAX*128u)
 
 struct hda_rirb_entry { uint32_t response, extension; };
+struct hda_bdle { uint64_t address; uint32_t length, flags; };
 struct hda_widget {
     uint32_t capabilities;
     uint32_t pin_capabilities;
@@ -56,7 +67,11 @@ struct hda_widget {
 
 static volatile uint32_t corb[HDA_RING_COUNT] __attribute__((aligned(128)));
 static volatile struct hda_rirb_entry rirb[HDA_RING_COUNT] __attribute__((aligned(128)));
+static volatile struct hda_bdle audio_bdl[2] __attribute__((aligned(128)));
+static volatile int16_t audio_samples[HDA_TEST_FRAMES*2u] __attribute__((aligned(128)));
 static uintptr_t registers;
+static uint64_t register_length;
+static uint16_t test_stream_offset;
 static uint8_t codec_address;
 static uint32_t codec_id;
 static uint16_t audio_function_group_count;
@@ -501,9 +516,10 @@ bool aether_hda_init(void) {
         if (!aether_pci_memory_bar(&device,0,&base,&size) || size<0x60u) {
             error="invalid HDA controller BAR"; continue;
         }
-        if (!aether_vm_map_mmio(base,0x60u,&registers)) {
+        if (!aether_vm_map_mmio(base,size,&registers)) {
             error="cannot map HDA controller registers"; continue;
         }
+        register_length=size;
         uint32_t command;
         if (!aether_pci_read_config32(&device,4,&command) ||
             !aether_pci_write_config16(&device,4,(uint16_t)command|0x0006u)) {
@@ -545,3 +561,110 @@ uint8_t aether_hda_output_dac_node(void) { return output_dac_node; }
 uint8_t aether_hda_output_path_length(void) { return output_path_length; }
 bool aether_hda_output_pin_enabled(void) { return output_pin_enabled; }
 const char *aether_hda_error(void) { return error ? error : ""; }
+
+bool aether_hda_test_playback(void) {
+    if (!initialized || !codec_id || !output_path_found ||
+        !output_route_programmed || !converter_format_configured ||
+        !output_pin_enabled) {
+        error="HDA output path is not configured";
+        return false;
+    }
+    uint16_t capabilities=read16(HDA_GCAP);
+    uint8_t input_streams=(uint8_t)((capabilities>>8)&0x0fu);
+    uint8_t output_streams=(uint8_t)((capabilities>>12)&0x0fu);
+    uint64_t offset=(uint64_t)HDA_OUTPUT_STREAMS+
+                    (uint64_t)input_streams*HDA_STREAM_STRIDE;
+    if (!output_streams || offset>register_length ||
+        HDA_STREAM_STRIDE>register_length-offset) {
+        error="HDA output stream descriptor is unavailable";
+        return false;
+    }
+    test_stream_offset=(uint16_t)offset;
+    uint16_t control=read16((uint16_t)offset);
+    if (control&HDA_STREAM_RUN) {
+        write16((uint16_t)offset,(uint16_t)(control&~HDA_STREAM_RUN));
+        if (!wait_mask((uint16_t)offset,HDA_STREAM_RUN,false)) {
+            error="HDA output stream did not stop";
+            return false;
+        }
+    }
+    write16((uint16_t)offset,HDA_STREAM_RESET);
+    if (!wait_mask((uint16_t)offset,HDA_STREAM_RESET,true)) {
+        error="HDA output stream reset did not assert";
+        return false;
+    }
+    write16((uint16_t)offset,0);
+    if (!wait_mask((uint16_t)offset,HDA_STREAM_RESET,false)) {
+        error="HDA output stream reset did not clear";
+        return false;
+    }
+
+    uint32_t phase=0;
+    const uint32_t phase_step=(uint32_t)(((uint64_t)440u<<32)/48000u);
+    for (uint32_t frame=0;frame<HDA_TEST_FRAMES;++frame) {
+        int16_t sample=(phase&0x80000000u)?6000:-6000;
+        audio_samples[frame*2u]=sample;
+        audio_samples[frame*2u+1u]=sample;
+        phase+=phase_step;
+    }
+    const uintptr_t pcm_address=(uintptr_t)audio_samples;
+    audio_bdl[0]=(struct hda_bdle){.address=pcm_address,.length=HDA_TEST_PCM_BYTES/2u};
+    audio_bdl[1]=(struct hda_bdle){.address=pcm_address+HDA_TEST_PCM_BYTES/2u,
+                                    .length=HDA_TEST_PCM_BYTES/2u};
+    uint32_t response;
+    if (!codec_verb(codec_address,output_dac_node,0x0706u,HDA_STREAM_TAG_ONE,&response) ||
+        !codec_verb(codec_address,output_dac_node,0x0f06u,0,&response) ||
+        (response&0xffu)!=HDA_STREAM_TAG_ONE) {
+        error="HDA converter stream tag did not read back";
+        return false;
+    }
+
+    write32((uint16_t)(offset+0x08u),HDA_TEST_PCM_BYTES);
+    write16((uint16_t)(offset+0x0cu),1u);
+    write16((uint16_t)(offset+0x12u),HDA_FORMAT_48K_16BIT_STEREO);
+    write32((uint16_t)(offset+0x18u),(uint32_t)(uintptr_t)audio_bdl);
+    write32((uint16_t)(offset+0x1cu),
+            (uint32_t)((uint64_t)(uintptr_t)audio_bdl>>32));
+    uint8_t stream_control=(uint8_t)((read8((uint16_t)(offset+2u))&0x0fu)|
+                                     HDA_STREAM_TAG_ONE);
+    write8((uint16_t)(offset+2u),stream_control);
+    if (read16((uint16_t)(offset+0x12u))!=HDA_FORMAT_48K_16BIT_STEREO ||
+        read16((uint16_t)(offset+0x0cu))!=1u) {
+        error="HDA stream descriptor setup did not read back";
+        return false;
+    }
+    __asm__ volatile("sfence" ::: "memory");
+    write16((uint16_t)offset,HDA_STREAM_RUN);
+    bool advanced=false;
+    for (uint32_t poll=0;poll<100u;++poll) {
+        if (read8((uint16_t)(offset+3u))&HDA_STREAM_FIFO_READY) {
+            uint32_t position=read32((uint16_t)(offset+4u));
+            if (position>=128u) advanced=true;
+            if (advanced) break;
+        }
+        if (!aether_lapic_delay_us(100u)) break;
+    }
+    control=read16((uint16_t)offset);
+    write16((uint16_t)offset,(uint16_t)(control&~HDA_STREAM_RUN));
+    if (!wait_mask((uint16_t)offset,HDA_STREAM_RUN,false)) {
+        error="HDA output stream could not stop after test playback";
+        return false;
+    }
+    if (!advanced) {
+        if (!(read8((uint16_t)(offset+3u))&HDA_STREAM_FIFO_READY))
+            error="HDA output stream FIFO did not become ready";
+        else
+            error="HDA output DMA position did not advance";
+        return false;
+    }
+    error=0;
+    return true;
+}
+
+void aether_hda_test_stream_debug(uint16_t *gcap,uint32_t *position,
+                                  uint16_t *control,uint8_t *status) {
+    if (gcap) *gcap=read16(HDA_GCAP);
+    if (position) *position=read32((uint16_t)(test_stream_offset+4u));
+    if (control) *control=read16(test_stream_offset);
+    if (status) *status=read8((uint16_t)(test_stream_offset+3u));
+}

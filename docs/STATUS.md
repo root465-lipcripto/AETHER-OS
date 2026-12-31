@@ -2,6 +2,18 @@
 
 Date: 2026-12-31
 
+## 2026-12-31 — HDA test-stream DMA progress
+
+Added a test-only output stream setup with a two-entry aligned BDL and a
+generated stereo PCM buffer. The stream reset/run bit definitions are checked
+against QEMU's HDA register behavior; the first attempt had them reversed,
+which made the controller reset instead of run. The harness now requires
+`LPIB` to advance in both BIOS and UEFI QEMU boots. `make hda-qemu-test` passed
+with QEMU 11.1.4, EPYC-v4, and a null audio backend. A QEMU WAV backend attempt
+produced a valid empty RIFF file even while `LPIB` advanced, so no audible
+playback or PCM capture claim is made. Full cyclic-buffer completion and
+physical AMD behavior remain open. See [HDA](HDA.md).
+
 ## 2026-12-31 — HDA route and output pin setup
 
 After finding an output-capable pin and an upstream converter, the HDA probe
