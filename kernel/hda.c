@@ -24,7 +24,7 @@
 #define HDA_STREAM_STRIDE 0x20u
 #define HDA_RING_COUNT 256u
 #define HDA_POLL_LIMIT 1000000u
-#define HDA_TEST_FRAMES 256u
+#define HDA_TEST_FRAMES 8192u
 #define HDA_TEST_PCM_BYTES (HDA_TEST_FRAMES*4u)
 #define HDA_STREAM_RUN (1u<<1)
 #define HDA_STREAM_RESET (1u<<0)
@@ -638,7 +638,7 @@ bool aether_hda_test_playback(void) {
     write16((uint16_t)offset,HDA_STREAM_RUN);
     bool advanced=false,second_half_seen=false,completed_cycle=false;
     uint32_t previous_position=read32((uint16_t)(offset+4u));
-    for (uint32_t poll=0;poll<500u;++poll) {
+    for (uint32_t poll=0;poll<5000u;++poll) {
         if (read8((uint16_t)(offset+3u))&HDA_STREAM_FIFO_READY) {
             uint32_t position=read32((uint16_t)(offset+4u));
             if (position>=128u) advanced=true;

@@ -20,23 +20,28 @@ widget control, sets the output-enable bit while preserving other controls,
 and verifies the bit by reading back. It queries the output converter's PCM
 capabilities, programs 48 kHz/16-bit/stereo PCM, and reads the format back. A
 test-only path resets one output stream descriptor, sets the converter's
-stream tag, fills a small stereo PCM buffer, installs a two-entry BDL with an
+stream tag, fills a 32 KiB stereo PCM buffer, installs a two-entry BDL with an
 interrupt-on-completion flag on each entry, and starts the stream. It requires
 `LPIB` to advance through at least half the buffer and wrap into the next
-cycle before stopping it. This proves bounded cyclic DMA progress only: normal
-boot does not start audio, and there is no audio syscall or service.
+cycle before stopping it. The test also checks that QEMU captured nonzero
+stereo PCM in a WAV file. This remains test-only: normal boot does not start
+audio, and there is no audio syscall or service.
 
-On 2026-12-31, `make hda-qemu-test` passed with QEMU 11.1.4, `intel-hda` and
+On 2027-01-01, `make hda-qemu-test` passed with QEMU 11.1.4, `intel-hda` and
 `hda-output` under SeaBIOS and OVMF. Both paths discovered codec address 0,
 ID `1af4:0012`, with one audio function group, two widgets, one output
 converter and one pin-complex widget. The test finds the path from DAC node 2
 to pin node 3, reads back format `0x0011`, then verifies `LPIB` passes the
-second BDL half and wraps into the next cycle. QEMU's tested route has one
+second BDL half and wraps into the next cycle. Both tests captured thousands of
+nonzero stereo PCM frames. The guest descriptor is configured and read back as
+48 kHz, 16-bit stereo; QEMU's WAV backend resampled its captured output to
+44.1 kHz. The backend leaves RIFF length fields unset, so the test harness
+validates the PCM layout and fills those two length fields after QMP shutdown
+before parsing samples. This verifies sample delivery to QEMU's emulated
+backend, not audible playback on a speaker. QEMU's tested route has one
 connection per route widget, so multi-input selector writes are implemented
-but not exercised. A QEMU WAV-backend attempt produced an empty file despite
-`LPIB` progress; audible playback, sample delivery and capture are not
-verified. HDA interrupt delivery remains open. QEMU's emulated codec is not
-the AMD HD Audio hardware inventoried on the development machine.
+but not exercised. HDA interrupt delivery remains open. QEMU's emulated codec
+is not the AMD HD Audio hardware inventoried on the development machine.
 
 ## Test
 
@@ -48,16 +53,17 @@ make hda-qemu-test
 ```
 
 The test builds dedicated BIOS and UEFI images that fail boot if codec
-discovery, output configuration or test-only DMA progress fails. QEMU uses a
-null audio backend so the stream is serviced without claiming audible output.
-Normal builds probe an available HDA controller and continue boot if no
-supported controller is present.
+discovery, output configuration or test-only DMA progress fails. QEMU's WAV
+backend captures the test stream; the harness requires nonzero stereo samples
+and closes QEMU through QMP before reading the capture. Normal builds probe an
+available HDA controller and continue boot if no supported controller is
+present.
 
 ## Next work
 
-The next driver stages are output sample verification, a ring-3 audio API and
-a desktop sound service. HDA interrupts, hotplug, capture, multiple
-codecs/controllers and physical AMD compatibility remain unverified or
+The next driver stages are HDA interrupt handling, a ring-3 audio API and a
+desktop sound service. Hotplug, capture, multiple codecs/controllers and
+physical AMD compatibility remain unverified or
 unimplemented.
 
 Register layout and command-ring behavior follow the
