@@ -7,7 +7,8 @@ Date: 2027-01-01
 Extended the test-only HDA stream to a 32 KiB cyclic stereo buffer and made
 the BIOS/UEFI QEMU harness capture its output through the WAV backend. Both
 boots passed codec discovery, route and format readback, cyclic DMA traversal,
-and nonzero PCM capture. The HDA stream format reads back as 48 kHz; QEMU
+and bipolar PCM capture on both stereo channels. The HDA stream format reads
+back as 48 kHz; QEMU
 records at 44.1 kHz. Its backend leaves RIFF length fields unset, so the test
 repairs those fields after orderly QMP shutdown before validating the samples.
 This proves sample delivery to QEMU's emulated audio backend, not audible

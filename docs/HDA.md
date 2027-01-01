@@ -33,7 +33,8 @@ ID `1af4:0012`, with one audio function group, two widgets, one output
 converter and one pin-complex widget. The test finds the path from DAC node 2
 to pin node 3, reads back format `0x0011`, then verifies `LPIB` passes the
 second BDL half and wraps into the next cycle. Both tests captured thousands of
-nonzero stereo PCM frames. The guest descriptor is configured and read back as
+stereo PCM frames with positive and negative samples in each channel. The guest
+descriptor is configured and read back as
 48 kHz, 16-bit stereo; QEMU's WAV backend resampled its captured output to
 44.1 kHz. The backend leaves RIFF length fields unset, so the test harness
 validates the PCM layout and fills those two length fields after QMP shutdown

@@ -105,12 +105,14 @@ def run(firmware: str, work: Path) -> None:
             channels=capture.getnchannels(); width=capture.getsampwidth()
             rate=capture.getframerate(); frames=capture.getnframes()
             samples=capture.readframes(min(frames,8192))
+        stereo=list(struct.iter_unpack("<hh",samples))
+        left=[frame[0] for frame in stereo]; right=[frame[1] for frame in stereo]
         if channels!=2 or width!=2 or rate<=0 or frames<256 or not samples or \
-                not any(struct.unpack_from("<h",samples,offset)[0]
-                        for offset in range(0,len(samples)-1,2)):
-            raise AssertionError(f"{firmware} HDA WAV has no stereo PCM samples: "
+                not left or min(left)>=0 or max(left)<=0 or min(right)>=0 or max(right)<=0:
+            raise AssertionError(f"{firmware} HDA WAV has no bipolar stereo PCM signal: "
                                  f"channels={channels} width={width} rate={rate} frames={frames}")
-        print(f"{firmware}: HDA WAV captured {frames} stereo PCM frames at {rate} Hz")
+        print(f"{firmware}: HDA WAV captured {frames} stereo PCM frames at {rate} Hz "
+              f"(left {min(left)}..{max(left)}, right {min(right)}..{max(right)})")
     except (OSError,wave.Error) as failure:
         preview=wav_path.read_bytes()[:32] if wav_path.exists() else b""
         size=wav_path.stat().st_size if wav_path.exists() else 0
