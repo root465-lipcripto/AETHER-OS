@@ -23,6 +23,9 @@ def main():
     parser.add_argument("--system-disk-image", type=Path,
                         default=ROOT / "build/AETHER-system.raw",
                         help="use this system disk image without rebuilding it")
+    parser.add_argument("--power-command", choices=("poweroff", "reboot"),
+                        default="poweroff",
+                        help="system-control command to verify at the end of the session")
     parser.add_argument("--afs-image", type=Path, default=ROOT / "build/AETHER-desktop.afs",
                         help="use this AFS image without rebuilding it")
     args = parser.parse_args()
@@ -540,12 +543,12 @@ def main():
                         key("q")
                         wait_for(b"AETHER SETTINGS CLOSED", 5)
                         # Verify that init delegates system control to the
-                        # graphical terminal and that its poweroff command
-                        # reaches the ACPI S5 path. QEMU stays alive because
+                        # graphical terminal and the selected command reaches
+                        # the ACPI reset or S5 path. QEMU stays alive because
                         # this integration test uses -no-shutdown.
                         key("f5")
                         wait_for(b"AETHER TERMINAL READY", 4)
-                        type_text("poweroff")
+                        type_text(args.power_command)
                         key("ret")
                         deadline = time.monotonic() + 8
                         status = None
@@ -557,11 +560,13 @@ def main():
                         if not status or status.get("status") != "shutdown":
                             data = serial.read_bytes() if serial.exists() else b""
                             raise AssertionError(
-                                "graphical terminal poweroff did not reach QEMU shutdown: "
+                                f"graphical terminal {args.power_command} did not reach "
+                                "QEMU shutdown: "
                                 f"status={status!r}, serial={data[-2000:]!r}")
                 source = "GPT system disk" if args.system_disk else "development volume"
                 firmware = "BIOS" if args.bios else "UEFI"
-                print(f"{firmware}: icon hover, launches, taskbar, window controls and terminal ACPI poweroff verified from the {source}")
+                print(f"{firmware}: icon hover, launches, taskbar, window controls and "
+                      f"terminal ACPI {args.power_command} verified from the {source}")
             finally:
                 process.terminate()
                 try:

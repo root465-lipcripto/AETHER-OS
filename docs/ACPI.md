@@ -42,10 +42,11 @@ boots BIOS and UEFI with four virtual CPUs and verifies the discovered
 processor and interrupt-controller counts. Set the usual `AETHER_QEMU` and
 OVMF environment variables for local firmware paths.
 `make desktop-image-qemu-test` verifies that the graphical terminal's
-`poweroff` command reaches QEMU shutdown under UEFI. Running
-`python3 scripts/test-desktop-image-qemu.py --system-disk --bios` verifies the
-same path under BIOS. Both runs also confirm that a normal child cannot invoke
-either power-control syscall. Physical AMD hardware remains untested.
+`poweroff` and `reboot` commands reach QEMU shutdown under UEFI. Running
+`python3 scripts/test-desktop-image-qemu.py --system-disk --bios` and the same
+command with `--power-command reboot` verifies both paths under BIOS. All runs
+also confirm that a normal child cannot invoke either power-control syscall.
+Physical AMD hardware remains untested.
 
 The format follows the [ACPI specification](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html)
 and the [UEFI system table specification](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html).

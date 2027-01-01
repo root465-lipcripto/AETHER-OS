@@ -117,9 +117,9 @@ branches and malformed block structure.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
 launcher, directory creation, child execution, edited input, EOF, pipelines,
 redirection and close controls in QEMU. It also checks session variable
-expansion and an AFS script.
-The same test verifies ACPI poweroff from the graphical terminal and checks
-that an ordinary child cannot invoke either power-control syscall.
+expansion, an AFS script, and ACPI `poweroff` and `reboot` from the graphical
+terminal. A child without `SYSTEM_CONTROL` must receive `-EACCES` from both
+syscalls.
 The input test compares rendered glyphs with the expected child output.
 The desktop test also accepts `--system-disk` and `--bios` to exercise the
 GPT image through UEFI and BIOS. Physical hardware remains untested.

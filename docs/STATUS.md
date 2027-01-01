@@ -7,10 +7,11 @@ Date: 2027-01-01
 Extended the desktop AFS test app to call `REBOOT` and `POWEROFF` as an
 ordinary child alongside the existing denied system-process and memory
 queries. Both calls must return `-EACCES`. The UEFI development-volume and
-BIOS GPT desktop QEMU tests passed; their privileged terminal also requested
-ACPI S5 and QMP observed the guest enter shutdown. The syscall documentation
-now records that `SYSTEM_CONTROL` is only granted automatically to boot init
-and must be explicitly delegated. Physical AMD power behavior remains open.
+BIOS GPT desktop QEMU tests passed; their privileged terminal requested ACPI
+S5 and reset, and QMP observed the guest enter shutdown with
+`-no-shutdown`/`-no-reboot`. The syscall documentation records that
+`SYSTEM_CONTROL` is only granted automatically to boot init and must be
+explicitly delegated. Physical AMD power behavior remains open.
 
 ## 2027-01-01 — HDA PCM capture in QEMU
 
