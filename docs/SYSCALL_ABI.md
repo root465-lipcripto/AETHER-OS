@@ -15,7 +15,6 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 8 | `AFS_WRITE` | `RDI`: filename, `RSI`: filename length, `RDX`: source buffer, `R10`: byte length | bytes stored, or a negative error |
 | 9 | `CONSOLE_READ` | `RDI`: writable destination, `RSI`: capacity (max 128) | line length without newline, or a negative error |
 | 10 | `AFS_LIST` | `RDI`: writable destination, `RSI`: capacity (max 4096) | newline-delimited root filenames, or a negative error |
-| 64 | `AFS_SPACE` | `RDI`: writable pointer to a 24-byte `aether_afs_space_info` | `0`, or a negative error |
 | 11 | `TASK_WAIT` | `RDI`: caller-owned immediate child task handle | child exit value, or a negative error |
 | 12 | `TASK_STATUS` | `RDI`: caller-owned immediate child task handle | `1` READY, `2` RUNNING, `3` BLOCKED, `4` EXITED; negative error otherwise. If EXITED, `RDX` contains the child's exit value. |
 | 13 | `TASK_CREATE_WITH_RIGHTS` | `RDI`: user filename bytes, `RSI`: filename length, `RDX`: requested child rights mask | opaque child handle, or a negative error |
@@ -69,6 +68,9 @@ The x86-64 DPL-3 `int 0x80` gate takes the syscall number in `RAX`; arguments us
 | 61 | `TASK_REVOKE_RIGHTS` | RDI: direct child handle, RSI: nonzero AFS and/or NET rights mask | 0, or a negative error |
 | 62 | `TASK_CREATE_WITH_CAPS_AND_ARGS` | same authority checks as 14, with `R10`: capability table, `R8`: count (max 8), and `R9`: argument descriptor as in 33 | opaque child handle, or a negative error |
 | 63 | `TASK_CHILDREN` | `RDI`: writable array of up to four `aether_task_child_info` entries, `RSI`: array capacity (0–4) | number of caller-owned direct children copied; `-E2BIG` if capacity is too small (`RDX` has the required count), or a negative error |
+| 64 | `AFS_SPACE` | `RDI`: writable pointer to a 24-byte `aether_afs_space_info` | `0`, or a negative error |
+| 65 | `REBOOT` | none | does not return; requires `SYSTEM_CONTROL`, otherwise `-EACCES` |
+| 66 | `POWEROFF` | none | does not return; requires `SYSTEM_CONTROL`, or `-ENODEV` if ACPI shutdown is unavailable |
 | 67 | `TASK_SYSTEM_LIST` | `RDI`: writable array of up to 10 88-byte `aether_task_system_info` entries, `RSI`: array capacity | number of live or exited AEX processes copied; `-E2BIG` with required count in `RDX`, or a negative error |
 | 68 | `MEMORY_INFO` | `RDI`: writable 16-byte `aether_memory_info` result | `0`, or `-EACCES`, `-EFAULT`, or `-EIO` |
 
@@ -79,6 +81,12 @@ returns `-EINVAL`, and a bad user range returns `-EFAULT`. The journal covers
 the directory, inode and allocation bitmap together. An I/O error can leave
 the outcome uncertain until recovery completes. Deletion does not securely
 erase the file's former data blocks.
+
+`SYSTEM_CONTROL` is a delegable task right (`0x80`) for the reboot and poweroff
+syscalls. Only boot `init.aex` receives it automatically. Children receive no
+system-control authority unless their parent explicitly delegates the right;
+the parent cannot grant it unless it already holds it. A task without this
+right receives `-EACCES` from both calls before any platform operation occurs.
 
 `AFS_RENAME` moves a root directory entry without changing its file data.
 Each name requires AFS write or AFS rename authority, including when the task

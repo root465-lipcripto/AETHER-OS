@@ -258,7 +258,7 @@ def main():
                         type_text("free")
                         key("ret")
                         wait_for(b"AETHER TERMINAL MEMORY INFO READY")
-                        type_text("run task-list-denied")
+                        type_text("run task-capabilities-denied")
                         key("ret")
                         wait_for(b"AETHER TERMINAL PROGRAM EXIT OK")
                         type_text("clear")

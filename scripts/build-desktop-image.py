@@ -45,7 +45,7 @@ def main():
             ("hello.c", "hello", ()),
             ("readline.c", "readline", ()),
             ("stream.c", "stream", ()),
-            ("../tests/task_system_list_denied.c", "task-list-denied", ()),
+            ("../tests/task_capabilities_denied.c", "task-capabilities-denied", ()),
             ("arcade.c", "games", ("arcade_core.c",)),
             ("file_manager_client.c", "file-manager.aex", ()),
             ("text_editor.c", "editor", ("editor_buffer.c",)),
@@ -69,7 +69,7 @@ def main():
         afs.format_image(image, 8 * 1024 * 1024)
         for name in ("init.aex", "services.cfg", "supervisor.aex", "supervisor.cfg", "ipv6-iid.key"):
             afs.put_file(image, name, work / name)
-        for name in ("compositor", "supervisor", "browser", "network", "settings", "file-manager.aex", "editor", "terminal", "hello", "readline", "stream", "task-list-denied", "games"):
+        for name in ("compositor", "supervisor", "browser", "network", "settings", "file-manager.aex", "editor", "terminal", "hello", "readline", "stream", "task-capabilities-denied", "games"):
             afs.put_file(image, name, work / (name + ".aex"))
         for name in ("index.html", "about.html"):
             afs.put_file(image, name, args.web_root / name)

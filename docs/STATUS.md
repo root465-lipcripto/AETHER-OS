@@ -2,14 +2,24 @@
 
 Date: 2027-01-01
 
+## 2027-01-01 — System-control capability checks
+
+Extended the desktop AFS test app to call `REBOOT` and `POWEROFF` as an
+ordinary child alongside the existing denied system-process and memory
+queries. Both calls must return `-EACCES`. The UEFI development-volume and
+BIOS GPT desktop QEMU tests passed; their privileged terminal also requested
+ACPI S5 and QMP observed the guest enter shutdown. The syscall documentation
+now records that `SYSTEM_CONTROL` is only granted automatically to boot init
+and must be explicitly delegated. Physical AMD power behavior remains open.
+
 ## 2027-01-01 — HDA PCM capture in QEMU
 
 Extended the test-only HDA stream to a 32 KiB cyclic stereo buffer and made
 the BIOS/UEFI QEMU harness capture its output through the WAV backend. Both
 boots passed codec discovery, route and format readback, cyclic DMA traversal,
 and bipolar PCM capture on both stereo channels. The HDA stream format reads
-back as 48 kHz; QEMU
-records at 44.1 kHz. Its backend leaves RIFF length fields unset, so the test
+back as 48 kHz; QEMU records at 44.1 kHz. Its backend leaves RIFF length fields
+unset, so the test
 repairs those fields after orderly QMP shutdown before validating the samples.
 This proves sample delivery to QEMU's emulated audio backend, not audible
 playback or compatibility with the physical AMD controller. Interrupt-based

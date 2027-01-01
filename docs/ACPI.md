@@ -26,14 +26,26 @@ controller. The kernel uses the topology for the [local APIC timer](LAPIC.md),
 [I/O APIC routing](IOAPIC.md), and [secondary processor startup](SMP.md).
 AML interpretation remains unimplemented.
 
+The kernel also uses the validated FADT reset and S5 records for the `reboot`
+and `poweroff` syscalls. Reboot tries the ACPI reset register and then the
+8042 reset command. Poweroff writes the S5 sleep type and enable bit through
+the PM1 control blocks or the hardware-reduced Sleep Control register. Both
+calls require the delegable `SYSTEM_CONTROL` task right, which only boot init
+receives automatically. A task without this right gets `-EACCES` before any
+hardware access; poweroff returns `-ENODEV` when a supported S5 path is absent.
+
 ## Verification
 
 `make acpi-test` exercises synthetic ACPI 1.0 and newer roots, MADT entries,
 checksums, malformed lengths and out-of-range addresses. `make acpi-qemu-test`
 boots BIOS and UEFI with four virtual CPUs and verifies the discovered
 processor and interrupt-controller counts. Set the usual `AETHER_QEMU` and
-OVMF environment variables for local firmware paths. Physical AMD hardware
-remains untested.
+OVMF environment variables for local firmware paths.
+`make desktop-image-qemu-test` verifies that the graphical terminal's
+`poweroff` command reaches QEMU shutdown under UEFI. Running
+`python3 scripts/test-desktop-image-qemu.py --system-disk --bios` verifies the
+same path under BIOS. Both runs also confirm that a normal child cannot invoke
+either power-control syscall. Physical AMD hardware remains untested.
 
 The format follows the [ACPI specification](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html)
 and the [UEFI system table specification](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html).

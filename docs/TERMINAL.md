@@ -25,6 +25,7 @@ paths begin with `/`.
 | `set NAME VALUE`, `unset NAME`, `env` | Set, remove, or list session-local variables. |
 | `source PATH` | Run a bounded line-based AFS script in the current terminal session. |
 | `run NAME [ARGS]` | Launch a root-level AEX and display its console output. |
+| `reboot`, `poweroff` | Restart or power off AETHER through ACPI. These commands require the `SYSTEM_CONTROL` right. |
 | `exit` | Close the terminal. |
 
 Quotes group arguments and a backslash escapes the next character. Use the
@@ -114,8 +115,11 @@ table limits and malformed references.
 branches and malformed block structure.
 `make task-input-test` checks queue capacity, wraparound and EOF.
 `make desktop-image-qemu-test` exercises the terminal shortcut, desktop icon,
-launcher, directory creation, child execution, edited input, EOF, pipelines, redirection and close
-controls in QEMU. It also checks session variable expansion and an AFS script.
+launcher, directory creation, child execution, edited input, EOF, pipelines,
+redirection and close controls in QEMU. It also checks session variable
+expansion and an AFS script.
+The same test verifies ACPI poweroff from the graphical terminal and checks
+that an ordinary child cannot invoke either power-control syscall.
 The input test compares rendered glyphs with the expected child output.
 The desktop test also accepts `--system-disk` and `--bios` to exercise the
 GPT image through UEFI and BIOS. Physical hardware remains untested.
